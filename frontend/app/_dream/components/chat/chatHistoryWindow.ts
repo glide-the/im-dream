@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: remove saved confirmation checkpoints when the same turn’s final row arrives.
 // [Sync] 2026-10-30: expose the existing turn/message identity for Native row keys; merge behavior remains.
 // [Input] Current hydrated/live UIMessage window, live-presented turn identities, plus latest or older persisted page.
 // [Output] Pure ID-stable reset/merge/prepend operations that retain a verified live process for folded diagnostics and promoted App results.
@@ -32,6 +33,7 @@ export function messageMergeKey(message: UIMessage): string {
     ? message.metadata as Record<string, unknown>
     : null;
   const turnId = metadata?.turnId;
+  if (metadata?.turnStatus === 'waiting') return `message:${message.id}`;
   return message.role === 'assistant' && typeof turnId === 'string' && turnId
     ? `turn:${turnId}`
     : `message:${message.id}`;
@@ -104,7 +106,10 @@ export function mergeRecoveredLatestPage(
     return { messages: [...recoveredMessages], overlapsLoadedWindow: false };
   }
   const recoveredByKey = new Map(recoveredMessages.map((message) => [messageMergeKey(message), message]));
-  const merged = currentMessages.map((message) => {
+  const terminalTurns = new Set(recoveredMessages.filter(message=>message.role==='assistant'
+    && messageMetadata(message).turnStatus!=='waiting').map(message=>messageMetadata(message).turnId));
+  const merged = currentMessages.filter(message=>messageMetadata(message).turnStatus!=='waiting'
+    || !terminalTurns.has(messageMetadata(message).turnId)).map((message) => {
     const recovered = recoveredByKey.get(messageMergeKey(message));
     return recovered
       ? preserveVerifiedLiveProcess(message, recovered, livePresentedTurnIds)

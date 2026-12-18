@@ -1,3 +1,5 @@
+<!-- [Sync] 2026-12-18: 按本机旧进程归属核对原派发，明确发送时复用原进度写入。 -->
+<!-- [Sync] 2026-11-26: 登记原生有限许可、生产者身份和保存回执的实现位置。 -->
 <!-- [Sync] 2026-11-26: iOS 恢复使用现有 Python Factory 和 CLI，音频通过当前工具结果独立交接。 -->
 <!-- [Sync] 2026-11-04: 低敏音频MCP通过AskUserQuestion获取answers，成功播放请求与后台许可分别处理。 -->
 <!-- [Sync] 2026-11-04: 独立链接iOS播放器开发合同，媒体准备窄引用与原后台方法保持统一。 -->
@@ -547,7 +549,7 @@ Python SDK 通过 [IOSClaudeTransport](../../../backend/mobile_runtime/ios_claud
 
 1. 用户发起工作时，原生宿主在开始耗时操作前申请`beginBackgroundTask`，记录有效identifier；失败记denied。多个任务共享系统给予App的可用时间，重复申请无法累计时间。
 2. 原发送操作持有稳定message ID。`InkRuntime`记录原发送关联提示，经过原账户校验的Factory接受事件补齐Thread、turn和生产者引用。提示仅用于匹配，权限和真实生产者由Factory提供。原HTTP请求ID、业务message ID、SDK session ID分别使用。
-3. 精确接受观察建议扩展原Factory观察边界，经当前`mobile_runtime.ios`与原生绑定接线。关联由已认证账户、message及当前宿主代次匹配，保持现有公开业务DTO。无需引入新的跨进程队列、恢复服务或通用Manager。
+3. `InkRuntime` 在原 POST 上放入一次性提交标识。嵌入式路由调用 `mobile_runtime.ios`，校验原生注册、已认证账户、Thread 和消息。Factory 在取得该 Thread 的锁后复核许可代次，并在建立生产者时发送接受事件。
 4. 页面切后台发生在接受之前时，原生请求所有者保留本次提交读取，直到取得接受或拒绝回执；随后可释放页面reader。许可到期而接受仍未核实时结束本次本地请求，保留结果待核实；不推断提交失败，不自动重发。
 5. 接受只说明宿主已持有生产者。Service在SDK query前沿原continuation snapshot、claim和`arm_query`取得保存回执；缺少capability或回执不明时禁止进入query。
 6. 页面离开只释放观察；原Factory锁、生产者和宿主终态观察继续。停止必须走原stop入口；后台系统到期使用同一内部停止边界，附带原turn与生产者校验，避免迟到回调停止新一轮。有限许可到期处理先核对最新应用状态，已返回前台时只释放旧许可，原任务沿前台路径执行；已经进入收尾的任务继续核实其结束结果。
@@ -584,17 +586,24 @@ stateDiagram-v2
 | 内容 | 当前来源与保存时机 | 重开处理与缺口 |
 | --- | --- | --- |
 | Thread、账户、SDK会话与历史 | 原Admin记录、session更新与transcript；沿原授权和提交回执 | 先验证账户，读取同一Thread，核对session及history digest；缺失或不一致时停止接续 |
-| 本次用户输入和query进入状态 | 原continuation claim及`arm_query`在query前持久化 | 读取原message/dispatch turn的队列状态和revision；已armed且无完成记录保留不明，禁止重放 |
+| 本次用户输入和query进入状态 | 原continuation claim及`arm_query`在query前持久化 | 读取原message/dispatch turn的队列状态和revision；旧进程身份与同一派发匹配时核对已保存回复，缺少完整回复的普通输入按中断处理，禁止重放 |
 | 已生成正文与工具调用 | 原消息parts、`turnId/turnStatus/is_partial/finalPartIndex`及Runtime transcript；现有代码主要在结束或受控收尾保存 | 强杀时只能恢复已保存部分；增量事件未保存部分无法保证重建，不把文本结束或transcript单独视为业务成功 |
-| 待确认操作与用户决定 | 原消息卡片和当前ToolConfirmationStore；当前Future/已决缓存属于内存 | 第一阶段补关键确认内容的原消息保存边界。返回同进程须核对活跃pending ID；进程重开把旧卡设为失效，只展示历史，禁止重建批准Future |
+| 待确认操作与用户决定 | 原消息卡片和当前ToolConfirmationStore；当前Future/已决缓存属于内存 | Service 通过原 Admin 消息写入保存 `turnStatus=waiting` 的工具卡检查点。重建 Runtime transcript 时跳过该检查点。返回同进程须核对活跃pending ID；进程重开把旧卡设为失效，只展示历史，禁止重建批准Future |
 | 外部工具副作用 | 有幂等键或查询接口的业务工具沿原request ID/receipt；任意Bash/第三方工具未必具备查询能力 | 已保存结果可展示；结果缺失保持待核实。无自动重试、无自动重建query、无通用恰好一次执行承诺 |
 | 停止请求与终态 | 原stop回执、Factory观察、消息及continuation progress | 只收到stopRequested时保持停止中；新进程核对原claim和保存终态，无法确认结果时显示中断/待核实 |
 | 草稿、主/侧选择与附件 | 原nativeChatRecovery及账户范围存储；编辑变化和进入后台前保存有效引用 | 原草稿可恢复；未完成上传提示重新选择。恢复草稿不启动任务、不上传 |
 | 系统许可、生产者、Future | 只归当前宿主内存 | 新进程不恢复旧对象；创建新宿主后只读取记录 |
 
-不新增离线业务数据库或通用执行日志库。现有Admin DTO可承载的状态沿原消息与队列合同；新增结果核对字段若超出现有合同，先在Admin Drizzle发布前向migration与capability，并按原expand/兼容顺序接入。当前线上capability发布和服务器行为本轮未检查。
+不新增离线业务数据库或通用执行日志库。现有Admin DTO可承载的状态沿原消息与队列合同；新增结果核对字段若超出现有合同，先在Admin Drizzle发布前向migration与capability，并按原expand/兼容顺序接入。第一阶段使用原 `/messages`、`/status` 与 `/inputs`。状态读取包含当前活跃 turn 和消息标识。历史读取和队列回执均通过原账户授权。
 
 消息存在且带同一turn的completed/finalPartIndex、结果保存回执已确认、claim已完成时，才能把本轮展示为完成；存在当前代次生产者时仍可显示运行。`/status`返回not_found、SSE EOF、HTTP200、系统许可结束和SDK result成功各自只代表其边界事实。
+
+#### 本机普通输入的进程归属与续聊
+
+1. iOS 在应用私有目录按账户和 Thread 原子替换一条记录。记录仅含进程随机标识、账户、Thread、输入消息、派发 turn、continuation owner 和 prepared revision。原生提交先记录认领身份，取得 claim 后在 arm_query 前补齐 revision。正常结束取得回执后移除匹配记录。凭据、正文与工具参数均不落入该记录。
+2. GET /inputs 仍取 Admin 原队列。Admin 已投影 failed 时，允许匹配原消息的无回复中断。仍为 dispatching 时，仅匹配已结束的本机进程、同一账户、Thread、消息、turn 和版本，核对已保存回复后向本机投影中断或完成。原运行、其他端、专用任务、标识或版本不匹配保持原并发校验。读取不写入 Admin。
+3. 用户明确发送另一条消息时，原 POST 再读队列和保存记录。若旧派发仍占用，复用 chat-input.continuation-progress，以旧 owner、turn、消息和 revision 做条件更新。按准备阶段、已启动阶段或已保存完整回复使用 fail_before_query、fail_after_query 或 complete。冲突和读取失败停止本次提交，保留草稿。取得回执后沿原历史准备和 claim 处理新消息。外部副作用按各自回执核对。
+4. 旧版未保留本机身份时使用 Admin 对原执行授权结束的判定。仅凭 not_found、经过时间或线程位置禁止结束活跃派发。沿用原队列刷新，无新增后台轮询、表或控制接口。
 
 #### 收尾、等待和失败
 
@@ -612,4 +621,4 @@ stateDiagram-v2
 
 ### 第一阶段验收条件
 
-验收聚焦单次提交、接受前后台窗口、页面断连、到期精确停止、确认失效、写入不明和进程重开。后续合同验证走原公开入口和真实DTO，使用隔离provider；真机锁屏和真实账户/模型分别留证。本轮只完成设计与文档检查，尚未实现上述新增接线。
+验收聚焦单次提交、接受前后台窗口、页面断连、到期精确停止、确认失效、写入不明和进程重开。后续合同验证走原公开入口和真实DTO，使用隔离provider；真机锁屏和真实账户/模型分别留证。本轮代码和验证范围见[执行记录](../../exec/ios-chat-recovery-20261126.md)。

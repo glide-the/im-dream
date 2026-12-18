@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: display saved waiting checkpoints only until canonical terminal history is available.
 // [Sync] 2026-11-03: publish fresh reading previews before runtime reconciliation and revalidate remembered pages by latest message ID.
 // [Sync] 2026-10-28: explicit full-history sharing accepts the native HTTP owner; Web keeps its original default.
 // [Sync] 2026-10-28: message-process reads accept the same optional native HTTP adapter as history; Web default remains fetch.
@@ -17,7 +18,7 @@ import { browserRequestHeaders } from '../../lib/browserSession';
 //                    MCP descriptor bindings can add a safe App projection.
 // [Sync] 2026-09-27: omit server task-result continuation inputs from visible Chat history.
 
-import { isToolUIPart, type UIMessage } from 'ai';
+import { isToolUIPart, type DynamicToolUIPart, type UIMessage } from 'ai';
 
 import { API_BASE } from '../../lib/apiBase';
 import { readContextCompactions } from '../../lib/context-compaction';
@@ -146,7 +147,13 @@ function rawClaudeThreadMessageToUIMessage(
   return {
     id: message.id,
     role: message.role as UIMessage['role'],
-    parts: Array.isArray(message.parts) ? message.parts : [],
+    parts: Array.isArray(message.parts) ? message.parts.flatMap((part): UIMessage['parts'] => {
+      if (metadata.turnStatus !== 'waiting' || (part as {type:string}).type !== 'tool-invocation') return [part];
+      const saved=part as unknown as {toolCallId?:string;toolName?:string;input?:unknown;toolMetadata?:DynamicToolUIPart['toolMetadata']};
+      if(!saved.toolCallId||!saved.toolName)return [];
+      return [{type:'dynamic-tool',toolName:saved.toolName,toolCallId:saved.toolCallId,
+        state:'input-available',input:saved.input,...(saved.toolMetadata?{toolMetadata:saved.toolMetadata}:{})}];
+    }) : [],
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
   };
 }
@@ -237,6 +244,11 @@ export async function fetchClaudeThreadMessages(
       }
     }
     const messages = rawMessages.map(rawClaudeThreadMessageToUIMessage);
+    // Checkpoints remain readable when a turn never saved a terminal message.
+    const terminalTurns = new Set(rawMessages.filter(message=>message.role==='assistant'
+      && message.metadata?.turnStatus!=='waiting').map(message=>message.metadata?.turnId));
+    const visibleMessages = messages.filter((message,index)=>rawMessages[index]?.metadata?.turnStatus!=='waiting'
+      || !terminalTurns.has(rawMessages[index]?.metadata?.turnId));
     const paged = !options.full;
     const nextCursor = typeof payload.next_cursor === 'string'
       ? payload.next_cursor
@@ -256,7 +268,7 @@ export async function fetchClaudeThreadMessages(
     }
     return {
       thread: payload.thread,
-      messages: filterClaudeThreadVisibleMessages(messages),
+      messages: filterClaudeThreadVisibleMessages(visibleMessages),
       dispatchStatusByMessageId,
       nextCursor,
       hasMore: paged ? payload.has_more === true : false,

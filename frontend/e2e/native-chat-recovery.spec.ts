@@ -1,4 +1,5 @@
-// [Sync] 2026-11-27: 按请求路径验证移动端队列与恢复读取。
+// [Sync] 2026-12-18: verify failed user-only dispatch, retained draft, explicit follow-up and conflicting receipts.
+// [Sync] 2026-11-27: Validate iOS recovery against the submitted message, active turn, input receipt and saved assistant outcome.
 // [Input] Production native Chat hook, original composer state, iOS Settings adapter and public HTTP/SSE DTOs.
 // [Output] Isolated foreground/reopen/Stop/late-event/no-replay journey specifications.
 // [Pos] Provider-free technical fixture; Simulator application-process and account acceptance remain separate.
@@ -20,11 +21,20 @@ import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';
 const key='app04-public-service';
 const read=()=>JSON.parse(sessionStorage.getItem(key)||'null')??{messages:[],running:false,calls:[]};
 const save=value=>sessionStorage.setItem(key,JSON.stringify(value));
-const log=(path,method,body)=>{const value=read();value.calls.push({path,method,body});save(value);};
+const log=(url,method,body)=>{const value=read();value.calls.push({path:url.pathname,method,body,expectedTurn:url.searchParams.get('expected_turn_id')});save(value);};
 const record={id:'app04-thread',title:'Existing conversation',deck_id:'fixture-deck',voice_id:'fixture-agent',created_at:'2026-11-02T00:00:00Z',updated_at:'2026-11-02T00:00:00Z'};
 const f=window.__recoveryFixture={failReads:false,holdCreate:false,releaseCreate:null,holdCancelled:false,readers:[],expirations:0,holdPreparation:false,releasePreparation:null,abortedPreparations:0};
+const turnId='app04-turn';
+function finishTurn(value,stopped) {
+ value.running=false;value.lifecycle='idle';
+ value.input={...value.input,status:stopped?'failed':'consumed',revision:value.input.revision+1};
+ const text=stopped?'Saved cancelled reply':'Saved completed reply';
+ const metadata=stopped?{turnId,turnStatus:'cancelled',is_partial:true}:{turnId,turnStatus:'completed',finalPartIndex:0};
+ value.messages=[...value.messages.filter(message=>message.role==='user'),{id:'app04-reply',role:'assistant',parts:[{type:'text',text}],metadata}];
+ save(value);
+}
 async function transport(input,init={}) {
- const path=new URL(String(input),'http://fixture.invalid').pathname,method=init.method||'GET',body=init.body?JSON.parse(init.body):null;log(path,method,body);
+ const url=new URL(String(input),'http://fixture.invalid'),path=url.pathname,method=init.method||'GET',body=init.body?JSON.parse(init.body):null;log(url,method,body);
  if(path==='/auth/session')return Response.json({user:{id:'7',email:'fixture@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'a'.repeat(43)});
  if(method==='GET'&&f.failReads)throw new TypeError('Explicit fixture network failure');
  if(path==='/api/claude-agent/threads'&&method==='POST'){
@@ -33,10 +43,10 @@ async function transport(input,init={}) {
  }
  const value=read();
  if(path.includes('/messages'))return Response.json({thread:record,messages:value.messages,has_more:false,next_cursor:null,latest_message_id:value.messages.at(-1)?.id??null,unchanged:false});
- if(path.endsWith('/status'))return Response.json({running:value.running,lifecycle:value.running?'running':value.lifecycle??'idle',turn_count:value.messages.length?1:0,pending_tool_call_ids:[],tool_confirmation_observation:'known'});
- if(path.endsWith('/inputs')&&method==='GET')return Response.json({entries:[],local_owner:false});
+ if(path.endsWith('/status'))return Response.json({running:value.running,lifecycle:value.running?'running':value.lifecycle??'idle',...(value.running?{active_message_id:value.input.message_id,active_turn_id:value.input.dispatch_turn_id}:{}),turn_count:value.messages.length?1:0,pending_tool_call_ids:[],tool_confirmation_observation:'known'});
+ if(path.endsWith('/inputs')&&method==='GET')return Response.json({entries:value.input?[value.input]:[],local_owner:value.running,remote_running:false});
  if(path.endsWith('/stop')){
-  value.running=false;value.lifecycle='idle';value.messages=[...value.messages.filter(message=>message.role==='user'),{id:'app04-reply',role:'assistant',parts:[{type:'text',text:'Saved cancelled reply'}],metadata:{turnId:'app04-turn',turnStatus:'cancelled'}}];save(value);
+  finishTurn(value,true);
   return Response.json({ok:true,thread_id:record.id,stop_requested:true,running:false,lifecycle:'idle'});
  }
  throw Error('Unexpected fixture HTTP '+method+' '+path);
@@ -44,20 +54,27 @@ async function transport(input,init={}) {
 await loadBrowserSession(transport);
 const frame=event=>'data: '+JSON.stringify(event)+String.fromCharCode(10,10);
 async function stream(path,init={}) {
- const method=init.method||'GET',body=init.body?JSON.parse(init.body):null;log(path,method,body);
+ const url=new URL(path,'http://fixture.invalid'),method=init.method||'GET',body=init.body?JSON.parse(init.body):null;log(url,method,body);
  if(f.failReads)throw new TypeError('Explicit fixture stream failure');
- if(method==='POST'){const value=read();value.messages=[...value.messages,body.message];value.running=true;save(value);}
+ if(method==='POST'){
+  const value=read();value.messages=[...value.messages,body.message];value.running=true;
+  value.input={thread_id:record.id,message_id:body.message.id,queue_sequence:'1',revision:2,status:'dispatching',
+   dispatch_turn_id:turnId,created_at:'2026-11-02T00:00:00Z',text:body.message.parts[0].text};
+  save(value);
+ }
  let release;const wait=new Promise(resolve=>release=resolve),reader={release,cancelled:false};f.readers.push(reader);
  return {status:200,cancel(){reader.cancelled=true;if(!f.holdCancelled)release();},chunks:(async function*(){
-   yield frame({type:'message-metadata',turnId:'app04-turn'});
+   yield frame({type:'message-metadata',turnId});
    yield frame({type:'text-delta',delta:'Live partial reply'});
    await wait;
    yield frame({type:'text-delta',delta:' STALE READER'});
    yield frame({type:'finish',finishReason:'stop'});
  })()};
 }
-f.complete=()=>{const value=read();value.running=false;value.lifecycle='idle';value.messages=[...value.messages.filter(message=>message.role==='user'),{id:'app04-reply',role:'assistant',parts:[{type:'text',text:'Saved completed reply'}],metadata:{turnId:'app04-turn',turnStatus:'completed'}}];save(value);};
-f.loseLocalRuntime=()=>{const value=read();value.running=false;value.lifecycle='not_found';save(value);};
+f.complete=()=>finishTurn(read(),false);
+f.loseLocalRuntime=()=>{const value=read();value.running=false;value.lifecycle='not_found';delete value.input;save(value);};
+f.interrupt=(conflict=false)=>{const value=read();value.running=false;value.lifecycle='not_found';value.input.status='failed';
+ if(conflict)value.input.dispatch_turn_id='unrelated-turn';save(value);};
 f.releaseReaders=()=>f.readers.forEach(reader=>reader.release());
 f.readService=read;f.createRecovery=createNativeChatRecovery;f.readSettings=()=>Settings.get('ink-native-chat-recovery');
 f.writeSettings=value=>Settings.set({'ink-native-chat-recovery':value});f.diagnostics=()=>BackendRuntimeManager.getSnapshot();
@@ -78,7 +95,7 @@ function Thread({owner}) {
  return <main><Composer key={composerKey} recovery={recovery} session={session}/>
  <button onClick={()=>{session.newChat();setComposerKey(value=>value+1);}}>New chat</button><button onClick={()=>void session.stop()}>Stop</button><button onClick={session.retry}>Retry read</button>
  <button onClick={()=>window.__sessionPlatform.change('background')}>Background</button><button onClick={()=>window.__sessionPlatform.change('active')}>Foreground</button>
- <output aria-label="State">{JSON.stringify({threadId:session.threadId,messages:session.messages,running:session.running,posting:session.posting,recovering:session.recovering,unknown:session.unknown,stopping:session.stopping,error:session.error})}</output></main>;
+ <output aria-label="State">{JSON.stringify({threadId:session.threadId,messages:session.messages,running:session.running,posting:session.posting,recovering:session.recovering,unknown:session.unknown,recoveryOutcome:session.recoveryOutcome,stopping:session.stopping,error:session.error})}</output></main>;
 }
 function Harness(){const [owner,setOwner]=useState('owner-A');return <><button onClick={()=>setOwner(value=>value==='owner-A'?'owner-B':'owner-A')}>Switch account</button><Thread key={owner} owner={owner}/></>;}
 createRoot(document.querySelector('#root')).render(<Harness/>);
@@ -100,7 +117,7 @@ test.beforeEach(async({page})=>{
  await page.goto(base);await expect(page.getByRole('main')).toBeVisible();
 });
 const state=async(page:Page)=>JSON.parse(await page.getByLabel('State',{exact:true}).innerText());
-const calls=async(page:Page)=>page.evaluate(()=>(window as any).__recoveryFixture.readService().calls as {path:string;method:string;body:any}[]);
+const calls=async(page:Page)=>page.evaluate(()=>(window as any).__recoveryFixture.readService().calls as {path:string;method:string;body:any;expectedTurn:string|null}[]);
 const agentPosts=async(page:Page)=>(await calls(page)).filter(call=>call.path==='/api/claude-agent'&&call.method==='POST');
 async function send(page:Page){await page.getByLabel('Draft',{exact:true}).fill('One explicit submission');await page.getByRole('button',{name:'Send',exact:true}).click();await expect.poll(async()=>(await agentPosts(page)).length).toBe(1);}
 
@@ -120,15 +137,50 @@ for(const running of [false,true])test('reopening reads the same '+(running?'run
  await page.reload();await expect.poll(async()=>({id:(await state(page)).threadId,running:(await state(page)).running,unknown:(await state(page)).unknown})).toEqual({id:'app04-thread',running,unknown:false});
  await expect(page.getByLabel('Draft',{exact:true})).toHaveValue('Survive application recreation');
  const files=JSON.parse(await page.getByLabel('Files',{exact:true}).innerText());expect(files).toEqual([{id:'app04-file',name:'photo.png',mimeType:'image/png',size:12,storageKey:'app04-image',workspacePath:'files/photo.png',savedAt:'2026-11-02T00:00:00Z',hash:'fixture-hash'}]);
- expect(await agentPosts(page)).toHaveLength(1);expect((await calls(page)).filter(call=>call.path.endsWith('/stream')&&call.method==='GET').length).toBe(running?1:0);
- if(!running)expect((await state(page)).messages.at(-1).parts[0].text).toBe('Saved completed reply');
+ expect(await agentPosts(page)).toHaveLength(1);const reconnects=(await calls(page)).filter(call=>call.path.endsWith('/stream')&&call.method==='GET');expect(reconnects.map(call=>call.expectedTurn)).toEqual(running?['app04-turn']:[]);
+ if(!running){expect((await state(page)).recoveryOutcome).toBe('completed');expect((await state(page)).messages.at(-1).parts[0].text).toBe('Saved completed reply');}
 });
 test('reopening after local runtime loss reads a user-only tail without inventing completion or replaying it',async({page})=>{
  await send(page);await page.getByLabel('Draft',{exact:true}).fill('Keep a separate unsent draft');await expect.poll(()=>page.evaluate(()=>(window as any).__recoveryFixture.readSettings())).toContain('Keep a separate unsent draft');
  await page.evaluate(()=>(window as any).__recoveryFixture.loseLocalRuntime());await page.reload();
- await expect.poll(async()=>({id:(await state(page)).threadId,running:(await state(page)).running,unknown:(await state(page)).unknown})).toEqual({id:'app04-thread',running:false,unknown:false});
+ await expect.poll(async()=>{const current=await state(page);return {id:current.threadId,running:current.running,unknown:current.unknown,outcome:current.recoveryOutcome};}).toEqual({id:'app04-thread',running:false,unknown:true,outcome:'unknown'});
  expect((await state(page)).messages.map((message:any)=>message.role)).toEqual(['user']);await expect(page.getByLabel('Draft',{exact:true})).toHaveValue('Keep a separate unsent draft');expect(await agentPosts(page)).toHaveLength(1);expect((await calls(page)).filter(call=>call.path.endsWith('/stream')&&call.method==='GET')).toHaveLength(0);
 });
+test('failed dispatch after process death releases the original composer for one new message',async({page})=>{
+ await send(page);await page.getByLabel('Draft',{exact:true}).fill('Send this after restart');
+ await expect.poll(()=>page.evaluate(()=>(window as any).__recoveryFixture.readSettings())).toContain('Send this after restart');
+ await page.evaluate(()=>(window as any).__recoveryFixture.interrupt());
+ await page.reload();
+ await expect.poll(async()=>(await state(page)).recoveryOutcome).toBe('interrupted');
+ expect((await state(page)).unknown).toBe(false);
+ expect(await agentPosts(page)).toHaveLength(1);
+ await expect(page.getByLabel('Draft',{exact:true})).toHaveValue('Send this after restart');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect.poll(async()=>(await agentPosts(page)).length).toBe(2);
+ const [previous,next]=await agentPosts(page);
+ expect(next.body.id).toBe(previous.body.id);
+ expect(next.body.message.id).not.toBe(previous.body.message.id);
+ expect(next.body.message.parts[0].text).toBe('Send this after restart');
+ await page.evaluate(()=>{const f=(window as any).__recoveryFixture;f.complete();f.releaseReaders();});
+ await expect.poll(async()=>(await state(page)).recoveryOutcome).toBe('completed');
+ expect((await state(page)).messages.at(-1).parts[0].text).toBe('Saved completed reply');
+ expect(await agentPosts(page)).toHaveLength(2);
+});
+
+test('a failed receipt for another turn cannot unlock the original submission',async({page})=>{
+ await send(page);
+ await page.getByRole('button',{name:'Background',exact:true}).click();
+ await page.getByRole('button',{name:'Foreground',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__recoveryFixture.readSettings())).toContain('app04-turn');
+ await page.evaluate(()=>(window as any).__recoveryFixture.interrupt(true));
+ await page.reload();
+ await expect.poll(async()=>(await state(page)).recoveryOutcome).toBe('unknown');
+ await page.getByRole('button',{name:'Retry read',exact:true}).click();
+ await expect.poll(async()=>(await state(page)).recovering).toBe(false);
+ expect((await state(page)).unknown).toBe(true);
+ expect(await agentPosts(page)).toHaveLength(1);
+});
+
 test('background before Thread creation completes cancels further dispatch and restores the unsent draft',async({page})=>{
  await page.evaluate(()=>{(window as any).__recoveryFixture.holdCreate=true;});await page.getByLabel('Draft',{exact:true}).fill('Keep pre-dispatch input');await page.getByRole('button',{name:'Send',exact:true}).click();
  await expect.poll(async()=>(await calls(page)).filter(call=>call.path==='/api/claude-agent/threads').length).toBe(1);
@@ -144,7 +196,7 @@ test('background aborts pending context preparation before any business write',a
 test('Stop recovers idle independently of a cancelled reader and rejects its late events',async({page})=>{
  await page.evaluate(()=>{(window as any).__recoveryFixture.holdCancelled=true;});await send(page);await page.getByRole('button',{name:'Stop',exact:true}).click();
  await expect.poll(async()=>({running:(await state(page)).running,stopping:(await state(page)).stopping})).toEqual({running:false,stopping:false});
- expect((await state(page)).messages.at(-1).parts[0].text).toBe('Saved cancelled reply');await page.evaluate(()=>(window as any).__recoveryFixture.releaseReaders());
+ expect((await state(page)).recoveryOutcome).toBe('interrupted');expect((await state(page)).messages.at(-1).parts[0].text).toBe('Saved cancelled reply');await page.evaluate(()=>(window as any).__recoveryFixture.releaseReaders());
  await expect.poll(async()=>(await state(page)).messages.at(-1).parts[0].text).toBe('Saved cancelled reply');expect(await agentPosts(page)).toHaveLength(1);expect((await calls(page)).filter(call=>call.path.endsWith('/stop'))).toHaveLength(1);
  await page.reload();await expect.poll(async()=>(await state(page)).unknown).toBe(false);expect((await state(page)).messages.at(-1).metadata.turnStatus).toBe('cancelled');expect(await agentPosts(page)).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: parse optional owner-scoped identity for native reconnect.
 // [Sync] 2026-10-11: provider-executed native image operations have no local pending approval; ordinary and MCP approvals retain their existing policy.
 // [Sync] 2026-09-14: same-origin Cookie session with in-memory CSRF; no Browser OAuth Bearer/storage.
 import { browserRequestHeaders } from '../../lib/browserSession';
@@ -34,6 +35,8 @@ export interface ChatThreadStatusResult {
   turn_count: number;
   pending_tool_call_ids: string[];
   tool_confirmation_observation: 'known' | 'unknown';
+  active_turn_id?: string;
+  active_message_id?: string;
 }
 
 /** Load persisted history before sampling ephemeral runtime ownership.
@@ -94,6 +97,9 @@ export function parseChatThreadStatus(payload: unknown): ChatThreadStatusResult 
     turn_count: raw.turn_count as number,
     pending_tool_call_ids: [...pendingIds] as string[],
     tool_confirmation_observation: raw.tool_confirmation_observation,
+    ...(raw.running && typeof raw.active_turn_id === 'string' && raw.active_turn_id
+      && typeof raw.active_message_id === 'string' && raw.active_message_id
+      ? {active_turn_id:raw.active_turn_id,active_message_id:raw.active_message_id} : {}),
   };
 }
 

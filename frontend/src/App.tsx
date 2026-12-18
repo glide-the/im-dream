@@ -1,4 +1,5 @@
 // [Sync] 2026-11-27: 对话被其他端占用时显示运行提示并停用发送。
+// [Sync] 2026-11-26: show verified Chat recovery outcomes and disable expired operations.
 // [Sync] 2026-11-13: pass native composer tool selection to the existing session send/queue path.
 // [Sync] 2026-11-13: current-Agent tools trigger and migrated model picker reuse App-owned Agent/config callbacks.
 // [Sync] 2026-11-13: Chat tools navigate to the existing resource page through the native More owner.
@@ -144,7 +145,13 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   const writingRecoveryBlocked=Boolean(onReturnToWriting&&session.threadId===initialThreadId);
   const thread=session.threadId,messages=session.messages,running=session.running || session.posting || session.recovering,stopping=session.stopping,
     uncertain=!configLoaded || session.unknown || (session.recovering && !session.thread) || Boolean(session.thread?.deck_id && boundDeck?.id!==session.thread.deck_id);
-  const canStop=chatMainTurnCanStop(session.posting?'submitted':'ready',session.running,false) || stopping;
+  const canStop=(!session.unknown&&chatMainTurnCanStop(session.posting?'submitted':'ready',session.running,false)) || stopping;
+  const taskFeedback=session.recoveryOutcome==='unknown'?'结果待核实'
+    :session.error?'会话状态待核对，请重试读取。':null;
+  const settlement=session.recovering?'正在核实上次任务'
+    :session.recoveryOutcome==='completed'?'任务已完成'
+    :session.recoveryOutcome==='interrupted'?'任务已中断'
+    :session.backgroundDenied&&session.running?'请保持应用打开以继续处理':null;
   const colors=useInkColors();
   const foreground=colors['color-text-primary'];
   const taskActivity=useNativeTaskActivity(thread,{active:section==='chat'&&sideChat===null,running:session.running||session.posting,onSessionExpired:()=>void refreshSession()});
@@ -163,7 +170,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     setBoundDeck(undefined);let active=true;void getDeck(record.deck_id,clientFetch).then(deck=>{if(active)setBoundDeck(deck);}).catch(()=>{if(active)setContextReadError('Agent上下文暂时无法读取，请重试读取对话。');});
     return()=>{active=false;};
   },[session.thread?.id,session.thread?.deck_id,setup.revision]);
-  const selectThread=async(id:string)=>{if(id===session.threadId&&!session.unknown){setActivityOpen(false);setScheduledDetail(null);return;}await closeToolResultDocuments(toolDocumentOwner);setWorkspaceUri(null);setFileSidebarOpen(false);setActivityOpen(false);setScheduledDetail(null);setSketchOpen(false);setComposerKey(value=>value+1);return session.openThread(id);};
+  const selectThread=async(id:string)=>{if(id===session.threadId){setActivityOpen(false);setScheduledDetail(null);if(session.unknown)session.retry();return;}await closeToolResultDocuments(toolDocumentOwner);setWorkspaceUri(null);setFileSidebarOpen(false);setActivityOpen(false);setScheduledDetail(null);setSketchOpen(false);setComposerKey(value=>value+1);return session.openThread(id);};
   const deleteThread=(id:string,displayTitle?:string)=>{
     if(deleteRequest.current)return;
     const row=history.threads.find(item=>item.id===id)??activity.chat.data.find(item=>item.id===id);
@@ -193,7 +200,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   const toggleActivity=()=>{Keyboard.dismiss();setFileSidebarOpen(false);setWorkspaceUri(null);setScheduledDetail(null);setSketchOpen(false);setActivityOpen(value=>!value);};
   const toggleWorkspace=()=>{Keyboard.dismiss();setActivityOpen(false);setWorkspaceUri(null);setScheduledDetail(null);setSketchOpen(false);setFileSidebarOpen(value=>!value);};
   useEffect(()=>{if(configLoaded&&config.workspace_enabled===false)setFileSidebarOpen(false);},[configLoaded,config.workspace_enabled]);
-  const retryReads=()=>{setError('');setup.retry();if(session.error)void session.retry();else if(!setup.error&&!contextReadError)void history.reload();};
+  const retryReads=()=>{setError('');setup.retry();if(taskFeedback)void session.retry();else if(!setup.error&&!contextReadError)void history.reload();};
   const stop=()=>session.stop();
   const openSideChat=async(entry:ThreadInputEntry)=>{const task=await session.sideTask(entry);if(task&&visibleThread.current===entry.thread_id){recovery.rememberSideChat({threadId:task.thread_id});setSideChat({threadId:task.thread_id,documentOwner:{},notice:task.error_code?t('chat.inputQueue.sideChatLaunchFailed'):undefined});}};
   const closeSideChat=async()=>{
@@ -222,7 +229,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
         onSelectAgent={thread?voiceId=>{if(!selectedDeck?.voices?.some(voice=>voice.enabled && voice.id===voiceId))return;setBoundContext(current=>current.threadId===thread?{...current,voiceId}:current);}:undefined}/>}
         onNewChat={newChat} onToggleActivity={toggleActivity} onToggleWorkspace={toggleWorkspace} onShare={()=>{setActivityOpen(false);setFileSidebarOpen(false);setScheduledDetail(null);setWorkspaceUri(null);setSketchOpen(false);share.current?.open();}}/>:null}</View>
     {session.remoteRunning && <Text accessibilityRole="text" style={{color:foreground}}>{t('chat.continuation.busy')}</Text>}
-    {writingRecoveryBlocked || error || setup.error || contextReadError || session.error ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setup.error || contextReadError || '会话状态待核对，请重试读取。'}</Text><Pressable accessibilityRole="button" disabled={Boolean(setup.error)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
+    {writingRecoveryBlocked || error || setup.error || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setup.error || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setup.error)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
     <View style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
       quickActions={buildDefaultLandingQuickActions(t)} quickActionsDisabled={!configLoaded} onSelectThread={id=>void selectThread(id)}
       onDeleteThread={deleteThread}
@@ -231,11 +238,15 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
         sourceThread={taskActivity.data.links?.source} onNavigateThread={id=>void selectThread(id)}
         origin={origin} workspaceAvailability={workspaceAvailability} workspaceResources={fileResources} onOpenWorkspace={openWorkspace} onAddImageMaterial={addWorkspaceImage} historicalMessageIds={session.historicalMessageIds} historyHasMore={session.hasMore} historyLoading={session.loadingOlder}
         onLoadOlder={()=>void session.loadOlder()} onOpenLink={url=>{void openExternalLink(url,origin).catch(()=>setError('链接暂时无法打开。'));}}
-        renderOtherPart={(part,message,_index,presentation)=>isToolUIPart(part)?<ToolMessagePart documentOwner={toolDocumentOwner} part={part} origin={origin} threadId={thread??''} isLoading={session.running||session.posting} isLast={message.id===messages.at(-1)?.id} presentation={presentation}
-          toolChoice={config.im_full_access_enabled?'auto':toolChoice} settledToolCallIds={session.settled} runtimePendingToolCallIds={session.runtimePending} active={section==='chat'&&sideChat===null}
+        renderOtherPart={(part,message,_index,presentation)=>isToolUIPart(part)?<>
+          {(message.metadata as {turnStatus?:string}|undefined)?.turnStatus==='waiting'&&session.settled.has(part.toolCallId)
+            ?<InkLabel style={{color:foreground}}>本次操作已失效</InkLabel>:null}
+          <ToolMessagePart documentOwner={toolDocumentOwner} part={part} origin={origin} threadId={thread??''} isLoading={session.running||session.posting} isLast={message.id===messages.at(-1)?.id} presentation={presentation}
+          toolChoice={config.im_full_access_enabled?'auto':toolChoice} settledToolCallIds={session.settled} runtimePendingToolCallIds={session.runtimePending} active={section==='chat'&&sideChat===null&&!session.recovering&&!session.unknown}
           sendUserMessage={value=>{setToolChoice('auto');return session.sendUserMessage(value,thread??null);}} addToolResult={value=>session.addToolResult(value,thread??null)} onConfirmationSettled={id=>session.settleToolCall(id,thread??null)} onSessionExpired={()=>void refreshSession()}
-          onEditorJump={detail=>{setEditorJump({nonce:++editorJumpNonce.current,detail});openSection('more');}}/>:part.type==='file'?<FileMessagePart part={part} origin={origin} isUserMessage={message.role==='user'} resources={messageFiles} onOpenLink={url=>void openExternalLink(url).catch(()=>setError('链接暂时无法打开。'))}/>:null} />}
+          onEditorJump={detail=>{setEditorJump({nonce:++editorJumpNonce.current,detail});openSection('more');}}/></>:part.type==='file'?<FileMessagePart part={part} origin={origin} isUserMessage={message.role==='user'} resources={messageFiles} onOpenLink={url=>void openExternalLink(url).catch(()=>setError('链接暂时无法打开。'))}/>:null} />}
       composer={<View style={styles.shrink}>
+      {settlement?<InkLabel accessibilityLiveRegion="polite" style={{color:foreground,padding:8}}>{settlement}</InkLabel>:null}
       {session.preparing?<InkLabel accessibilityRole="text" style={{color:foreground,padding:8}}>{t('chat.continuation.preparing')}</InkLabel>:null}
       {session.queue.some(isThreadInputQueueCard)?<ScrollView accessibilityLabel={t('chat.inputQueue.region')} style={styles.queue} contentContainerStyle={{gap:4.8}} keyboardShouldPersistTaps="handled">
         {session.queue.filter(isThreadInputQueueCard).map(entry=><ThreadInputQueueCard key={entry.message_id} entry={entry} localOwner={session.localOwner} onGuide={session.guide} onCancel={session.cancelInput} onEdit={session.editInput} onSideChat={openSideChat}/>)}

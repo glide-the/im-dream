@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: persist each unresolved Chat submission under the original account and Thread.
 // [Input] Validated public account ID, original composer state and iOS Settings.
 // [Output] Account-scoped Thread selection, unsent text and completed attachment references.
 // [Pos] Native Chat restoration adapter; task state and ownership stay with the original server reads.
@@ -19,7 +20,10 @@ const fileSchema=z.strictObject({
 const composerSchema=z.strictObject({query:z.string(),uploadedFiles:z.array(fileSchema),toolChoice:z.enum(['auto','none','manual']),interruptedFiles:z.array(z.string())});
 const sideChatSchema=z.strictObject({threadId:z.string().min(1),writingSessionId:z.string().min(1).optional()});
 const slotSchema=z.strictObject({threadId:z.string().min(1).nullable(),composer:composerSchema.optional(),sideChat:sideChatSchema.optional()});
-const recordSchema=z.strictObject({ownerId:z.string().min(1),slots:z.record(z.string(),slotSchema)});
+const submissionSchema=z.strictObject({messageId:z.string().min(1),turnId:z.string().min(1).optional()});
+const recordSchema=z.strictObject({ownerId:z.string().min(1),slots:z.record(z.string(),slotSchema),
+  submissions:z.record(z.string(),submissionSchema).optional()});
+export type NativeChatSubmission=z.infer<typeof submissionSchema>;
 type Slot=z.infer<typeof slotSchema>;
 export type NativeSideChatPointer=z.infer<typeof sideChatSchema>;
 
@@ -28,7 +32,7 @@ export function createNativeChatRecovery(ownerId:string,initialThreadId?:string)
   const scope=initialThreadId?`thread:${initialThreadId}`:'main';
   let composerRevision=0;
   function record() {
-    const empty={ownerId,slots:{} as Record<string,Slot>};
+    const empty:z.infer<typeof recordSchema>={ownerId,slots:{}};
     try {
       if(Platform.OS!=='ios')return empty;
       const raw:unknown=Settings.get(key);
@@ -55,6 +59,20 @@ export function createNativeChatRecovery(ownerId:string,initialThreadId?:string)
   }
   return {
     read,
+    readSubmission(threadId:string) {return record().submissions?.[threadId];},
+    rememberSubmission(threadId:string,submission:NativeChatSubmission) {
+      if(Platform.OS!=='ios')return;
+      const next=record();
+      next.submissions={...next.submissions,[threadId]:submission};
+      Settings.set({[key]:JSON.stringify(next)});
+    },
+    settleSubmission(threadId:string,messageId:string) {
+      if(Platform.OS!=='ios')return;
+      const next=record();
+      if(next.submissions?.[threadId]?.messageId!==messageId)return;
+      delete next.submissions[threadId];
+      Settings.set({[key]:JSON.stringify(next)});
+    },
     // User navigation resets the original input instance. Late effects from that instance cannot restore it.
     selectThread(threadId:string|null) {composerRevision++;write({threadId,composer:undefined,...(!initialThreadId?{sideChat:undefined}:{})});},
     rememberThread(threadId:string) {write({threadId});},

@@ -1,3 +1,4 @@
+# [Sync] 2026-12-18: verify old iOS process ownership and fail closed across identity or revision changes.
 # [Sync] 2026-11-27: 覆盖可继续的独立输入与活动轮次的竞争拒绝。
 # [Sync] 2026-11-13: cover explicit MCP names and rejection of client connection configuration.
 # [Sync] 2026-11-20: verify history skips MCP reads for ordinary messages and recovers eligible legacy App results.
@@ -1087,3 +1088,60 @@ def test_chat_mcp_descriptors_reject_configuration_and_invalid_names(boundary, d
     response = request(client, "POST", "/api/claude-agent", json={"id": "owned-thread", "message": "tools", "tools": [descriptor]})
     assert response.status_code == 422
     assert not factory.run_requests
+
+
+@pytest.mark.parametrize("case", ["interrupted", "completed", "owner_conflict", "foreign_turn", "same_message", "live", "special"])
+def test_ios_previous_dispatch_read_then_distinct_send(boundary, monkeypatch, tmp_path, case):
+    from mobile_runtime import ios_chat_submission as native
+    from uuid import uuid4
+
+    client, outputs, calls, factory = boundary
+    monkeypatch.setenv("AGENT_CWD", str(tmp_path / "workspace"))
+    factory.accepting_input = lambda _: False
+    factory.owns_client_input = lambda *_: False
+    client.app.state.previous_native_dispatch = native.previous_dispatch
+    client.app.state.resolve_native_chat_submission = native.resolve_submission
+    owner = str(uuid4())
+    previous = native._NativeChatSubmission("old-token", "42", "owned-thread", "original")
+    previous.turn_id = "turn-1"
+    previous.remember_claim(owner, 2)
+    if case != "live":
+        monkeypatch.setattr(native, "_process_id", str(uuid4()))
+    entry = {"thread_id": "owned-thread", "message_id": "original", "queue_sequence": "1",
+             "status": "dispatching", "revision": 3, "dispatch_turn_id": "other" if case == "foreign_turn" else "turn-1",
+             "text": "first", "created_at": "2026-09-26T00:00:00Z"}
+    outputs["chat-input.list"] = {"entries": [entry]}
+    outputs["chat-message.list"] = {"messages": [
+        {**message_value(final=True, message_id="original"), "role": "user",
+         "metadata": {"kind": "scheduled-chat"} if case == "special" else None},
+        *([message_value()] if case == "completed" else []),
+    ]}
+    status = "consumed" if case == "completed" else "failed"
+    outputs["chat-input.continuation-progress"] = ((409, "CHAT_CONTINUATION_CLAIM_CONFLICT")
+        if case == "owner_conflict" else {"entry": {**entry, "status": status, "revision": 4}})
+    foreign = case in {"live", "foreign_turn", "special"}
+    for _ in range(2):
+        read = request(client, "GET", "/api/claude-agent/threads/owned-thread/inputs")
+        assert read.status_code == 200
+        assert read.json()["remote_running"] is foreign
+        assert read.json()["entries"][0]["status"] == ("dispatching" if foreign else status)
+        assert owner not in read.text
+    assert not factory.run_requests
+    assert all(name != "chat-input.continuation-progress" for name, *_ in calls)
+    message = "original" if case == "same_message" else "next"
+    token = str(uuid4())
+    monkeypatch.setitem(native.submissions, token, native._NativeChatSubmission(token, "42", "owned-thread", message))
+    response = client.post("/api/claude-agent",
+        headers={"authorization": "Bearer read-write", "x-dream-native-submission": token},
+        json={"id": "owned-thread", "resume": True,
+              "message": {"id": message, "parts": [{"type": "text", "text": "new input"}]}})
+    allowed = case in {"interrupted", "completed"}
+    assert response.status_code == (200 if allowed else 409), response.text
+    assert [item.message_id for item in factory.run_requests] == (["next"] if allowed else [])
+    writes = [value for name, value, _ in calls if name == "chat-input.continuation-progress"]
+    if allowed or case == "owner_conflict":
+        assert writes == [{"thread_id": "owned-thread", "message_id": "original", "owner": owner,
+                           "dispatch_turn_id": "turn-1", "expected_revision": 3,
+                           "action": "complete" if case == "completed" else "fail_after_query"}]
+    else:
+        assert not writes
