@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Cover direct creation and catalog recovery from the native title row, and Work entry and return from Installed.
 // [Sync] 2026-12-18: Check the published launch row and dirty-draft removal separately from management edit controls.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Production Native Deck manager/editor, original APIs/hooks and public-shape HTTP fixtures.
@@ -18,7 +19,7 @@ await loadBrowserSession(async()=>Response.json({user:{id:'1',email:'fixture@exa
 const now='2026-10-29T00:00:00Z';
 const voice=(deckId,id='writer')=>({id:deckId+'-'+id,deck_id:deckId,name:id==='writer'?'Writer':'New Voice',enabled:true,system_prompt:'Keep the original prompt',icon:'brain',color:'blue',is_system:false});
 const deck=(id,name,patch={})=>({id,name,description:'Original notes',enabled:true,is_system:false,agent_type:'chat',agent_type_revision:1,deck_version_capability:true,deck_version:1,deck_version_dirty:false,deck_version_status:'published',draft_revision:1,updated_at:now,voices:[voice(id)],...patch});
-const f=window.__nativeDeckFixture={calls:[],confirmations:[],confirmResult:true,trials:[],expirations:0,failUpdate:false,failPlugins:false,conflict:false,holdRelated:false,held:[],decks:[
+const f=window.__nativeDeckFixture={calls:[],confirmations:[],confirmResult:true,trials:[],expirations:0,failUpdate:false,failPlugins:false,conflict:false,holdRelated:false,held:[],failNextCreate:false,holdCatalogFailure:false,decks:[
 deck('notes','Published Notes',{parent_id:'template'}),deck('draft','Unpublished Notes',{deck_version:undefined,deck_version_dirty:true,deck_version_status:'unpublished'}),deck('disabled','Disabled Notes',{enabled:false}),
 deck('system','System Notes',{is_system:true,enabled:false}),deck('default','Default Notes',{publish_block_reason:'default_initialized',enabled:false}),deck('dream','Dream Workspace',{agent_type:'dream'}),
 ...Array.from({length:7},(_,i)=>deck('extra-'+i,'Other Notes '+i))],versions:{},refs:[],threads:Array.from({length:21},(_,i)=>({id:'related-'+i,title:'Existing related Chat '+i,deck_id:'notes',created_at:now,updated_at:now})),created:0};
@@ -28,7 +29,18 @@ const dirty=id=>{const row=f.decks.find(deck=>deck.id===id);row.draft_revision++
 async function transport(input,init={}){
  const url=new URL(String(input),'http://fixture.invalid'),method=init.method||'GET',path=url.pathname,body=init.body?JSON.parse(init.body):undefined;
  f.calls.push({path:url.pathname+url.search,method,body,headers:Object.fromEntries(new Headers(init.headers))});
- if(path==='/api/decks/catalog'&&method==='GET')return Response.json({decks:structuredClone(f.decks)});
+ if(path==='/api/decks/catalog'&&method==='GET'){
+   if(f.holdCatalogFailure){
+     f.holdCatalogFailure=false;
+     await new Promise(resolve=>f.held.push(resolve));
+     return Response.json({detail:'Catalog temporarily unavailable.'},{status:503});
+   }
+   return Response.json({decks:structuredClone(f.decks)});
+ }
+ if(path==='/api/decks'&&method==='POST'&&f.failNextCreate){
+   f.failNextCreate=false;
+   return Response.json({detail:'Creation was rejected.'},{status:422});
+ }
  if(path==='/api/decks'&&method==='POST'){const id='created-'+(++f.created);f.decks.push(deck(id,body.name,{...body,voices:[],deck_version:undefined,deck_version_dirty:true,deck_version_status:'unpublished'}));return Response.json({deck_id:id});}
  if(path==='/api/voices'&&method==='POST'){const row=f.decks.find(deck=>deck.id===body.deck_id),record={...voice(row.id,'new-'+row.voices.length),...body};row.voices.push(record);dirty(row.id);return Response.json({voice_id:record.id});}
  const vm=/^\/api\/voices\/([^/]+)$/.exec(path);
@@ -69,7 +81,10 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>{await server?.close();});
 test.beforeEach(async({page})=>{const errors:string[]=[];diagnostics.set(page,errors);page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(base).origin?route.continue():route.abort());await page.setViewportSize({width:390,height:844});await page.goto(base);await expect(page.getByRole('button',{name:"Open Kastention settings",exact:true})).toBeVisible();});
 test.afterEach(async({page})=>{expect(diagnostics.get(page)).toEqual([]);});
-async function work(page:Page){await page.getByRole('button',{name:"Open Kastention settings",exact:true}).click();await expect(page.getByTestId('native-deck-management')).toBeVisible();}
+async function work(page:Page){
+  await page.getByTestId('native-deck-installed-heading').getByRole('button',{name:'Open Kastention settings',exact:true}).click();
+  await expect(page.getByTestId('native-deck-management')).toBeVisible();
+}
 async function edit(page:Page){await work(page);await page.getByRole('button',{name:'Edit Published Notes',exact:true}).click();await expect(page.getByRole('textbox',{name:"Kastention name",exact:true})).toHaveValue('Published Notes');await expect(page.getByRole('button',{name:'版本记录',exact:true})).toBeEnabled();}
 async function calls(page:Page){return page.evaluate(()=>(window as any).__nativeDeckFixture.calls);}
 
@@ -80,6 +95,84 @@ test('native Work preserves full inventory, system locks, filters and pagination
   await page.getByRole('button',{name:'Next',exact:true}).click();await expect(page.getByText('Page 2 of 2',{exact:true})).toBeVisible();
   await page.getByRole('textbox',{name:"Search managed Kastention",exact:true}).fill('unpublished');await expect(page.getByRole('button',{name:'Edit Unpublished Notes',exact:true})).toBeVisible();
   await expect(page.getByText('Page 2 of 2',{exact:true})).toHaveCount(0);expect(await calls(page)).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.getByRole('button',{name:'‹ Back to app',exact:true}).click();
+  await expect(page.getByTestId('native-deck-management')).toBeHidden();
+  await expect(page.getByTestId('native-deck-header').getByRole('heading',{name:'Kastention',exact:true})).toBeVisible();
+  await expect(page.getByTestId('native-deck-card-notes')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Edit Unpublished Notes',exact:true})).toHaveCount(0);
+  expect(await calls(page)).toEqual([]);
+});
+
+test('native home refresh keeps filtered results during a failed read and applies the next catalog',async({page})=>{
+  const home=page.getByTestId('native-deck-home');
+  const refresh=home.getByTestId('native-deck-header').getByRole('button',{name:'Refresh',exact:true});
+  const search=home.getByRole('textbox',{name:'Search available Kastention',exact:true});
+  const result=home.getByTestId('native-deck-card-notes');
+  const excluded=home.getByTestId('native-deck-card-extra-0');
+  await expect(excluded).toBeVisible();
+  await search.fill('Published');
+  await expect(excluded).toHaveCount(0);
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.holdCatalogFailure=true;});
+  await refresh.click();
+  try {
+    await expect.poll(()=>page.evaluate(()=>(window as any).__nativeDeckFixture.held.length)).toBe(1);
+    await expect(refresh).toBeDisabled();
+    await expect(result).toHaveAccessibleName('Open Published Notes');
+  } finally {
+    await page.evaluate(()=>(window as any).__nativeDeckFixture.held.splice(0).forEach((release:()=>void)=>release()));
+  }
+  const failure=page.getByRole('alert').filter({hasText:'Catalog temporarily unavailable.'});
+  await expect(failure).toBeVisible();
+  await expect(search).toHaveValue('Published');
+  await expect(result).toHaveAccessibleName('Open Published Notes');
+  await expect(excluded).toHaveCount(0);
+  await expect(refresh).toBeEnabled();
+  expect(await calls(page)).toHaveLength(1);
+  await page.evaluate(()=>{
+    const fixture=(window as any).__nativeDeckFixture;
+    fixture.decks.find((row:{id:string})=>row.id==='notes').name='Published Notes updated';
+  });
+  await refresh.click();
+  await expect(result).toHaveAccessibleName('Open Published Notes updated');
+  await expect(failure).toHaveCount(0);
+  await expect(search).toHaveValue('Published');
+  await expect(excluded).toHaveCount(0);
+  expect((await calls(page)).map(({method,path}:{method:string;path:string})=>[method,path])).toEqual([
+    ['GET','/api/decks/catalog'],['GET','/api/decks/catalog'],
+  ]);
+});
+
+test('native home Create retries a rejected request and opens the new draft directly in the editor',async({page})=>{
+  const create=page.getByTestId('native-deck-header').getByRole('button',{name:'Create',exact:true});
+  const name=page.getByRole('textbox',{name:'Kastention name',exact:true});
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.failNextCreate=true;});
+  await create.click();
+  const failure=page.getByRole('alert').filter({hasText:'Creation was rejected.'});
+  await expect(failure).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(create).toBeEnabled();
+  expect(await calls(page)).toHaveLength(1);
+  await create.click();
+  await expect(name).toHaveValue('New Kastention');
+  await expect(page.getByTestId('native-deck-management')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'版本记录',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(name).toHaveCount(0);
+  await expect(failure).toHaveCount(0);
+  await expect(create).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open New Kastention',exact:true})).toHaveCount(0);
+  await work(page);
+  await page.getByRole('textbox',{name:'Search managed Kastention',exact:true}).fill('New Kastention');
+  await expect(page.getByRole('button',{name:'Edit New Kastention',exact:true})).toBeVisible();
+  const requests=await calls(page);
+  const creates=requests.filter((call:{method:string})=>call.method!=='GET');
+  expect(creates).toHaveLength(2);
+  for(const request of creates){
+    expect(request).toMatchObject({method:'POST',path:'/api/decks',body:{name:'New Kastention',description:'Describe your Kastention here',icon:'brain',color:'blue'}});
+    expect(request.headers['x-ink-csrf']).toHaveLength(43);
+  }
+  expect(requests.filter((call:{path:string})=>call.path==='/api/decks/catalog')).toHaveLength(1);
+  expect(await page.evaluate(()=>(window as any).__nativeDeckFixture.created)).toBe(1);
 });
 test('native create retains original defaults and blur-save failure preserves the local draft for retry',async({page})=>{
   await work(page);await page.getByRole('button',{name:"Create Kastention",exact:true}).click();const field=page.getByRole('textbox',{name:"Kastention name",exact:true});await expect(field).toHaveValue("New Kastention");

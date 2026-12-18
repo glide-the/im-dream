@@ -1,7 +1,8 @@
+// [Sync] 2026-12-19: Share the existing settings and refresh strokes with the native Deck home controls.
 // [Sync] 2026-10-30: preserve original IconList geometry for the task activity toolbar.
 // [Sync] 2026-10-28: retain original download/maximize SVG geometry for native Workspace references.
 // [Sync] 2026-10-28: retain original copy/check, history disclosure and scroll-to-bottom SVG geometry.
-// [Input] Geometry copied exactly from the corresponding Icons.tsx exports.
+// [Input] Geometry from Icons.tsx and the refresh action in AssistMessagePart.tsx.
 // [Output] Native SVG leaf icons; the existing DOM SVG file remains unchanged.
 // [Pos] Platform-specific renderer for the original Chat icon family.
 // [Sync] 2026-10-28: retain original trash geometry for the native queue-card actions.
@@ -16,6 +17,12 @@ function createIcon(paths: ReactNode) {
     return <Svg width={width} height={height} color={color} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" accessible={false}>{paths}</Svg>;
   };
 }
+export const IconSettings = createIcon(<><Circle cx="12" cy="12" r="3" /><Path d="M19.4 15a7.9 7.9 0 0 0 .1-2l2.1-1.6-2-3.4-2.5 1a7.8 7.8 0 0 0-1.6-.9l-.4-2.7h-4l-.4 2.7a7.8 7.8 0 0 0-1.6.9l-2.5-1-2 3.4 2.1 1.6a7.9 7.9 0 0 0 .1 2L2.5 16.6l2 3.4 2.5-1a7.8 7.8 0 0 0 1.6.9l.4 2.7h4l.4-2.7a7.8 7.8 0 0 0 1.6-.9l2.5 1 2-3.4z" /></>);
+export const IconRefresh = createIcon(<>
+  <Polyline points="23 4 23 10 17 10" />
+  <Polyline points="1 20 1 14 7 14" />
+  <Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+</>);
 export const IconSearch = createIcon(<><Circle cx="11" cy="11" r="7" /><Path d="M20 20l-3.5-3.5" /></>);
 export const IconBell = createIcon(<><Path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><Path d="M10 21h4" /></>);
 export const IconImage = createIcon(<><Rect x="3" y="4" width="18" height="16" rx="3" /><Path d="M7 14l3-3 4 4 3-3 3 3" /><Circle cx="9" cy="9" r="1.5" /></>);

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Provide a compact native preview and draft-management hint.
 // [Sync] 2026-12-18: Name navigation failures, accepted runs and confidence levels in both languages.
 // [Sync] 2026-12-18: Localize writing status and clipboard feedback.
 // [Sync] 2026-12-18: Name controls and recovery feedback across the UI v3.1 surfaces.
@@ -384,6 +385,7 @@ const resources = {
           title: 'Kastention',
           description: 'Manage the Kastention you use with Chat and Dream',
           launchDescription: 'Open an available Kastention; manage drafts and other Kastention in Settings',
+          launchHint: 'Tap to preview. Manage drafts in Settings.',
           enabledTitle: 'Installed',
           enabledEmpty: 'No Kastention is available.',
           availableEmpty: 'No Kastention is available on this page.',
@@ -1692,6 +1694,7 @@ const resources = {
           title: '卡片结构',
           description: '管理在 Chat 和 Dream 中使用的卡片结构',
           launchDescription: '打开可用的卡片结构；草稿及其他卡片结构请前往设置管理',
+          launchHint: '点选预览，在设置中管理草稿。',
           enabledTitle: '已安装',
           enabledEmpty: '当前没有可用卡片结构。',
           availableEmpty: '当前页面没有可用卡片结构。',

@@ -1,6 +1,7 @@
 // [Sync] 2026-11-03: follow renamed Kastention UI labels; retain fixture identities and native journey.
-// [Input] Explicit installed application bundle ID and the existing normal Deck preview.
-// [Output] Actual native drag, information visibility and navigation geometry evidence.
+// [Sync] 2026-12-19: Check one localized launcher title across the app shell, its actions and the bottom tabs.
+// [Input] Explicit installed application bundle ID and existing authenticated home, preview or settings.
+// [Output] Native launcher headings, action geometry, drag and navigation evidence.
 // [Pos] Read-only XCTest UI acceptance; no login, message, model, file or business mutation.
 // [Sync] 2026-10-29: verify the installed native maintenance form and version/plugin navigation without edits.
 // [Sync] 2026-10-29: observe original model settings, prompt focus and return without selecting or saving configuration.
@@ -9,6 +10,72 @@ import XCTest
 
 @MainActor
 final class DeckScrollUITests: XCTestCase {
+    // Start with the main tabs visible, default text size, keyboard closed and the launcher at the top.
+    func testLauncherHeaderAndTabsReadOnly() throws {
+        continueAfterFailure = false
+        let bundleID = try XCTUnwrap(ProcessInfo.processInfo.environment["INK_IOS_UI_TARGET_BUNDLE_ID"])
+        XCTAssertFalse(bundleID.isEmpty)
+        let app = XCUIApplication(bundleIdentifier: bundleID)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        let elements = app.descendants(matching: .any)
+        let tab = elements["main-tab-decks"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10) && tab.isHittable)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        if !tab.isSelected { tab.tap() }
+
+        let title = elements["native-deck-title"].firstMatch
+        let search = elements["native-deck-search"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10) && search.waitForExistence(timeout: 10))
+        let names = ["Kastention", "卡片结构"]
+        XCTAssertTrue(names.contains(title.label))
+        XCTAssertEqual(tab.label, title.label)
+        XCTAssertTrue(tab.isSelected)
+        let zh = title.label == "卡片结构"
+        let refresh = app.buttons[zh ? "刷新" : "Refresh"]
+        let create = app.buttons[zh ? "创建" : "Create"]
+        let settings = app.buttons[zh ? "打开卡片结构设置" : "Open Kastention settings"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            refresh.exists && refresh.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(search.isHittable && search.isEnabled)
+        let viewport = app.frame
+        let input = search.frame
+        // Count both names across the entire shell, even in Chinese. The selected tab repeats the name below.
+        let labels = elements.matching(NSPredicate(format: "label IN %@", names)).allElementsBoundByIndex
+        let headings = labels.filter { element in
+            let frame = element.frame
+            return viewport.intersects(frame) && frame.maxY <= input.minY
+        }
+        XCTAssertEqual(headings.map(\.identifier), ["native-deck-title"])
+        for control in [refresh, create, settings] {
+            XCTAssertTrue(control.isEnabled && control.isHittable)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(title.frame.maxX, refresh.frame.minX)
+        XCTAssertLessThanOrEqual(refresh.frame.maxX, create.frame.minX)
+        for action in [refresh, create] {
+            XCTAssertLessThan(action.frame.minY, title.frame.midY)
+            XCTAssertGreaterThan(action.frame.maxY, title.frame.midY)
+            XCTAssertLessThanOrEqual(action.frame.maxY, input.minY)
+        }
+        XCTAssertLessThanOrEqual(input.maxY, settings.frame.minY)
+        for item in [elements["main-tab-chat"].firstMatch, tab, elements["main-tab-more"].firstMatch] {
+            XCTAssertTrue(item.isHittable)
+            XCTAssertGreaterThanOrEqual(item.frame.minY, settings.frame.maxY)
+        }
+
+        // Some iOS accessibility trees flatten the non-interactive row. Never capture the query or catalog.
+        let header = elements["native-deck-header"].firstMatch
+        let capture = header.exists && header.frame.maxY <= input.minY ? header : title
+        let image = XCTAttachment(screenshot: capture.screenshot())
+        image.name = "native-deck-launcher-title"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     func testModelSettingsReadOnlyNavigation() throws {
         continueAfterFailure = false
         let bundleID = try XCTUnwrap(ProcessInfo.processInfo.environment["INK_IOS_UI_TARGET_BUNDLE_ID"])
