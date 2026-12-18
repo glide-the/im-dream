@@ -1,4 +1,6 @@
+# [Sync] 2026-12-18: Project interrupted local dispatches on reads and close only their exact claims on a new native send.
 # [Sync] 2026-11-27: 拒绝竞争发送，返回当前输入端和远端占用。
+# [Sync] 2026-11-26: project owned active turn identity and bind embedded submissions after ownership validation.
 # [Sync] 2026-11-20: history loads current MCP App descriptors only for saved results that need projection.
 # [Sync] 2026-11-13: public Chat tools project platform types and explicit MCP names per message and queue input.
 # [Sync] 2026-11-08: only the same sole unclaimed pending input may explicitly retry preparation; uncertain dispatch stays blocked.
@@ -105,7 +107,7 @@ from pathlib import Path
 from typing import Annotated, Any, List, Literal, Mapping, Optional
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -308,6 +310,7 @@ class PublicToolChoice(str, Enum):
 
 
 class PublicAssistantTurnStatus(str, Enum):
+    WAITING = "waiting"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
     ERROR = "error"
@@ -463,6 +466,7 @@ class PublicChatMetadataDto(BaseModel):
                 turn_status in {
                     PublicAssistantTurnStatus.CANCELLED,
                     PublicAssistantTurnStatus.ERROR,
+                    PublicAssistantTurnStatus.WAITING,
                 }
                 and final_part_index is None
                 and is_partial is True
@@ -1122,14 +1126,59 @@ async def claude_agent_skill_commands(
     )
 
 
+async def _previous_native_input(current_user, chat, thread_id, entries, lookup, *, new_message_id=None):
+    """GET only projects the outcome. A distinct explicit POST can retire this exact claim."""
+    pending = [item for item in entries if item.status in ("dispatching", "state_unknown")]
+    if lookup is None or len(pending) != 1 or pending[0].thread_id != thread_id:
+        return entries
+    entry = pending[0]
+    progress = lookup(str(current_user["user_id"]), entry)
+    if progress is None or new_message_id == entry.message_id:
+        return entries
+    history = await _chat_invoke(current_user, chat.list_messages, chat_dto.ThreadIdInputDTO(thread_id=thread_id))
+    user = next((row for row in history.messages if row.id == entry.message_id and row.role == "user"), None)
+    if user is None or user.metadata_decode_error or (user.metadata or {}).get("kind"):
+        return entries
+    replies = [row for row in history.messages if row.role == "assistant"
+               and (row.metadata or {}).get("turnId") == entry.dispatch_turn_id]
+    if any(row.metadata_decode_error for row in history.messages if row.role == "assistant"):
+        return entries
+    if len(replies) > 1:
+        return entries
+    status = "failed"
+    if replies:
+        meta = replies[0].metadata
+        if meta.get("turnStatus") == "completed" and meta.get("is_partial") is not True:
+            progress = progress.model_copy(update={"action": "complete"})
+            status = "consumed"
+        elif meta.get("turnStatus") not in ("cancelled", "error"):
+            return entries
+    if new_message_id is None:
+        resolved = entry.model_copy(update={"status": status})
+    else:
+        result = await _chat_invoke(current_user, chat.continuation_progress, progress)
+        resolved = result.entry
+        if (resolved.thread_id != thread_id or resolved.message_id != entry.message_id
+                or resolved.dispatch_turn_id != entry.dispatch_turn_id or resolved.status != status
+                or resolved.revision <= entry.revision):
+            raise HTTPException(status_code=409, detail={"error_code": "CHAT_INPUT_RECONCILIATION_REQUIRED"})
+    return [resolved if item is entry else item for item in entries]
+
+
 @router.post("/api/claude-agent")
 async def claude_agent_stream(
     body: ClaudeAgentRequestBody,
     current_user: dict = Depends(get_current_user),
     chat: AdminChatData = Depends(get_admin_chat_data),
     owner: AdminRequestAuth = Depends(get_admin_request_auth),
+    http_request: Request = None,
 ):
-    return await _claude_agent_stream_impl(body, current_user, chat, owner)
+    resolve_native = getattr(http_request.app.state, "resolve_native_chat_submission", None) if http_request is not None else None
+    token = http_request.headers.get("x-dream-native-submission") if http_request is not None else None
+    return await _claude_agent_stream_impl(
+        body, current_user, chat, owner,
+        native_request=(resolve_native, token) if resolve_native is not None and token else None,
+    )
 
 
 async def _claude_agent_stream_impl(
@@ -1139,6 +1188,7 @@ async def _claude_agent_stream_impl(
     owner: AdminRequestAuth,
     *,
     scheduled_dispatch=None,
+    native_request=None,
 ):
     """SSE streaming endpoint for Claude Agent.
 
@@ -1178,6 +1228,13 @@ async def _claude_agent_stream_impl(
                 "message": "The message identifier uses a reserved namespace.",
             },
         )
+
+    native_submission = None
+    if native_request is not None:
+        resolve_native, token = native_request
+        native_submission = resolve_native(token, str(user_id), thread_id, message_id)
+        if native_submission is None or body.reconnect:
+            raise HTTPException(status_code=409, detail={"error_code": "NATIVE_CHAT_SUBMISSION_CLOSED"})
 
     if scheduled_dispatch is not None and (body.reconnect
         or body.resume is not scheduled_dispatch.resume_existing_thread):
@@ -1226,7 +1283,13 @@ async def _claude_agent_stream_impl(
             if detail.get("error_code") != "ADMIN_CAPABILITY_UNAVAILABLE":
                 raise
         else:
-            if any(entry.status in ("dispatching", "state_unknown") for entry in queue_snapshot.entries):
+            entries = queue_snapshot.entries
+            if native_submission is not None and message_id:
+                entries = await _previous_native_input(
+                    current_user, chat, thread_id, entries, native_submission.previous_dispatch,
+                    new_message_id=message_id,
+                )
+            if any(entry.status in ("dispatching", "state_unknown") for entry in entries):
                 raise HTTPException(status_code=409, detail={"error_code": "CHAT_CONTINUATION_BUSY"})
 
     message_text = body.get_message_text()
@@ -1573,6 +1636,7 @@ async def _claude_agent_stream_impl(
         ),
         message_metadata=message_metadata,
         user_message_pre_persisted=scheduled_dispatch is not None,
+        native_submission=native_submission,
         scheduled_turn_id=(scheduled_dispatch.turn_id if scheduled_dispatch is not None else None),
         inherit_cached_editor_state=scheduled_dispatch is None,
         # NOTE (2026-08-02, deck-integration-delta): Deck plugin
@@ -1982,6 +2046,7 @@ async def claude_agent_thread_subagents(
 @router.get("/api/claude-agent/threads/{thread_id}/stream")
 async def claude_agent_thread_stream(
     thread_id: str,
+    expected_turn_id: str | None = None,
     current_user: dict = Depends(get_current_user),
     chat: AdminChatData = Depends(get_admin_chat_data),
 ):
@@ -2000,7 +2065,9 @@ async def claude_agent_thread_stream(
         raise HTTPException(status_code=409, detail="Thread is not running")
 
     async def generate():
-        async for frame in claude_agent_thread_factory.subscribe_stream(thread_id):
+        frames = (claude_agent_thread_factory.subscribe_stream(thread_id, expected_turn_id=expected_turn_id)
+                  if expected_turn_id is not None else claude_agent_thread_factory.subscribe_stream(thread_id))
+        async for frame in frames:
             yield frame
 
     return streaming_sse_response(generate())
@@ -2013,6 +2080,7 @@ def _owns_chat_input(thread_id: str, client_id: str | None) -> bool:
 @router.get("/api/claude-agent/threads/{thread_id}/inputs")
 async def claude_agent_thread_inputs(
     thread_id: str,
+    http_request: Request = None,
     chat_client_id: str | None = Query(default=None, min_length=1, max_length=128),
     current_user: dict = Depends(get_current_user),
     chat: AdminChatData = Depends(get_admin_chat_data),
@@ -2024,10 +2092,15 @@ async def claude_agent_thread_inputs(
         chat_dto.ThreadIdInputDTO(thread_id=thread_id),
     )
     local_owner = _owns_chat_input(thread_id, chat_client_id)
-    remote_running = not local_owner and (claude_agent_thread_factory.accepting_input(thread_id)
-        or any(entry.status in ("dispatching", "state_unknown") for entry in result.entries))
+    active = claude_agent_thread_factory.accepting_input(thread_id)
+    entries = result.entries
+    lookup = getattr(http_request.app.state, "previous_native_dispatch", None) if http_request else None
+    if lookup and not local_owner and not active:
+        entries = await _previous_native_input(current_user, chat, thread_id, entries, lookup)
+    remote_running = not local_owner and (active
+        or any(entry.status in ("dispatching", "state_unknown") for entry in entries))
     return {
-        "entries": [entry.model_dump() for entry in result.entries],
+        "entries": [entry.model_dump() for entry in entries],
         "local_owner": local_owner,
         "remote_running": remote_running,
     }
@@ -2871,11 +2944,14 @@ async def claude_agent_thread_status(
         }
 
     lifecycle: str = snapshot.get("lifecycle", "idle")
+    active_identity = getattr(claude_agent_thread_factory, "active_turn_identity", None)
+    identity = active_identity(thread_id, str(user_id)) if callable(active_identity) else {}
     return {
         "running": lifecycle == "running",
         "lifecycle": lifecycle,
         "turn_count": snapshot.get("turn_count", 0),
         **confirmation_snapshot,
+        **identity,
     }
 
 

@@ -1,4 +1,5 @@
 # [Sync] 2026-11-27: 按输入端限制并发提交，授权到期时结束本地执行。
+# [Sync] 2026-11-26: bind native acceptance to the owned producer and scope expiry and reconnect to its turn.
 # [Sync] 2026-11-13: queued inputs replace MCP names with their own submission selection, including empty.
 # [Sync] 2026-11-04: 排队输入独立保存tools选择并按本次消息传递，缺省不继承上一条端侧工具。
 # [Sync] 2026-11-04: avoid a second terminal transition for Service-owned continuation claims.
@@ -463,6 +464,13 @@ class ClaudeAgentThreadFactory:
                     f"Session {session_id!r} is already running; use reconnect instead"
                 )
 
+
+            if request.native_submission is not None and not request.native_submission.can_start:
+                for owner in (request.admin_turn_persistence, request.admin_gateway_runtime, request.admin_editor_runtime):
+                    if owner is not None:
+                        await asyncio.to_thread(owner.close)
+                return
+
             if request.task_result_turn_id is not None:
                 metadata = request.message_metadata
                 if (
@@ -514,6 +522,13 @@ class ClaudeAgentThreadFactory:
             # _run_turn_task releases the lock when the turn ends (or on early
             # disconnect the task keeps running and still owns lock release).
             release_lock_on_exit = False
+            if request.native_submission is not None:
+                accepted_turn = state.current_turn_id
+
+                async def stop_native_turn():
+                    return await self.stop_thread(session_id, expected=(accepted_turn, bg_task))
+
+                request.native_submission.accept(accepted_turn, bg_task, stop_native_turn)
 
             token = await bus.subscribe()
             try:
@@ -727,16 +742,18 @@ class ClaudeAgentThreadFactory:
                 return entry, False
             return entry, True
 
-    async def subscribe_stream(self, session_id: str) -> AsyncGenerator[str, None]:
+    async def subscribe_stream(self, session_id: str, *, expected_turn_id: str | None = None) -> AsyncGenerator[str, None]:
         """Subscribe to an in-flight turn using the public Chat SSE adapter."""
 
         adapter = ChatStreamAdapter()
-        async for event in self._subscribe_events(session_id):
+        async for event in self._subscribe_events(session_id, expected_turn_id=expected_turn_id):
             yield adapter.encode(event)
 
     async def _subscribe_events(
         self,
         session_id: str,
+        *,
+        expected_turn_id: str | None = None,
     ) -> AsyncGenerator[NormalizedAgentEvent, None]:
         """Subscribe to protocol-neutral replay and live events."""
 
@@ -744,7 +761,11 @@ class ClaudeAgentThreadFactory:
         _validate_session_id(session_id)
         state = self._pool.get(session_id)
         if state is None or state.lifecycle != AgentRunLifecycle.RUNNING:
+            if expected_turn_id is not None:
+                return
             raise RuntimeError(f"No running session for {session_id!r}")
+        if expected_turn_id is not None and state.current_turn_id != expected_turn_id:
+            return
         bus = state.event_bus
         if bus is None:
             raise RuntimeError(f"Session {session_id!r} has no active EventBus")
@@ -878,6 +899,8 @@ class ClaudeAgentThreadFactory:
                         dispatch_turn_id=active_queue_claim.dispatch_turn_id,
                     )
                     active_queue_claim = None
+                if current_request.native_submission is not None:
+                    current_request.native_submission.finish()
                 if continuation is None:
                     if (
                         not execution.sdk_terminal_received
@@ -906,6 +929,7 @@ class ClaudeAgentThreadFactory:
                         mcp_server_names=item.mcp_server_names,
                         user_message_pre_persisted=True,
                         queued_input_claim=active_queue_claim,
+                        native_submission=None,
                         attachments=None,
                     )
                     continue
@@ -1133,7 +1157,9 @@ class ClaudeAgentThreadFactory:
         )
         self._track_owned_task(self._phase4_tasks, phase4_task)
 
-    async def stop_thread(self, session_id: str) -> dict[str, Any]:
+    async def stop_thread(
+        self, session_id: str, *, expected: tuple[str, asyncio.Task] | None = None,
+    ) -> dict[str, Any]:
         """Cancel the currently running turn without destroying the thread.
 
         This is intentionally narrower than ``close_thread``: it stops the
@@ -1151,6 +1177,8 @@ class ClaudeAgentThreadFactory:
             }
 
         bg_task = state.bg_task
+        if expected is not None and (state.current_turn_id != expected[0] or bg_task is not expected[1]):
+            return {"stop_requested": False, "running": False, "lifecycle": "changed"}
         if (
             state.lifecycle != AgentRunLifecycle.RUNNING
             or bg_task is None
@@ -1191,6 +1219,14 @@ class ClaudeAgentThreadFactory:
 
     def session_snapshot(self, session_id: str) -> Optional[dict[str, Any]]:
         return self._pool.snapshot_session(session_id)
+
+    def active_turn_identity(self, session_id: str, actor_id: str) -> dict[str, str]:
+        state = self._pool.get(session_id)
+        if (state is None or state.lifecycle != AgentRunLifecycle.RUNNING
+                or state.current_user_id != actor_id or not state.current_turn_id
+                or not state.current_message_id):
+            return {}
+        return {"active_turn_id": state.current_turn_id, "active_message_id": state.current_message_id}
 
     def accepting_input(self, thread_id: str) -> bool:
         return thread_id in self._input_accepting

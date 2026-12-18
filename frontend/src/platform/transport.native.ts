@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: surface denial of the original Chat POST’s optional iOS background time.
 // [Input] Relative BFF URLs and the native HTTP/Cookie adapter.
 // [Output] HTTP heads, incremental UTF-8 chunks and response-compatible JSON reads.
 // [Pos] Native transport; cookie values stay in iOS/Android platform storage.
@@ -7,15 +8,15 @@
 import {NativeModules} from 'react-native';
 const runtime = NativeModules.InkRuntime;
 let requestSequence=0;
-export type OpenResponse = {status: number; headers?:Headers; chunks: AsyncIterable<string>; cancel: () => void};
-export function nativeResponseStream(head:{id:string;status:number;headers?:Record<string,string>},signal?:AbortSignal):OpenResponse {
+export type OpenResponse = {status: number; backgroundDenied?:boolean; headers?:Headers; chunks: AsyncIterable<string>; cancel: () => void};
+export function nativeResponseStream(head:{id:string;status:number;backgroundDenied?:boolean;headers?:Record<string,string>},signal?:AbortSignal):OpenResponse {
   const cancel=()=>{void runtime.cancelRequest(head.id);};
   const abort=()=>cancel();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)cancel();
   async function* chunks() {
     try {while(true){const next=await runtime.readResponse(head.id);if(next.text)yield next.text as string;if(next.done)break;}}
     finally {signal?.removeEventListener('abort',abort);cancel();}
   }
-  return {status:head.status,headers:new Headers(head.headers),chunks:chunks(),cancel};
+  return {status:head.status,backgroundDenied:head.backgroundDenied,headers:new Headers(head.headers),chunks:chunks(),cancel};
 }
 export async function openResponse(path: string, init: RequestInit = {}): Promise<OpenResponse> {
   if (init.signal?.aborted) throw new Error('HTTP_ABORTED');

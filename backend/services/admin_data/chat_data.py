@@ -1,3 +1,4 @@
+# [Sync] 2026-12-18: Reuse the authenticated continuation progress operation for a prior local Chat dispatch.
 # [Sync] 2026-11-04: record the creating execution end through versioned origin creation.
 # [Sync] 2026-09-27: bind returning task creation to Admin's separate operation without changing side-task defaults.
 # [Sync] 2026-09-27: bind task-session source/created navigation to its exact Admin operation hash.
@@ -213,6 +214,10 @@ class AdminChatData:
 
     def list_inputs(self, input_dto: dto.ThreadIdInputDTO, request_id: str, *, access_token: str) -> dto.QueueListResultDTO:
         return self._client.execute(LIST_INPUTS, input_dto, request_id, access_token=access_token)
+
+    def continuation_progress(self, input_dto, request_id: str, *, access_token: str) -> dto.QueueEntryResultDTO:
+        from .continuation_data import CONTINUATION_PROGRESS, execute
+        return execute(self._client, CONTINUATION_PROGRESS, input_dto, request_id, access_token=access_token)
 
     def transition_input(self, input_dto: dto.QueueTransitionInputDTO, request_id: str, *, access_token: str) -> dto.QueueEntryResultDTO:
         return self._client.execute(TRANSITION_INPUT, input_dto, request_id, access_token=access_token)

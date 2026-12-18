@@ -1,3 +1,4 @@
+# [Sync] 2026-11-26: package the private iOS submission owner.
 # [Sync] 2026-11-18: package the dependency-optional shared observability facade.
 #!/usr/bin/env python3
 # [Input] Prepared, hash-pinned Python dependencies and Xcode's target build settings.
@@ -53,7 +54,7 @@ if (DEPENDENCIES / "extensions" / TARGET / "rpds.so").is_file():
     shutil.copy2(DEPENDENCIES / "extensions" / TARGET / "rpds.so", APP / "app_packages/rpds/rpds.so")
 shutil.copy2(DEPENDENCIES / "pydantic_core-2.41.5/LICENSE", APP / "app_packages/pydantic_core/LICENSE")
 for name in ("mobile_runtime/__init__.py", "mobile_runtime/ios.py", "mobile_runtime/capabilities.py",
-             "mobile_runtime/ios_claude_transport.py",
+             "mobile_runtime/ios_claude_transport.py", "mobile_runtime/ios_chat_submission.py",
              "mobile_runtime/asgi_transport.py",
              "mobile_runtime/contract.py", "mobile_runtime/runtime.py", "routers/__init__.py",
              "routers/public.py", "routers/auth.py", "routers/deps.py", "routers/preferences.py",

@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: forward the owned Chat lease operations to the embedded Factory loop.
 // [Sync] 2026-11-03: bind/release read-only account presence through the original interpreter call boundary.
 // [Input] Bundled Dream Python entry and JSON requests.
 // [Output] Actual backend results on the main queue.
@@ -14,6 +15,7 @@ final class EmbeddedDreamBackend {
     static let shared = EmbeddedDreamBackend()
     private let startupQueue = DispatchQueue(label: "com.inkmemory.mobile.python.startup")
     private let queue = DispatchQueue(label: "com.inkmemory.mobile.python", attributes: .concurrent)
+    private let submissionQueue = DispatchQueue(label: "com.inkmemory.mobile.chat-submission")
     private var readyFacts: [String: Any]?
     private var starting = false
     private var startupWaiters: [(Result<[String: Any], Error>) -> Void] = []
@@ -144,8 +146,16 @@ final class EmbeddedDreamBackend {
         } catch { completion(.failure(error)) }
     }
 
-    private func call(_ function: String, payload: String?, completion: @escaping (Result<[String: Any], Error>) -> Void) {
-        queue.async {
+    func chatSubmission(_ value: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: value)
+            call("native_chat_submission", payload: String(decoding: data, as: UTF8.self), on: submissionQueue, completion: completion)
+        } catch { completion(.failure(error)) }
+    }
+
+    private func call(_ function: String, payload: String?, on operationQueue: DispatchQueue? = nil,
+                      completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        (operationQueue ?? queue).async {
             let result = Result<[String: Any], Error> {
                 guard let resources = Bundle.main.resourcePath else { throw CocoaError(.fileNoSuchFile) }
                 var failure: NSError?

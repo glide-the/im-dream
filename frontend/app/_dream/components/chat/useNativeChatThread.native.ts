@@ -1,5 +1,8 @@
+// [Sync] 2026-12-18: accept a matched failed dispatch with a user-only history tail after iOS process loss.
+// [Sync] 2026-11-27: share one input snapshot for iOS submission receipts and cross-device queue ownership.
 // [Sync] 2026-11-27: 限制远端占用期间的发送，退出后自动恢复。
 // [Sync] 2026-11-26: refresh queue snapshots on foreground recovery, continuation, and queue action events.
+// [Sync] 2026-11-26: resume by original execution and require persisted final output plus the consumed claim.
 // [Sync] 2026-11-13: native first/ordinary/queued sends carry their own tool descriptor snapshots.
 // [Sync] 2026-11-04: retain native drafts and message identity across safe preparation retries.
 // [Sync] 2026-11-03: retain running Thread readers across Native navigation and publish only the visible selection.
@@ -19,7 +22,7 @@
 // [Sync] 2026-10-28: end the local reader on canonical finish, then reconcile persisted messages/status without waiting for HTTP EOF.
 // [Sync] 2026-10-28: retain original queue actions/revisions, edited-draft recovery and side-task receipts without changing the main task.
 import {useEffect,useState,useSyncExternalStore} from 'react';
-import {AppState} from 'react-native';
+import {AppState,Platform} from 'react-native';
 import {generateId,isToolUIPart,type UIMessage} from 'ai';
 import {clientFetch,openResponse,type OpenResponse} from '../../../../src/platform/transport.native';
 import {createChatThread} from '../../api/chatHistoryApi';
@@ -33,14 +36,18 @@ import type {ChatToolDescriptor,ToolChoice} from '../../lib/chat-schema';
 import {toAttachment,type UploadedFile} from './AIInputDock.helpers';
 import {hydrateClaudeThreadSession,fetchClaudeThreadMessages,claudeThreadHydrationRetryDelayMs,type ClaudeThreadRecord} from './threadSessionHydration';
 import {mergeRecoveredLatestPage,prependUniqueOlderMessages} from './chatHistoryWindow';
+import {projectHistoricalAssistantTurn} from './assistantTurnHistory';
 import {beginClaudeThreadSubmission,observeClaudeThreadSubmission,requestClaudeSubmittedThreadStop,claudeThreadStopPending,type ClaudeThreadSubmission} from './threadStop';
 import {chatStopMayAbortLocalReaders} from './chatRuntimeState';
 import {pendingChatRetryId,createThreadInputReader,enqueueThreadInput,selectThreadInput,cancelThreadInput,moveThreadInputToSideTask,ThreadInputError,type ThreadInputEntry} from './threadInputQueue';
 import type {ChatUserMessage} from './chatUserMessageIngress';
 import {confirmToolCall,resolvePendingToolConfirmation,resolveToolName,resolveSandboxNetworkRequest,type PendingToolConfirmation} from './toolConfirmation';
-import type {NativeChatRecovery} from './nativeChatRecovery.native';
+import type {NativeChatRecovery,NativeChatSubmission} from './nativeChatRecovery.native';
 
+const iosRecovery=Platform.OS==='ios';
+type RecoveryOutcome='completed'|'interrupted'|'unknown';
 const empty=()=>({threadId:null as string|null,thread:undefined as ClaudeThreadRecord|undefined,messages:[] as UIMessage[],historicalMessageIds:new Set<string>() as ReadonlySet<string>,running:false,posting:false,preparing:false,recovering:false,stopping:false,previewing:false,unknown:false,error:null as string|null,
+  recoveryOutcome:null as RecoveryOutcome|null,backgroundDenied:false,
   nextCursor:null as string|null,hasMore:false,loadingOlder:false,queue:[] as ThreadInputEntry[],localOwner:false,remoteRunning:false,queueError:null as string|null,queueChecking:false,editDraftRecovery:null as {id:string;text:string}|null,editRetrying:false,settled:new Set<string>() as ReadonlySet<string>,runtimePending:new Set<string>() as ReadonlySet<string>});
 function inputFailureKey(error:unknown):string {
   if(error instanceof ThreadInputError){
@@ -60,6 +67,8 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   const current=box(state),historyPreview=box(preview);
   const listeners=new Set<()=>void>();
   let queueReader:ReturnType<typeof createThreadInputReader>|undefined;
+  let observing=options.visible!==false, anchor:NativeChatSubmission|undefined, stoppedMessageId:string|undefined;
+  let submitted:ClaudeThreadSubmission|undefined;
   function setState(patch:typeof state|((value:typeof state)=>typeof state)) {
     state=typeof patch==='function'?patch(state):patch;current.current=state;snapshotCache=undefined;
     for(const notify of listeners)notify();
@@ -70,12 +79,15 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   const mounted=box(false),epoch=box(0),selectionEpoch=box(0),connection=box<OpenResponse|null>(null),postLock=box<number|null>(null);
   const livePresentedTurnIds=box(new Set<string>());
   const acknowledgedReaderStops=box(new WeakSet<OpenResponse>());
+  const readerOpening=box<AbortController|null>(null);
   const contextPreparations=box(new Set<AbortController>());
   const timer=box<ReturnType<typeof setTimeout>|undefined>(undefined),attempt=box(0),queueIds=box(new Map<string,string>()),olderLock=box(false);
   function update(patch:Partial<typeof state>|((value:typeof state)=>typeof state)) {if(!mounted.current)return;setState(value=>{const next=typeof patch==='function'?patch(value):{...value,...patch};current.current=next;return next;});}
   function active(id:string,version:number) {return mounted.current && epoch.current===version && current.current.threadId===id;}
   function ownsSelection(id:string,version:number) {return mounted.current && selectionEpoch.current===version && current.current.threadId===id;}
   function closeReader(acknowledgedStop=false) {
+    readerOpening.current?.abort();
+    readerOpening.current=null;
     queueReader?.dispose();
     queueReader=undefined;
     for(const pending of contextPreparations.current)pending.abort();
@@ -88,28 +100,35 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   }
   function newChat() {selectionEpoch.current++;epoch.current++;closeReader();queueIds.current.clear();livePresentedTurnIds.current.clear();recovery?.selectThread(null);update(empty());}
   async function refreshQueue(id=current.current.threadId) {
-    if(!id || !mounted.current || current.current.threadId!==id || AppState.currentState==='background')return;
+    if(!id || !mounted.current || current.current.threadId!==id || !canObserve())return;
     queueReader??=createThreadInputReader(id,snapshot=>{
       const finishedRemote = current.current.remoteRunning && !snapshot.remote_running;
       update({queue:snapshot.entries,localOwner:snapshot.local_owner,remoteRunning:Boolean(snapshot.remote_running)});
-      if (finishedRemote && !connection.current && !current.current.posting) void recover(id);
-
-    },transport);
+      if (finishedRemote && !connection.current && !readerOpening.current && !current.current.posting) void recover(id);
+    },transport,canObserve);
     await queueReader.refresh();
   }
   function refreshQueueInBackground(id:string) {
     void refreshQueue(id).catch(()=>{ /* Preserve the last snapshot for an explicit status check. */ });
   }
+  function canObserve() {return AppState.currentState!=='background' && (!iosRecovery||observing);}
   function schedule(id:string,version:number) {
-    if(!active(id,version) || AppState.currentState==='background')return;
+    if(!active(id,version) || !canObserve())return;
     if(timer.current)clearTimeout(timer.current);
     timer.current=setTimeout(()=>{timer.current=undefined;void recover(id,version);},claudeThreadHydrationRetryDelayMs(attempt.current++));
   }
-  async function consume(id:string,version:number,response:OpenResponse,submission?:ClaudeThreadSubmission) {
+  async function consume(id:string,version:number,response:OpenResponse,submission?:ClaudeThreadSubmission,replayTurnId?:string) {
     if(!active(id,version)){response.cancel();return;}
-    if(response.status!==200){response.cancel();if(response.status===401)latest.current.onSessionExpired?.();if(submission)observeClaudeThreadSubmission(submission,'rejected');throw new Error('CHAT_HTTP_REJECTED');}
+    if(response.status!==200){
+      response.cancel();
+      if(response.status===401)latest.current.onSessionExpired?.();
+      if(submission)observeClaudeThreadSubmission(submission,response.status<500?'rejected':'unknown');
+      throw new Error('CHAT_HTTP_REJECTED');
+    }
     connection.current=response;
+    if(submission)update({backgroundDenied:response.backgroundDenied===true});
     let buffer='',terminal=false,preparationRejected=false,submissionFailed=false,remoteConflict=false;
+    let replaceReplay=Boolean(replayTurnId);
     const dispatch=(frames:string)=>{
       const events:BackendEvent[]=[];
       for(const event of coalesceClaudeAgentSseEvents(parseClaudeAgentSseBuffer(frames))) {
@@ -119,13 +138,23 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
         events.push(event);
         if(event.type==='finish'){terminal=true;break;}
       }
-      if(events.length && active(id,version))update(value=>{const projected=events.reduce((next,event)=>({...next,
+      if(events.length && active(id,version))update(value=>{
+        // A reconnect replays from the EventBus origin. Replace the prior in-memory
+        // projection on its first content frame while retaining the persisted rows.
+        const beginsReplay=replaceReplay&&events.some(event=>event.type==='start'||event.type==='message-metadata'
+          ||event.type==='text-start'||event.type==='tool-input-start'||event.type==='reasoning-start');
+        if(beginsReplay)replaceReplay=false;
+        const base=beginsReplay?{...value,messages:value.messages.filter(message=>message.role!=='assistant'
+          ||(message.metadata as {turnId?:string}|undefined)?.turnId!==replayTurnId
+          ||(value.historicalMessageIds.has(message.id)&&
+            (message.metadata as {turnStatus?:string}|undefined)?.turnStatus!=='waiting'))}:value;
+        const projected=events.reduce((next,event)=>({...next,
         messages:applyBackendEventToMessages(next.messages,event),
         ...(event.type==='data-continuation'?{preparing:event.state==='preparing'}:{}),
         ...(event.type==='error'?{error:event.retryable===true?'chat.continuation.failed':'chat.turnNavigation.status.failed',preparing:false}:{}),
         ...(event.type==='finish'?{preparing:false}:{}),
         ...(event.type==='tool-approval-request'?{settled:new Set([...next.settled].filter(toolId=>toolId!==event.toolCallId))}:{}),
-      }),value);for(const message of projected.messages){const metadata=message.metadata as {turnId?:unknown}|undefined;if(message.role==='assistant'&&!value.historicalMessageIds.has(message.id)&&typeof metadata?.turnId==='string'&&metadata.turnId)livePresentedTurnIds.current.add(metadata.turnId);}return projected;});
+      }),base);for(const message of projected.messages){const metadata=message.metadata as {turnId?:unknown}|undefined;if(message.role==='assistant'&&!value.historicalMessageIds.has(message.id)&&typeof metadata?.turnId==='string'&&metadata.turnId)livePresentedTurnIds.current.add(metadata.turnId);}return projected;});
     };
     try {
       for await(const chunk of response.chunks) {
@@ -136,16 +165,16 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       }
       if(!terminal && buffer.trim() && active(id,version))dispatch(buffer);
       if(submissionFailed)throw Object.assign(new Error('CHAT_SUBMISSION_FAILED'),{continuationRejected:preparationRejected,remoteConflict});
-    } catch(error) {if(!acknowledgedReaderStops.current.has(response))throw error;}
+    } catch(error) {if(active(id,version)&&!acknowledgedReaderStops.current.has(response))throw error;}
     finally {acknowledgedReaderStops.current.delete(response);response.cancel();if(connection.current===response)connection.current=null;}
   }
   async function recover(id:string,version=epoch.current) {
-    if(!active(id,version))return;
-    update({recovering:true});
+    if(!active(id,version)||!canObserve())return;
+    update({recovering:true,runtimePending:new Set()});
     try {
       const requestScope=getBrowserCsrfToken();
       const snapshot=await hydrateClaudeThreadSession(id,transport,{
-        previousHistory:historyPreview.current?.read(id),
+        previousHistory:anchor||recovery?.readSubmission(id)?undefined:historyPreview.current?.read(id),
         onHistory:history=>{
           if(!active(id,version)||requestScope!==getBrowserCsrfToken())return;
           // A live reader retains its richer current projection until reconciliation.
@@ -155,23 +184,77 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       if(!active(id,version))return;
       if(requestScope!==getBrowserCsrfToken()){update({messages:[],thread:undefined});throw Error('CHAT_SESSION_CHANGED');}
       historyPreview.current?.remember(id,snapshot,requestScope);
+      anchor ??= recovery?.readSubmission(id);
       const stopPending=claudeThreadStopPending(id);
-      update(value=>{const merged=value.previewing?{messages:snapshot.messages,overlapsLoadedWindow:false}:mergeRecoveredLatestPage(value.messages,snapshot.messages,livePresentedTurnIds.current);return {...value,thread:snapshot.thread,messages:merged.messages,historicalMessageIds:new Set([...value.historicalMessageIds,...snapshot.messages.map(message=>message.id)]),running:snapshot.running || stopPending,
-        recovering:false,posting:false,previewing:false,unknown:stopPending,error:value.error==='chat.turnNavigation.status.failed'?value.error:null,settled:snapshot.settledToolCallIds,runtimePending:snapshot.runtimePendingToolCallIds,
+      const turn=snapshot.status;
+      const sameExecution=Boolean(anchor && turn?.active_message_id===anchor.messageId
+        && turn.active_turn_id && (!anchor.turnId||anchor.turnId===turn.active_turn_id));
+      const running=anchor?sameExecution:snapshot.running;
+      if(sameExecution&&submitted?.messageId===anchor?.messageId&&submitted)observeClaudeThreadSubmission(submitted,'accepted');
+      const needsReceipt=Boolean(anchor && !sameExecution);
+      let outcome:RecoveryOutcome|null=null;
+      if(anchor && sameExecution && !anchor.turnId && turn?.active_turn_id){
+        anchor={...anchor,turnId:turn.active_turn_id};
+        recovery?.rememberSubmission(id,anchor);
+      }else if(anchor && !sameExecution){
+        // The same inputs snapshot supplies both the submission receipt and the visible queue.
+        await refreshQueue(id);
+        if(!active(id,version)||!canObserve()||requestScope!==getBrowserCsrfToken())return;
+        const entry=current.current.queue.find(entry=>entry.thread_id===id&&entry.message_id===anchor?.messageId);
+        const turnId=entry?.dispatch_turn_id;
+        const matching=Boolean(turnId&&(!anchor.turnId||anchor.turnId===turnId));
+        const result=snapshot.messages.find(message=>message.role==='assistant'&&
+          (message.metadata as {turnId?:string}|undefined)?.turnId===turnId&&
+          (message.metadata as {turnStatus?:string}|undefined)?.turnStatus!=='waiting');
+        const facts=result?.metadata as {turnStatus?:string;finalPartIndex?:number;is_partial?:boolean}|undefined;
+        const unresolvedTool=result?.parts.some(part=>isToolUIPart(part)
+          && part.state!=='output-available' && part.state!=='output-error' && part.state!=='output-denied');
+        const savedWaiting=snapshot.messages.some(message=>{
+          const metadata=message.metadata as {turnId?:string;turnStatus?:string}|undefined;
+          return metadata?.turnId===turnId&&metadata?.turnStatus==='waiting';
+        });
+        if(matching&&entry?.status==='consumed'&&result&&projectHistoricalAssistantTurn(result))outcome='completed';
+        // A killed process cannot persist a cancellation message. The original
+        // dispatch receipt can independently confirm an interrupted user-only turn.
+        else if(matching&&entry?.status==='failed'&&!unresolvedTool&&!savedWaiting&&
+          (facts?.turnStatus==='cancelled'||stoppedMessageId===anchor.messageId||
+            (!snapshot.running&&snapshot.status!==null&&!result&&
+              snapshot.messages.some(message=>message.role==='user'&&message.id===entry.message_id))))outcome='interrupted';
+        else outcome='unknown';
+        if(outcome!=='unknown'){
+          recovery?.settleSubmission(id,anchor.messageId);
+          anchor=undefined;
+        }
+      }
+      const unknown=stopPending||outcome==='unknown';
+      update(value=>{const merged=value.previewing?{messages:snapshot.messages,overlapsLoadedWindow:false}:mergeRecoveredLatestPage(value.messages,snapshot.messages,livePresentedTurnIds.current);return {...value,thread:snapshot.thread,messages:merged.messages,historicalMessageIds:new Set([...value.historicalMessageIds,...snapshot.messages.map(message=>message.id)]),running:running || stopPending,
+        recovering:false,posting:false,previewing:false,unknown,recoveryOutcome:outcome??(running||value.recoveryOutcome==='unknown'?null:value.recoveryOutcome),
+        error:unknown?'chat.inputQueue.stateUnknown':value.error==='chat.turnNavigation.status.failed'?value.error:null,
+        settled:snapshot.settledToolCallIds,runtimePending:running?snapshot.runtimePendingToolCallIds:new Set<string>(),
         nextCursor:!value.previewing&&merged.overlapsLoadedWindow?value.nextCursor:snapshot.nextCursor,hasMore:!value.previewing&&merged.overlapsLoadedWindow?value.hasMore:snapshot.hasMore};});
-      if(!stopPending)refreshQueueInBackground(id);
-      if(snapshot.running) {
-        await consume(id,version,await stream(`/api/claude-agent/threads/${encodeURIComponent(id)}/stream`,{headers:browserRequestHeaders()}));
+      if(!stopPending && !needsReceipt)refreshQueueInBackground(id);
+      if(running) {
+        const controller=new AbortController();
+        readerOpening.current=controller;
+        const suffix=iosRecovery&&turn?.active_turn_id?`?expected_turn_id=${encodeURIComponent(turn.active_turn_id)}`:'';
+        try {await consume(id,version,
+          await stream(`/api/claude-agent/threads/${encodeURIComponent(id)}/stream${suffix}`,{headers:browserRequestHeaders(),signal:controller.signal}),
+          undefined,iosRecovery?turn?.active_turn_id:undefined);}
+        finally {if(readerOpening.current===controller)readerOpening.current=null;}
         schedule(id,version);
-      } else if(stopPending) {schedule(id,version);}
+      } else if(stopPending || (unknown&&postLock.current!==null)) {schedule(id,version);}
       else {attempt.current=0;update({stopping:false});latest.current.onSettled?.();}
     } catch(cause) {
-      if(active(id,version)){historyPreview.current?.forget(id);const denied=Boolean(cause&&typeof cause==='object'&&'httpStatus' in cause&&[401,403,404].includes(Number(cause.httpStatus)));update({recovering:false,unknown:true,error:'chat.inputQueue.stateUnknown',...(denied?{messages:[],thread:undefined}:{})});schedule(id,version);}
+      if(active(id,version)){historyPreview.current?.forget(id);const denied=Boolean(cause&&typeof cause==='object'&&'httpStatus' in cause&&[401,403,404].includes(Number(cause.httpStatus)));update({recovering:false,unknown:true,recoveryOutcome:iosRecovery?'unknown':null,runtimePending:new Set(),error:'chat.inputQueue.stateUnknown',...(denied?{messages:[],thread:undefined}:{})});schedule(id,version);}
     }
   }
   async function openThread(id:string) {
-    if(current.current.threadId===id && !current.current.unknown)return;
+    if(current.current.threadId===id){
+      if(current.current.unknown)reconcileVisible();
+      return;
+    }
     selectionEpoch.current++;epoch.current++;closeReader();queueIds.current.clear();livePresentedTurnIds.current.clear();const version=epoch.current;
+    anchor=undefined;stoppedMessageId=undefined;
     recovery?.selectThread(id);
     const preview=historyPreview.current?.read(id);
     current.current={...empty(),threadId:id,recovering:true,previewing:true,unknown:true,messages:threadHistoryPreviewMessages(preview)};setState(current.current);
@@ -205,12 +288,13 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   async function submitMessage(outgoing:ChatUserMessage,files:UploadedFile[]=[],toolChoice:ToolChoice='auto',tools:readonly ChatToolDescriptor[]=current.current.threadId?readThreadTools(current.current.threadId):[]) {
     const before=current.current;
     if(!outgoing.parts?.length)return;
+    if(iosRecovery&&postLock.current!==null)throw Error('CHAT_ALREADY_SUBMITTING');
     if((postLock.current===epoch.current&&!before.threadId)||before.stopping||(before.threadId&&claudeThreadStopPending(before.threadId)))throw Error('CHAT_STOP_PENDING');
     if(before.remoteRunning)throw Error('CHAT_CONTINUATION_BUSY');
     if(before.unknown)throw Error('CHAT_OUTCOME_UNKNOWN');
     const selected={...latest.current.context,currentToolChoice:toolChoice,tools:tools.map(tool=>({...tool}))},effective=selected.imFullAccessEnabled?'auto':toolChoice;
     if(before.threadId)historyPreview.current?.forget(before.threadId);
-    postLock.current=epoch.current;update({posting:true,error:null});
+    postLock.current=epoch.current;update({posting:true,error:null,recoveryOutcome:null,backgroundDenied:false});
     let id=before.threadId,dispatched=false,rejected=false,submission:ClaudeThreadSubmission|undefined;const version=epoch.current;
     const preparation=new AbortController();
     try {
@@ -227,27 +311,45 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       const message:UIMessage={...outgoing,id:outgoing.id??pendingChatRetryId(continuationIds.current.get(retryKey),before.queue)??generateId(),role:'user'};
       continuationIds.current.set(retryKey,message.id);
       submission=beginClaudeThreadSubmission(id,message.id);
+      submitted=submission;
       current.current={...current.current,threadId:id,posting:true,running:true,messages:[...current.current.messages,message]};setState(current.current);
       recovery?.rememberThread(id);
       const body=buildClaudeChatRequest({id,message,context:selected,attachments:files.map(toAttachment),toolChoice:effective});
+      if(iosRecovery){
+        const dispatch={messageId:message.id};
+        recovery?.rememberSubmission(id,dispatch);
+        anchor=dispatch;
+      }
       submission.dispatched=true;dispatched=true;
       const response=await stream('/api/claude-agent',{method:'POST',headers:{...browserRequestHeaders(),'Content-Type':'application/json'},body:JSON.stringify(body)});
-      rejected=response.status!==200;
+      rejected=iosRecovery?[400,401,403,404,422].includes(response.status):response.status!==200;
       if(response.status===409){
         let payload='';
         try {
           for await(const chunk of response.chunks)payload+=chunk;
-          let code:unknown;
-          try { code=JSON.parse(payload)?.detail?.error_code; } catch { /* Non-JSON conflict. */ }
+          let detail:{error_code?:string;outcome_unknown?:boolean}|undefined;
+          try { detail=JSON.parse(payload)?.detail; } catch { /* Missing details leave iOS submission ownership unresolved. */ }
+          const code=detail?.error_code;
+          if(iosRecovery)rejected=Boolean(code) && detail?.outcome_unknown!==true;
           throw Object.assign(new Error('CHAT_HTTP_CONFLICT'),{remoteConflict:code==='CHAT_CONTINUATION_BUSY'||code==='CHAT_INPUT_RECONCILIATION_REQUIRED'});
         } finally {response.cancel();}
+      }
+      if(rejected&&!active(id,version)){
+        response.cancel();
+        throw Error('CHAT_HTTP_REJECTED');
       }
       await consume(id,version,response,submission);
       continuationIds.current.delete(retryKey);
       if(active(id,version)){update({posting:false});await recover(id,version);}
     } catch(error) {
       if(error && typeof error==='object' && 'continuationRejected' in error && error.continuationRejected===true)rejected=true;
-      if(submission)observeClaudeThreadSubmission(submission,rejected || !dispatched?'rejected':'unknown');
+      if(submission){
+        observeClaudeThreadSubmission(submission,rejected || !dispatched?'rejected':'unknown');
+        if(rejected&&anchor?.messageId===submission.messageId){
+          recovery?.settleSubmission(submission.threadId,submission.messageId);
+          anchor=undefined;
+        }
+      }
       if(epoch.current===version && mounted.current) {
         update({posting:false,preparing:false,running:dispatched && !rejected,unknown:dispatched && !rejected,error:rejected && error && typeof error==='object' && 'remoteConflict' in error && error.remoteConflict===true?null:rejected?'chat.continuation.failed':dispatched?'chat.inputQueue.stateUnknown':'chat.history.createFailed'});
         if(id && dispatched && !rejected)schedule(id,version);
@@ -270,6 +372,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       const receipt=await requestClaudeSubmittedThreadStop(id,transport);
       if(!active(id,version))return;
       waitingForIdle=receipt.running;
+      if(receipt.stopRequested)stoppedMessageId=anchor?.messageId;
       if(!claudeThreadStopPending(id) && chatStopMayAbortLocalReaders(receipt.stopRequested,receipt.running)){
         // An in-flight native read can settle after Stop and after the idle snapshot.
         // Retire its projection owner before independently recovering this Thread.
@@ -288,7 +391,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   }
   function readConfirmation():PendingToolConfirmation|null {
 
-    if(state.unknown)return null;
+    if(state.unknown || (iosRecovery && (state.recovering || !canObserve())))return null;
     for(const message of state.messages)for(const [index,part] of message.parts.entries())if(isToolUIPart(part)) {
       const kind=resolvePendingToolConfirmation(part,latest.current.context.imFullAccessEnabled?'auto':latest.current.context.currentToolChoice,state.settled,state.runtimePending);
       if(kind)return {kind,partKey:`${message.id}-${index}`,toolCallId:part.toolCallId,toolName:resolveToolName(part),input:'input' in part?part.input:undefined,networkRequest:kind==='sandbox-network'?resolveSandboxNetworkRequest(part):undefined};
@@ -357,10 +460,26 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   function start() {
     if(mounted.current)return;mounted.current=true;
     const restored=current.current.threadId;if(restored)void recover(restored,epoch.current);
-    listener=AppState.addEventListener('change',next=>{const id=current.current.threadId;
-      if(next==='active'&&id){epoch.current++;closeReader();void recover(id,epoch.current);}
-      else if(next==='background'){epoch.current++;closeReader();update({posting:false,recovering:false,unknown:Boolean(id)});}
+    listener=AppState.addEventListener('change',next=>{
+      if(next==='active'&&canObserve())reconcileVisible();
+      else if(next==='background')detachObservation();
     });
+  }
+  function detachObservation() {
+    epoch.current++;
+    closeReader();
+    update({posting:false,preparing:false,recovering:false,unknown:Boolean(state.threadId),runtimePending:new Set()});
+  }
+  function reconcileVisible() {
+    const id=state.threadId;
+    if(id){epoch.current++;closeReader();void recover(id,epoch.current);}
+  }
+  function setObserved(next:boolean) {
+    if(!iosRecovery||observing===next)return;
+    observing=next;
+    if(!mounted.current)return;
+    if(next&&canObserve())reconcileVisible();
+    else detachObservation();
   }
   function dispose() {mounted.current=false;selectionEpoch.current++;epoch.current++;closeReader();listener?.remove();listener=undefined;}
   function configure(next:NativeChatThreadOptions) {
@@ -371,7 +490,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   const actions={invalidateHistory:(id:string)=>historyPreview.current?.forget(id),newChat,openThread,send,sendUserMessage:(message:ChatUserMessage,expectedThreadId=current.current.threadId)=>{if(current.current.threadId!==expectedThreadId)return Promise.reject(Error('CHAT_THREAD_CHANGED'));return submitMessage(message);},addToolResult,settleToolCall,stop,loadOlder,confirm,guide,cancelInput,editInput,retryEditedInput,checkQueue,sideTask,refreshQueue,retry:()=>{const id=current.current.threadId;if(id){epoch.current++;closeReader();void recover(id,epoch.current);}}};
   type Snapshot=typeof state&typeof actions&{confirmation:PendingToolConfirmation|null};
   let snapshotCache:Snapshot|undefined;
-  return {start,dispose,configure,subscribe:(notify:()=>void)=>{listeners.add(notify);return()=>{listeners.delete(notify);};},
+  return {start,dispose,configure,setObserved,subscribe:(notify:()=>void)=>{listeners.add(notify);return()=>{listeners.delete(notify);};},
     snapshot:():Snapshot=>snapshotCache??=( {...state,confirmation:readConfirmation(),...actions}),
     live:()=>state.running||state.stopping||connection.current!==null,
     departSelection:()=>{selectionEpoch.current++;update({editDraftRecovery:null,editRetrying:false});},
@@ -405,7 +524,7 @@ function createNativeChatThreadOwner(initial:NativeChatThreadOptions) {
     notify();return true;
   }
   function select(next:Session) {
-    const previous=selected;previous.departSelection();selected=next;
+    const previous=selected;previous.departSelection();selected=next;previous.setObserved(false);next.setObserved(visible);
     if(!previous.live())forget(previous);
     if(started)next.start();notify();
   }
@@ -420,6 +539,7 @@ function createNativeChatThreadOwner(initial:NativeChatThreadOptions) {
   function invalidateHistory(id:string) {preview.forget(id);for(const session of sessions)if(session!==selected&&session.snapshot().threadId===id)forget(session);}
   return {
     configure(next:NativeChatThreadOptions) {options=next;const wasVisible=visible;visible=next.visible!==false;selected.configure(owned(selected));if(wasVisible&&!visible){base=selected.snapshot();published={...base,newChat,openThread,invalidateHistory};}},
+    observe(value:boolean) {selected.setObserved(value);},
     snapshot() {synchronizeScope();if(!visible)return published;const next=selected.snapshot();if(next!==base){base=next;published={...next,newChat,openThread,invalidateHistory};}return published;},
     subscribe(listener:()=>void) {listeners.add(listener);return()=>{listeners.delete(listener);};},
     start() {started=true;selected.start();return()=>{started=false;for(const session of sessions)session.dispose();for(const session of sessions)if(session!==selected)sessions.delete(session);};},
@@ -430,5 +550,6 @@ export default function useNativeChatThread(options:NativeChatThreadOptions) {
   const [owner]=useState(()=>createNativeChatThreadOwner(options));owner.configure(options);
   const snapshot=useSyncExternalStore(owner.subscribe,owner.snapshot,owner.snapshot);
   useEffect(()=>owner.start(),[owner]);
+  useEffect(()=>owner.observe(options.visible!==false),[owner,options.visible]);
   return snapshot;
 }

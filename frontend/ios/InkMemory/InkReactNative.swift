@@ -1,3 +1,4 @@
+// [Sync] 2026-11-26: hold each original Chat POST through acceptance and own its finite UIKit background lease.
 // [Sync] 2026-11-24: restore the login buttons when system authorization returns or form navigation fails.
 // [Sync] 2026-10-31: pool Admin URLSession connections with per-task delegates, drained-buffer resume and original request deadlines.
 // [Sync] 2026-10-31: observe only explicitly correlated Admin request phases, numeric network errors and timing; exclude HTTP content.
@@ -34,6 +35,7 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
     private let logger = Logger(subsystem: "com.inkmemory.mobile", category: "ReactNativeRuntime")
     private var origin: URL?
     private var requests: [String: NativeHTTPResponse] = [:]
+    private lazy var chatSubmissions = NativeChatSubmissions()
     private var login: UINavigationController?
     private var loginResolve: RCTPromiseResolveBlock?
     private var loginFinishing = false
@@ -65,6 +67,7 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
     @objc(configureThreadPresence:resolver:rejecter:)
     func configureThreadPresence(_ ownerId: String?, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
+            self.chatSubmissions.setOwner(ownerId)
             if self.threadPresence == nil {
                 let presence = NativeThreadPresence()
                 presence.changed = { [weak self] value in
@@ -176,6 +179,7 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
         super.invalidate()
         DispatchQueue.main.async {
             if let observer = self.diagnosticsSceneObserver { NotificationCenter.default.removeObserver(observer); self.diagnosticsSceneObserver = nil }
+            self.chatSubmissions.releaseAll()
             self.diagnosticsOptions = [:]
             self.diagnosticsOverlay?.dispose(); self.diagnosticsOverlay = nil
         }
@@ -307,22 +311,35 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
     func openRequest(_ options: NSDictionary, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         logger.info("Local HTTP requested")
         DispatchQueue.main.async {
-            guard let origin = self.origin, let request = try? NativeUploadRequest.local(origin: origin, options: options) else {
+            guard let origin = self.origin, var request = try? NativeUploadRequest.local(origin: origin, options: options) else {
                 reject("HTTP_ORIGIN_INVALID", "请求地址无效。", nil); return
             }
             let id = options["id"] as? String ?? UUID().uuidString
             guard !id.isEmpty, self.requests[id] == nil, !self.preparingUploads.contains(id) else {
                 reject("HTTP_REQUEST_ID_INVALID", "请求标识无效。", nil); return
             }
-            let response = NativeHTTPResponse(request: request, resolve: { status in
+            let token = self.chatSubmissions.prepare(request: &request, requestID: id) { [weak self] in
+                self?.requests.removeValue(forKey: id)?.cancel()
+            }
+            let response = NativeHTTPResponse(request: request, close: { [weak self] in
+                if let token { self?.chatSubmissions.requestEnded(token) }
+            }, resolve: { status in
                 self.logger.info("Local HTTP head status=\(status, privacy: .public) id=\(id, privacy: .public)")
-                resolve(["id": id, "status": status, "headers": self.requests[id]?.readableHeaders ?? [:]])
+                var head: [String: Any] = ["id": id, "status": status, "headers": self.requests[id]?.readableHeaders ?? [:]]
+                if let token { head["backgroundDenied"] = self.chatSubmissions.denied(token) }
+                resolve(head)
             }, reject: { code, message, error in
                 self.requests.removeValue(forKey: id); reject(code, message, error)
             })
             self.requests[id] = response
             self.logger.info("Local HTTP opened id=\(id, privacy: .public)")
-            response.start()
+            if let token { self.chatSubmissions.register(token) { ready in
+                if ready, self.requests[id] === response { response.start() }
+                else if self.requests[id] === response {
+                    self.requests.removeValue(forKey: id)
+                    reject("CHAT_SUBMISSION_CLOSED", "发送状态待核实。", nil)
+                }
+            } } else { response.start() }
         }
     }
     @objc(readResponse:resolver:rejecter:)
@@ -339,6 +356,7 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
     @objc(cancelRequest:)
     func cancelRequest(_ id: String) { DispatchQueue.main.async {
         if self.preparingUploads.contains(id) { self.cancelledUploads.insert(id) }
+        if self.chatSubmissions.deferDetach(id) { return }
         if let response = self.requests.removeValue(forKey: id) {
             self.logger.info("Local HTTP cancelled id=\(id, privacy: .public)")
             response.cancel()
@@ -572,6 +590,158 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
 
 // Cookie changes complete the original callback independently of a heavy business page render.
 // Only the existing BFF session endpoint can confirm authentication.
+// Lives with the native request owner on the main queue. The interpreter owns
+// acceptance and stopping. Reader cancellation cannot revoke an accepted turn.
+private final class NativeChatSubmissions {
+    private final class Submission {
+        let token = UUID().uuidString
+        let requestID: String
+        let threadID: String
+        let messageID: String
+        let detach: () -> Void
+        var accepted = false
+        var waiting = false
+        var detachRequested = false
+        var lease: UIBackgroundTaskIdentifier = .invalid
+        var leaseGeneration: UUID?
+        var grantDenied = false
+
+        init(requestID: String, threadID: String, messageID: String, detach: @escaping () -> Void) {
+            self.requestID = requestID
+            self.threadID = threadID
+            self.messageID = messageID
+            self.detach = detach
+        }
+    }
+
+    private let logger = Logger(subsystem: "com.inkmemory.mobile", category: "ChatRecovery")
+    private var owner: String?
+    private var submissions: [String: Submission] = [:]
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: Notification.Name("InkChatSubmissionObservation"), object: nil, queue: .main) { [weak self] event in
+            self?.observe(event)
+        })
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            for item in self.submissions.values where !item.waiting && !item.grantDenied { self.acquire(item) }
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            for item in Array(self.submissions.values) where !item.waiting && item.lease == .invalid {
+                self.finish(item, action: "expire", detach: true)
+            }
+        })
+    }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    func setOwner(_ value: String?) {
+        if owner != nil && owner != value { releaseAll() }
+        owner = value
+    }
+
+    func prepare(request: inout URLRequest, requestID: String, detach: @escaping () -> Void) -> String? {
+        // Strip any caller-supplied hint before adding the native-generated token.
+        request.setValue(nil, forHTTPHeaderField: "X-Dream-Native-Submission")
+        guard request.httpMethod?.uppercased() == "POST", request.url?.path == "/api/claude-agent",
+              let body = request.httpBody,
+              let value = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              value["reconnect"] as? Bool != true, let threadID = value["id"] as? String,
+              let message = value["message"] as? [String: Any], let messageID = message["id"] as? String else { return nil }
+        let item = Submission(requestID: requestID, threadID: threadID, messageID: messageID, detach: detach)
+        submissions[item.token] = item
+        request.setValue(item.token, forHTTPHeaderField: "X-Dream-Native-Submission")
+        if UIApplication.shared.applicationState == .background { item.grantDenied = true }
+        else { acquire(item) }
+        return item.token
+    }
+
+    func register(_ token: String, completion: @escaping (Bool) -> Void) {
+        guard let item = submissions[token] else { completion(false); return }
+        var value: [String: Any] = ["action": "register", "token": token,
+                                    "threadId": item.threadID, "messageId": item.messageID]
+        if let owner { value["owner"] = owner }
+        EmbeddedDreamBackend.shared.chatSubmission(value) { [weak self] result in
+            guard let self, self.submissions[token] === item else { completion(false); return }
+            if case .success = result { completion(true) }
+            else { self.finish(item); completion(false) }
+        }
+    }
+
+    func denied(_ token: String) -> Bool { submissions[token]?.grantDenied == true }
+
+    func requestEnded(_ token: String) {
+        guard let item = submissions[token], !item.accepted else { return }
+        // The Python loop knows whether acceptance preceded transport closure.
+        EmbeddedDreamBackend.shared.chatSubmission(["token": token, "action": "unaccepted"]) { _ in }
+    }
+
+    func deferDetach(_ requestID: String) -> Bool {
+        guard let item = submissions.values.first(where: { $0.requestID == requestID }), !item.accepted else { return false }
+        item.detachRequested = true
+        return true
+    }
+
+    func releaseAll() {
+        for item in Array(submissions.values) { finish(item, action: "release", detach: true) }
+    }
+
+    private func acquire(_ item: Submission) {
+        guard item.lease == .invalid else { return }
+        let token = item.token, generation = UUID()
+        item.leaseGeneration = generation
+        item.lease = UIApplication.shared.beginBackgroundTask(withName: "Chat turn") { [weak self] in
+            guard let self, let current = self.submissions[token], current.leaseGeneration == generation else { return }
+            if UIApplication.shared.applicationState != .background { self.releaseLease(current); return }
+            self.finish(current, action: "expire", detach: true)
+        }
+        item.grantDenied = item.lease == .invalid
+        logger.info("Chat background grant denied=\(item.grantDenied, privacy: .public)")
+    }
+
+    private func releaseLease(_ item: Submission) {
+        let lease = item.lease
+        item.lease = .invalid
+        item.leaseGeneration = nil
+        if lease != .invalid { UIApplication.shared.endBackgroundTask(lease) }
+    }
+
+    private func finish(_ item: Submission, action: String? = nil, detach: Bool = false) {
+        submissions.removeValue(forKey: item.token)
+        if let action {
+            EmbeddedDreamBackend.shared.chatSubmission(["token": item.token, "action": action]) { [self] _ in releaseLease(item) }
+            // UIKit can suspend the process once the lease is released. Permit a
+            // short best-effort handoff, even if the original persistence stalls.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in releaseLease(item) }
+        } else { releaseLease(item) }
+        if detach { item.detach() }
+    }
+
+    private func observe(_ event: Notification) {
+        guard let token = event.userInfo?["token"] as? String, let item = submissions[token],
+              let phase = event.userInfo?["phase"] as? String else { return }
+        logger.info("Chat submission phase=\(phase, privacy: .public)")
+        switch phase {
+        case "accepted":
+            item.accepted = true
+            if item.detachRequested { item.detach() }
+        case "waiting":
+            item.waiting = true
+            releaseLease(item)
+        case "running":
+            item.waiting = false
+            if UIApplication.shared.applicationState == .background { finish(item, action: "expire", detach: true) }
+            else { acquire(item) }
+        case "finished":
+            finish(item, detach: item.detachRequested)
+        default: break
+        }
+    }
+}
+
 final class NativeLoginSessionProbe: NSObject, WKHTTPCookieStoreObserver {
     private let origin: URL
     private let store: WKHTTPCookieStore
@@ -758,7 +928,14 @@ final class NativeHTTPResponse: NSObject, URLSessionDataDelegate {
     }
     private func clearReader() { reader = nil; readerReject = nil }
     private func closeResources() { let cleanup = close; close = nil; cleanup?() }
-    func cancel() { task?.cancel(); if sharedSession == nil { session?.invalidateAndCancel() }; failure = URLError(.cancelled); closeResources(); flush() }
+    func cancel() {
+        task?.cancel()
+        if sharedSession == nil { session?.invalidateAndCancel() }
+        failure = URLError(.cancelled)
+        closeResources()
+        if let reject = headReject { headReject = nil; head = nil; reject("HTTP_FAILED", "连接已中断。", failure) }
+        flush()
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) { progress?(totalBytesSent, totalBytesExpectedToSend) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let response = response as? HTTPURLResponse else { completionHandler(.cancel); return }

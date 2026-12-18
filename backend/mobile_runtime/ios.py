@@ -1,3 +1,5 @@
+# [Sync] 2026-12-18: Provide the private previous-process dispatch lookup to embedded Chat reads.
+# [Sync] 2026-11-26: own one native lease registration per original Chat POST and expire its exact accepted turn.
 # [Sync] 2026-11-03: bind one native-verified account to event-driven local Thread presence without HTTP or polling.
 # [Sync] 2026-10-31: bind configured Admin JSON HTTP to the existing native URLSession transport.
 # [Sync] 2026-10-30: bind the pinned Notion CLI process adapter beside existing plugin/runtime owners.
@@ -42,6 +44,7 @@ from fastapi import FastAPI
 from observability import TraceMiddleware, configure_tracing, record_startup
 from routers.public import create_public_router
 from .asgi_transport import NativeASGITransport
+from .ios_chat_submission import apply_submission, previous_dispatch, resolve_submission
 
 _contract = json.loads((Path(__file__).parents[2] / "mobile/shared/bridge/contract.json").read_text())
 _policy = _contract["transportPolicy"]
@@ -101,6 +104,11 @@ def thread_presence(payload: str) -> str:
     return _submit(configure())
 
 
+def native_chat_submission(payload: str) -> str:
+    """Private host operations, serialized on the original Factory event loop."""
+    return json.dumps(_submit(apply_submission(json.loads(payload))))
+
+
 @contextmanager
 def _startup_phase(phase):
     """Measure fixed startup operations; process CPU includes concurrent native threads."""
@@ -138,6 +146,8 @@ async def _initialize():
     with (Path(__file__).parents[1] / "pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
     _app = FastAPI(title=f"{APP_NAME} API", docs_url=None, redoc_url=None, openapi_url=None)
+    _app.state.resolve_native_chat_submission = resolve_submission
+    _app.state.previous_native_dispatch = previous_dispatch
     _app.include_router(create_public_router(backend_version=version, cors_allow_origins=[],
                                               public_base_url="/", backend_public_base_url="/"))
     _lifespan = _app.router.lifespan_context(_app)

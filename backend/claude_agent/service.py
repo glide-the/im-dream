@@ -1,4 +1,6 @@
+# [Sync] 2026-12-18: Checkpoint the native ordinary turn identity before claim and arm, clearing only after settlement.
 # [Sync] 2026-11-27: 绑定可续期执行授权并依据已中断输入恢复原会话。
+# [Sync] 2026-11-26: save iOS confirmation checkpoints through the original message authority and signal compute ownership.
 # [Sync] 2026-11-26: verify unanswered history against existing Admin input receipts before transcript initialization.
 # [Sync] 2026-11-13: explicit Chat MCP names filter each turn snapshot; empty selection skips remote credentials.
 # [Sync] 2026-11-04: 端侧tools选择透传；音频ask_user沿原Store问题/选项/answers通道。
@@ -1500,6 +1502,8 @@ class ClaudeAgentRunRequest:
     # durable claim for the already-visible user message.
     user_message_pre_persisted: bool = field(default=False, repr=False)
     queued_input_claim: Any | None = field(default=None, repr=False)
+    # Bound only by the embedded iOS composition after ordinary request authentication.
+    native_submission: Any | None = field(default=None, repr=False)
     # A server-owned task-result claim fixes the logical turn identity before
     # its source input is persisted. Public request DTOs cannot set this.
     task_result_turn_id: str | None = field(default=None, repr=False)
@@ -2596,7 +2600,9 @@ class ClaudeAgentService:
             lease = self._continuation_storage_factory(thread_id=request.thread_id, session_id=snapshot.thread.claude_session_id,
                 cwd=runtime_cwd, config_home=config_home, lock_root=options.claude_tmp_workspace)
             await execution.turn_context.queue.put(_event("data-continuation", {"state": "preparing"}))
-            history = [item.model_dump() for item in snapshot.messages]
+            history = [item.model_dump() for item in snapshot.messages
+                       if not (item.role == "assistant" and
+                               (item.metadata or {}).get("turnStatus") == "waiting")]
             # File work remains synchronous: cancellation cannot release a descriptor
             # while a background write still owns it.
             try:
@@ -2614,10 +2620,15 @@ class ClaudeAgentService:
             current = user_message_input(request.thread_id, request.message_id or str(uuid4()), list(request.message_parts or [{"type": "text", "text": ""}]), request.message_metadata)
             request.message_id = current.message_id
             execution.continuation_owner = getattr(persistence, "continuation_grant_id", None) or str(uuid4())
+            native = request.native_submission
+            if native is not None and not (request.message_metadata or {}).get("kind"):
+                native.remember_claim(execution.continuation_owner)
             execution.continuation_claim = await asyncio.to_thread(persistence.continuation_claim,
                 actor_id=request.user_id, input_dto=ClaimInput(**current.model_dump(), history_digest=snapshot.history_digest,
                     claude_session_id=snapshot.thread.claude_session_id, owner=execution.continuation_owner, dispatch_turn_id=execution.state.current_turn_id))
             execution.continuation_managed = True
+            if native is not None and not (request.message_metadata or {}).get("kind"):
+                native.remember_claim(execution.continuation_owner, execution.continuation_claim.revision)
             await execution.turn_context.queue.put(_event("data-continuation", {"state": "ready"}))
             result = await self._execute_session_inner(execution)
             if execution.user_response_committed and not execution.committed_response_recovered:
@@ -2646,6 +2657,8 @@ class ClaudeAgentService:
                         input_dto=ProgressInput(thread_id=request.thread_id, message_id=request.message_id,
                             owner=execution.continuation_owner, dispatch_turn_id=claim.dispatch_turn_id,
                             expected_revision=claim.revision, action=action))
+                    if request.native_submission is not None and action != "mark_unknown":
+                        request.native_submission.forget_claim()
                     if action == "fail_before_query" and failure is not None:
                         try:
                             failure.retryable = True
@@ -2750,7 +2763,13 @@ class ClaudeAgentService:
                 execution.state,
                 execution.request.admin_editor_runtime,
             ),
-            on_tool_confirmation_request=self._make_tool_confirm_cb(queue, store, execution.turn_context),
+            on_tool_confirmation_request=self._make_tool_confirm_cb(
+                queue, store, execution.turn_context,
+                on_wait=partial(self._native_confirmation_checkpoint, execution)
+                if execution.request.native_submission is not None else None,
+                on_resume=execution.request.native_submission.resumed
+                if execution.request.native_submission is not None else None,
+            ),
             on_error=on_error,
             on_message=partial(self._observe_sdk_message, execution),
             on_plan_file_changed=self._make_plan_file_changed_cb(queue, execution.state),
@@ -3914,11 +3933,30 @@ class ClaudeAgentService:
 
         return on_tool_event
 
+    async def _native_confirmation_checkpoint(self, execution: "_TurnExecution", event: dict) -> None:
+        request = execution.request
+        part = _sse_events_to_ui_parts([{"type": "tool-input-available", **event}])[0]
+        part["toolMetadata"] = {
+            "approvalRequested": True,
+            **{key: event[key] for key in ("confirmationKind", "networkRequest") if key in event},
+        }
+        try:
+            await asyncio.to_thread(
+                self._save_assistant_message, request, parts=[part], metadata={
+                    "is_partial": True, "turnId": execution.state.current_turn_id,
+                    "turnStatus": "waiting",
+                },
+            )
+        finally:
+            request.native_submission.waiting(event["toolCallId"])
+
     @staticmethod
     def _make_tool_confirm_cb(
         queue: asyncio.Queue,
         store: ToolConfirmationStore,
         turn_ctx: _TurnContext,
+        on_wait=None,
+        on_resume=None,
     ):
         async def on_tool_confirmation_request(payload: dict[str, Any]) -> Optional[dict[str, Any]]:
             tool_call_id: str = payload.get("tool_call_id", "") or payload.get("toolCallId", "")
@@ -3988,6 +4026,8 @@ class ClaudeAgentService:
 
             # Step 3 & 4: block until user responds.
             try:
+                if on_wait is not None:
+                    await on_wait(approval_event)
                 result = await store.await_pending(tool_call_id, tool_name=tool_name)
                 # Include answers so agent_runner can merge them into tool_input for
                 # AskUserQuestion-style tools (§9.5 design contract).
@@ -3999,9 +4039,12 @@ class ClaudeAgentService:
                     tool_name,
                 )
                 return {"approved": False, "reason": "timeout"}
-            except asyncio.CancelledError:
+            except BaseException:
                 store.cancel_pending(tool_call_id)
                 raise
+            finally:
+                if on_resume is not None:
+                    on_resume(tool_call_id)
 
         return on_tool_confirmation_request
 
