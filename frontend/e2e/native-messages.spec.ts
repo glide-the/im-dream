@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise unavailable native clipboard and denied writes before retrying the original message.
 // [Sync] 2026-11-03: qualify viewport-bound user previews, intrinsic code geometry and layout/reading scroll ownership for APP-06.
 // [Input] Production native message renderer/Markdown and public process DTOs with explicit transport/clipboard fixtures.
 // [Output] Technical GFM, bottom-follow, user scroll, shared process prefetch/validation/retry/cancellation and copy receipts.
@@ -10,7 +11,8 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 // RNW emits a browser load Event; the native component consumes iOS ImageLoadEventData.
 const native=`export * from 'react-native-web';import {Image as WebImage} from 'react-native-web';import {forwardRef,createElement} from 'react';
 export const Image=forwardRef((props,ref)=>createElement(WebImage,{...props,ref,onLoad:event=>props.onLoad?.({nativeEvent:{source:{width:event.nativeEvent.target.naturalWidth,height:event.nativeEvent.target.naturalHeight}}})}));
-export const NativeModules={InkRuntime:{copyText:async text=>{window.__messagesFixture.copies.push(text);}}};`;
+const writer=async text=>{if(window.__messagesFixture.denied)throw new Error('Denied');window.__messagesFixture.copies.push(text);};
+export const NativeModules={InkRuntime:{get copyText(){return window.__messagesFixture.unavailable?undefined:writer;}}};`;
 const entry=String.raw`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {View,Text,Pressable} from 'react-native';
 import '/app/_dream/i18n.ts';import List from '/app/_dream/components/chat/ChatMessageList.native.tsx';
@@ -136,4 +138,21 @@ test('mismatched history detail retains the final and the same visible retry rec
 test('Thread navigation aborts a pending process read and rejects its late result',async({page})=>{
  await page.getByRole('button',{name:'Hold process',exact:true}).click();await page.getByRole('button',{name:'History summary',exact:true}).click();await page.getByRole('button',{name:/Expand/i}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__messagesFixture.pending.length)).toBe(1);
  await page.getByRole('button',{name:'Other Thread',exact:true}).click();expect(await page.evaluate(()=>(window as any).__messagesFixture.reads[0].signal.aborted)).toBe(true);await page.evaluate(()=>(window as any).__messagesFixture.pending[0]());await expect(page.getByText('Other Thread reply.',{exact:true})).toBeVisible();await expect(page.getByText('Canonical stored reasoning.',{exact:true})).toHaveCount(0);
+});
+
+test('native message clipboard reports a missing writer, rejection and a successful retry', async ({page}) => {
+  const row=page.getByTestId('native-chat-message-message-23');
+  const copy=row.getByRole('button',{name:'Copy',exact:true});
+  await page.evaluate(()=>{(window as any).__messagesFixture.unavailable=true;});
+  await copy.click();
+  await expect(row.getByRole('alert')).toHaveText('Could not copy. Please try again.');
+  await page.evaluate(()=>{Object.assign((window as any).__messagesFixture,{unavailable:false,denied:true});});
+  await copy.click();
+  await expect(row.getByRole('alert')).toHaveText('Could not copy. Please try again.');
+  expect(await page.evaluate(()=>(window as any).__messagesFixture.copies)).toEqual([]);
+  await page.evaluate(()=>{(window as any).__messagesFixture.denied=false;});
+  await copy.click();
+  await expect(row.getByRole('button',{name:'Copied!',exact:true})).toBeVisible();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).__messagesFixture.copies)).toEqual([expect.stringContaining('## Native heading')]);
 });

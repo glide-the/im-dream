@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep manual save feedback in App and apply receipts only to the original editor and session.
 // [Input] Auth state, browser timezone, editor engine, session API helpers, and voice preference setters.
 // [Output] Provide editor session lifecycle state, persistence helpers, exact persisted-session activation, and current user_session metadata.
 // [Pos] session-lifecycle hook in frontend/app/_dream/hooks
@@ -13,6 +14,7 @@
 // [Sync] 2026-11-01: an optional native Writing Session binding saves the current engine snapshot and rejects selection changes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EditorEngine } from '../engine/EditorEngine';
+import { getBrowserCsrfToken } from '../lib/browserSession';
 import type { EditorState, TextCell } from '../engine/EditorEngine';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { EDIT_SESSION_AUTO_SAVE_DEBOUNCE_MS } from '../constants/sessionSync';
@@ -108,8 +110,7 @@ export function useSessionLifecycle({
     pendingAutoSaveSignatureRef.current = null;
   }, []);
 
-  const markSessionPersisted = useCallback((editorState: EditorState) => {
-    const signature = getEditorStatePersistenceSignature(editorState);
+  const markSessionPersisted = useCallback((editorState: EditorState, signature = getEditorStatePersistenceSignature(editorState)) => {
     lastPersistedSessionSignatureRef.current = signature;
     if (pendingAutoSaveSignatureRef.current === signature) {
       pendingAutoSaveSignatureRef.current = null;
@@ -135,25 +136,23 @@ export function useSessionLifecycle({
   }, []);
 
   const saveSessionToDatabase = useCallback(async (editorState: EditorState, firstLine?: string) => {
+    const snapshotId = editorState.id;
+    const idToSave = snapshotId || createSessionId();
     const line = firstLine ?? getFirstLineFromState(editorState);
+    const engine = engineRef.current;
+    const scope = getBrowserCsrfToken();
     const { saveSession } = await import('../api/voiceApi');
-    const idToSave = editorState.id || createSessionId();
-    await saveSession(idToSave, editorState, line);
-    markSessionPersisted(
-      editorState.id === idToSave ? editorState : { ...editorState, id: idToSave }
-    );
-
-    if (engineRef.current) {
-      const liveId = engineRef.current.getState().id;
-      const snapshotId = editorState.id;
-      const isSafeToUpdate = liveId === idToSave || liveId === snapshotId;
-
-      if (isSafeToUpdate) {
-        engineRef.current.setCurrentEntryId(idToSave);
-      } else {
-        console.warn(`🛡️ Race Condition Caught: Save finished for ${idToSave}, but editor is on ${liveId}. Skipping ID reset.`);
-      }
-    }
+    if (scope !== getBrowserCsrfToken() || engine !== engineRef.current) throw Error('Writing session changed');
+    // Cells can be mutated by the engine while the network request is in flight.
+    const submitted = snapshotId ? editorState : { ...editorState, id: idToSave };
+    const signature = getEditorStatePersistenceSignature(submitted);
+    await saveSession(idToSave, submitted, line);
+    if (scope !== getBrowserCsrfToken() || engine !== engineRef.current) throw Error('Writing session changed');
+    const live = engine?.getState();
+    if (live && live.id !== snapshotId && live.id !== idToSave) return idToSave;
+    if (live?.id === idToSave && getEditorStatePersistenceSignature(live) !== signature) return idToSave;
+    markSessionPersisted(submitted, signature);
+    if (live?.id !== idToSave) engine?.setCurrentEntryId(idToSave);
     return idToSave;
   }, [getFirstLineFromState, markSessionPersisted]);
 
@@ -249,25 +248,21 @@ export function useSessionLifecycle({
     }
   }, [buildBlankState, isAuthenticated, persistSessionImmediately]);
 
-  const handleNewSession = useCallback(async (currentState?: EditorState | null) => {
-    const workingState = currentState ?? state;
-    if (!workingState || !engineRef.current) return;
-
-    if (isAuthenticated) {
-      const hasContent = workingState.cells.some(c => c.type === 'text' && (c as TextCell).content.trim());
-
-      if (hasContent) {
-        try {
-          const firstLine = getFirstLineFromState(workingState);
-          await saveSessionToDatabase(workingState, firstLine);
-        } catch (error) {
-          console.error('❌ Failed to save current session:', error);
-        }
-      }
+  const handleNewSession = useCallback(async (canSwitch: () => boolean) => {
+    const engine = engineRef.current;
+    if (!engine || !canSwitch()) return;
+    const current = engine.getState();
+    const hasContent = current.cells.some(c => c.type === 'widget' || (c.type === 'text' && c.content.trim()));
+    if (isAuthenticated && hasContent) {
+      const id = current.id;
+      const signature = getEditorStatePersistenceSignature(current);
+      await saveSessionToDatabase(current);
+      if (!canSwitch() || engineRef.current !== engine || engine.getState().id !== id) return;
+      if (getEditorStatePersistenceSignature(engine.getState()) !== signature) return 'changed';
     }
 
     const emptyState = buildBlankState({ preserveSelectedState: false });
-    engineRef.current.loadState(emptyState);
+    engine.loadState(emptyState);
     setState(emptyState);
     setLocalTexts(new Map());
     setCurrentSessionLabels([]);
@@ -276,7 +271,7 @@ export function useSessionLifecycle({
       localStorage.removeItem(STORAGE_KEYS.EDITOR_STATE);
       localStorage.removeItem(STORAGE_KEYS.SELECTED_STATE);
     }
-  }, [buildBlankState, getFirstLineFromState, isAuthenticated, saveSessionToDatabase, state]);
+  }, [buildBlankState, isAuthenticated, saveSessionToDatabase]);
 
   const confirmStartFresh = useCallback(async () => {
     if (!engineRef.current) return;
@@ -301,64 +296,13 @@ export function useSessionLifecycle({
     }
   }, [buildBlankState, isAuthenticated, markSessionPersisted]);
 
+  // Keep manual saves on the same guarded ID update as auto-save and linked Chat.
   const handleSaveToday = useCallback(async () => {
-    if (!engineRef.current) return;
-    if (!isAuthenticated) {
-      const toast = document.createElement('div');
-      toast.textContent = 'Please sign in to save';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-error);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 2000);
-      return;
-    }
-    const currentState = ensureStateForPersistence();
-    if (!currentState) return;
-
-    try {
-      const firstLine = getFirstLineFromState(currentState);
-      const savedSessionId = await saveSessionToDatabase(currentState, firstLine);
-      engineRef.current.setCurrentEntryId(savedSessionId);
-      const toast = document.createElement('div');
-      toast.textContent = 'Saved';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-success);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 1200);
-    } catch (error) {
-      console.error('Failed to save session:', error);
-    }
-  }, [ensureStateForPersistence, getFirstLineFromState, isAuthenticated, saveSessionToDatabase]);
+    if (!engineRef.current || !isAuthenticated) return;
+    const current = ensureStateForPersistence();
+    if (!current || engineRef.current.getState().id !== current.id) return;
+    return saveSessionToDatabase(current);
+  }, [ensureStateForPersistence, isAuthenticated, saveSessionToDatabase]);
 
   useEffect(() => {
     if (!isAuthenticated) {

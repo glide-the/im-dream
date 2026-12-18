@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise desktop collapse across the narrow breakpoint and a sidebar remount after Writing.
 // [Sync] 2026-12-18: Check that the narrow More card and desktop sidebar retain the route and draft on device write failure.
 // [Sync] 2026-11-13: verify five menu peers and Settings selection for the preserved resource deep link.
 // [Sync] 2026-11-01: verify shared Web/native cards, guidance, responsive geometry and retained Modal behavior.
@@ -21,9 +22,13 @@ import '/app/_dream/styles/tokens.css';import '/app/_dream/index.css';
 const query=new URLSearchParams(location.search);await i18n.changeLanguage(query.get('lang')||'zh');initTheme();
 const f=window.__moreFixture={paths:[],themes:0,closes:0};
 function Harness(){const [path,setPath]=useState(query.get('path')||'/story-workspace/chat'),[draft,setDraft]=useState('Keep the current unsent input'),[collapsed,setCollapsed]=useState(false);
+ const [moreRequest,setMoreRequest]=useState(0);
+ const writingReturn=query.has('writing-return'),settings=path==='/story-workspace/settings';
  const navigate=path=>{f.paths.push(path);setPath(path);};
  return query.has('native')?<div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><MoreNative onNavigate={id=>f.paths.push(id)} onToggleTheme={()=>f.themes++} onClose={()=>f.closes++}/></div>
- :<AuthProvider><StoryWorkspaceLayout sidebar={<StoryWorkspaceSidebar collapsed={collapsed} currentPath={path} onNavigate={navigate} onToggleCollapse={()=>setCollapsed(v=>!v)}/> }>
+ :<AuthProvider><StoryWorkspaceLayout sidebarCollapsed={collapsed} showSidebar={!writingReturn||!settings}
+ sidebar={<StoryWorkspaceSidebar collapsed={collapsed} mobileMoreNonce={moreRequest} currentPath={path} onNavigate={navigate} onToggleCollapse={()=>setCollapsed(v=>!v)}/> }>
+ {writingReturn&&(settings?<button onClick={()=>navigate('/story-workspace/writing')}>Back to Writing</button>:<button onClick={()=>setMoreRequest(n=>n+1)}>Writing return</button>)}
  <textarea aria-label="Existing unsent input" value={draft} onChange={e=>setDraft(e.target.value)}/><output aria-label="Current route">{path}</output>
  </StoryWorkspaceLayout></AuthProvider>;}
 createRoot(document.querySelector('#root')).render(<Harness/>);
@@ -59,6 +64,48 @@ for (const width of [390,1280]) test('Web local theme failure stays at its trigg
  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
  await expect(page.getByRole('alert')).toHaveCount(0);
  await expect(page.getByRole('textbox',{name:'Existing unsent input',includeHidden:true})).toHaveValue('Keep the current unsent input');
+});
+
+test('a collapsed rail becomes four full-width narrow targets and keeps its desktop preference', async ({page}) => {
+ await open(page,1280);
+ const rail=page.locator('.story-workspace-layout__sidebar');
+ await page.getByRole('button',{name:'折叠侧边栏',exact:true}).click();
+ await expect(rail).toHaveCSS('width','72px');
+ await page.setViewportSize({width:320,height:460});
+ await expect(rail).toHaveCSS('width','320px');
+ const buttons=nav(page).getByRole('button');
+ await expect(buttons).toHaveCount(4);
+ for (const button of await buttons.all()) {
+   await expect(button).toBeInViewport({ratio:1});
+   await expect(button.locator('.story-workspace-sidebar__label')).toBeVisible();
+   const box=(await button.boundingBox())!;
+   expect(box.width).toBeGreaterThanOrEqual(44);
+   expect(box.height).toBeGreaterThanOrEqual(44);
+ }
+ await more(page).click();
+ await expect(page.getByRole('dialog',{name:'更多'})).toBeVisible();
+ await page.setViewportSize({width:1280,height:844});
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(rail).toHaveCSS('width','72px');
+ await expect(page.getByRole('button',{name:'展开侧边栏',exact:true})).toBeVisible();
+});
+
+test('returning from Settings consumes no stale Writing request after the sidebar remounts', async ({page}) => {
+ await page.setViewportSize({width:320,height:460});
+ await page.goto(base+'?writing-return&path=/story-workspace/writing');
+ const request=page.getByRole('button',{name:'Writing return',exact:true});
+ const dialog=page.getByRole('dialog',{name:'更多',exact:true});
+ await request.click();
+ await dialog.getByRole('button',{name:'设置',exact:true}).click();
+ await expect(nav(page)).toHaveCount(0);
+ await page.getByRole('button',{name:'Back to Writing',exact:true}).click();
+ await expect(more(page)).toHaveAttribute('aria-expanded','false');
+ await expect(dialog).toHaveCount(0);
+ await request.click();
+ await expect(dialog).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(request).toBeFocused();
+ await expect(page.getByRole('textbox',{name:'Existing unsent input'})).toHaveValue('Keep the current unsent input');
 });
 
 test('narrow Web More is one full-page menu with five ordered peers',async({page})=>{

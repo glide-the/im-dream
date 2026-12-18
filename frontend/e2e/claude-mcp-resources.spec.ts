@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Require current Web Bearer for same-origin MCP writes and OAuth popups.
 // [Sync] 2026-12-18: Distinguish direct detail reload fallback from in-app service focus and scroll restoration.
 // [Sync] 2026-11-13: align resource heading and connect action with the reviewed card UI; modal submit keeps its original label.
 // [Input] Running frontend entry point plus production-shaped intercepted Claude MCP and boot API fixtures.
@@ -25,15 +26,14 @@
 
 // [Sync] 2026-10-29: use the current public Cookie/CSRF session contract and require it on MCP mutations.
 import { expect, test } from '@playwright/test';
+import {expectWebSession, installWebSession, webFixtureAuthorization} from './fixtures/webSession';
 
 const WEB_BASE = process.env.E2E_WEB_BASE ?? 'http://127.0.0.1:5173';
-const CSRF = 'm'.repeat(43);
-
 test.beforeEach(async ({ context }) => {
-  await context.route('**/auth/session', route => route.fulfill({ json: {
-    user: { id: '20261029', email: 'claude-mcp@example.test', display_name: 'Claude MCP User',
-      avatar_url: null, role: 'user', created_at: '2026-08-19T00:00:00Z' }, csrf_token: CSRF,
-  } }));
+  await installWebSession(context, WEB_BASE, {
+    id:'20261029', email:'claude-mcp@example.test', display_name:'Claude MCP User',
+    avatar_url:null, role:'user', created_at:'2026-08-19T00:00:00Z',
+  });
 });
 
 test.use({ channel: 'chrome' });
@@ -145,8 +145,7 @@ test('MCP OAuth callback submits automatically and keeps secrets out of page con
     }
     if (route.request().method() === 'POST'
       && path === '/api/claude-mcp/auth-operations/operation-auto/redirect') {
-      expect(route.request().headers()['x-ink-csrf']).toBe(CSRF);
-      expect(route.request().headers().authorization).toBeUndefined();
+      await expectWebSession(route.request());
       submittedRedirect = (route.request().postDataJSON() as { redirect_url: string }).redirect_url;
       await route.fulfill({
         json: {
@@ -848,8 +847,8 @@ test('Resources completes the provider-free Claude MCP login and logout journey'
 
   const mcpHeaders = mcpRequests.map((request) => request.headers);
   expect(mcpHeaders.length).toBeGreaterThanOrEqual(6);
-  expect(mcpHeaders.every((headers) => headers.authorization === undefined)).toBe(true);
-  expect(mcpHeaders.every((headers) => headers['x-ink-csrf'] === CSRF)).toBe(true);
+  expect(mcpHeaders.every(headers => headers.authorization === webFixtureAuthorization)).toBe(true);
+  expect(mcpHeaders.every(headers => headers['x-ink-csrf'] === undefined && headers.cookie === undefined)).toBe(true);
   const discoveryRequests = mcpRequests.filter((request) => (
     request.method === 'POST'
     && request.path === `/api/claude-mcp/servers/${serverName}/discoveries`

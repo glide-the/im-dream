@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: bound the runtime dialog, wrap long release details and keep controls reachable on narrow screens. */
 /* [Sync] 2026-12-18: use the native modal backdrop for version confirmation and keep its scroll area bounded. */
 /* [Sync] 2026-12-18: Keep names, versions and real submit states visible in narrow editors. */
 /* [Input] DeckEditorModal semantics, Deck design PDF, CozeLoop-inspired version facts, and IM tokens. */
@@ -266,12 +267,13 @@
 .deck-version-panel__header { align-items: flex-start; display: flex; justify-content: space-between; }
 .deck-version-panel__header h2 { font-size: 0.84rem; margin: 0; }
 .deck-version-panel__header p { color: var(--color-text-muted); font-size: 0.65rem; margin: 0.24rem 0 0; }
-.deck-version-panel__header .deck-icon-button { height: 34px; width: 34px; }
+.deck-version-panel__header .deck-icon-button,
+.deck-version-picker__header .deck-icon-button { flex: 0 0 44px; height: 44px; width: 44px; }
 .deck-version-panel__status { background: var(--color-bg-hover); border-radius: 7px; color: var(--color-text-secondary); font-size: 0.68rem; line-height: 1.45; margin-top: 0.75rem; padding: 0.65rem; }
 .deck-version-panel__status button { background: transparent; border: 0; color: inherit; cursor: pointer; display: block; font: inherit; font-weight: 650; margin-top: 0.4rem; padding: 0; }
 .deck-version-panel__status.is-error { background: color-mix(in srgb, var(--color-state-error) 8%, transparent); color: var(--color-state-error); }
 .deck-version-panel__status.is-success { background: color-mix(in srgb, var(--color-state-success) 9%, transparent); color: var(--color-state-success); }
-.deck-version-panel__status.is-warning { background: color-mix(in srgb, #bd761c 10%, transparent); color: #9a5b0c; }
+.deck-version-panel__status.is-warning { background: color-mix(in srgb, var(--color-state-warning) 10%, transparent); color: var(--color-state-warning); }
 .deck-version-current { border-bottom: 1px solid color-mix(in srgb, var(--color-border-paper) 52%, transparent); display: grid; gap: 0.28rem; padding: 1rem 0; }
 .deck-version-current__eyebrow { color: var(--color-text-muted); font-size: 0.63rem; }
 .deck-version-current strong { font-size: 1.05rem; letter-spacing: -0.02em; }
@@ -292,12 +294,14 @@
 .deck-version-runtime > div { display: grid; gap: 0.25rem; }
 .deck-version-runtime strong { font-size: 0.76rem; }
 .deck-version-runtime span:not(.deck-version-current__eyebrow) { color: var(--color-text-muted); font-size: 0.63rem; }
-.deck-version-runtime button { justify-self: start; }
+.deck-version-runtime button { justify-self: start; min-height: 44px; }
 .deck-version-runtime-history { border-top: 1px solid color-mix(in srgb, var(--color-border-paper) 52%, transparent); margin-top: 0.9rem; padding-top: 0.8rem; }
 .deck-version-runtime-history summary { color: var(--color-text-secondary); cursor: pointer; font-size: 0.66rem; font-weight: 650; }
 
 .deck-editor__feedback { background: color-mix(in srgb, var(--color-state-error) 8%, var(--color-bg-surface-solid)); border-top: 1px solid color-mix(in srgb, var(--color-state-error) 18%, var(--color-border-paper)); color: var(--color-state-error); font-size: 0.68rem; padding: 0.55rem 1rem; }
+.deck-version-picker::backdrop,
 .deck-version-submit::backdrop { background: var(--color-bg-overlay); }
+.deck-version-picker,
 .deck-version-submit {
   background: var(--color-bg-surface-solid);
   color: var(--color-text-primary);
@@ -324,30 +328,40 @@
 .deck-version-submit__changes span { color: var(--color-text-muted); font-size: 0.64rem; text-align: right; }
 .deck-version-submit > footer { display: flex; gap: 0.55rem; justify-content: flex-end; margin-top: 1rem; }
 
-.deck-version-picker-backdrop { align-items: center; background: var(--color-bg-overlay); display: flex; inset: 0; justify-content: center; padding: 1rem; position: fixed; z-index: 10020; }
-.deck-version-picker { background: var(--color-bg-surface-solid); border: 1px solid color-mix(in srgb, var(--color-border-paper) 68%, transparent); border-radius: 11px; box-shadow: 0 18px 54px var(--color-shadow-medium); box-sizing: border-box; max-height: min(680px, calc(100dvh - 2rem)); overflow-y: auto; padding: 1.2rem; width: min(540px, calc(100vw - 2rem)); }
-.deck-version-picker__header { align-items: flex-start; display: flex; justify-content: space-between; }
-.deck-version-picker__header h2 { font-size: 0.92rem; margin: 0; }
-.deck-version-picker__header p { color: var(--color-text-muted); font-size: 0.69rem; margin: 0.28rem 0 0; }
-.deck-version-picker__notice { background: var(--color-bg-hover); border-radius: 7px; color: var(--color-text-secondary); font-size: 0.68rem; line-height: 1.5; margin: 0.9rem 0; padding: 0.65rem 0.75rem; }
-.deck-version-picker__list { display: grid; gap: 0.5rem; }
+.deck-version-picker {
+  overflow-wrap: anywhere;
+  padding: clamp(0.9rem, 4vw, 1.2rem);
+  width: min(540px, calc(100vw - 2rem));
+}
+.deck-version-picker__header { align-items: flex-start; display: flex; gap: 0.75rem; justify-content: space-between; }
+.deck-version-picker__header h2 { font-size: 1rem; margin: 0; }
+.deck-version-picker__header p { color: var(--color-text-secondary); font-size: 0.82rem; line-height: 1.5; margin: 0.28rem 0 0; }
+.deck-version-picker__notice { background: var(--color-bg-hover); border-radius: 7px; color: var(--color-text-secondary); display: grid; font-size: 0.82rem; line-height: 1.5; margin: 0.9rem 0; padding: 0.65rem 0.75rem; }
+.deck-version-picker__list,
+.deck-version-picker__other,
+.deck-version-picker__diff { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.deck-version-picker__list { margin-top: 1rem; }
 .deck-version-option { align-items: flex-start; background: transparent; border: 1px solid color-mix(in srgb, var(--color-border-paper) 65%, transparent); border-radius: 8px; color: var(--color-text-primary); cursor: pointer; display: grid; font: inherit; gap: 0.25rem; padding: 0.75rem; text-align: left; }
-.deck-version-option.is-selected { background: var(--color-bg-hover); border-color: color-mix(in srgb, var(--color-text-primary) 38%, var(--color-border-paper)); }
-.deck-version-option:disabled { cursor: not-allowed; opacity: 0.5; }
-.deck-version-option__main { align-items: flex-start; display: flex; gap: 0.45rem; justify-content: space-between; }
+.deck-version-option.is-selected { background: var(--color-bg-hover); border-color: var(--color-text-secondary); }
+.deck-version-option:disabled { color: var(--color-text-secondary); cursor: not-allowed; }
+.deck-version-option__main { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 0.45rem; justify-content: space-between; }
 .deck-version-option__main > span:first-child { display: grid; gap: 0.15rem; }
-.deck-version-option__main strong { font-size: 0.74rem; }
-.deck-version-option__number { color: var(--color-text-muted); font-size: 0.65rem; }
-.deck-version-option__badges { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
-.deck-version-option__badges span { background: var(--color-bg-paper); border-radius: 999px; color: var(--color-text-muted); font-size: 0.58rem; padding: 0.12rem 0.35rem; }
+.deck-version-option__main strong { font-size: 0.88rem; }
+.deck-version-option__number { color: var(--color-text-secondary); font-size: 0.8rem; }
+.deck-version-option__badges { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.deck-version-option__badges span { background: var(--color-bg-paper); border-radius: 999px; color: var(--color-text-secondary); font-size: 0.75rem; padding: 0.12rem 0.35rem; }
 .deck-version-option__badges .is-current { background: color-mix(in srgb, var(--color-state-success) 10%, transparent); color: var(--color-state-success); }
 .deck-version-option__description,
-.deck-version-option__meta { color: var(--color-text-muted); font-size: 0.64rem; line-height: 1.45; }
-.deck-version-option__reason { color: var(--color-state-error); font-size: 0.63rem; line-height: 1.45; }
+.deck-version-option__meta { color: var(--color-text-secondary); font-size: 0.78rem; line-height: 1.45; }
+.deck-version-option__reason { color: var(--color-state-error); font-size: 0.78rem; line-height: 1.45; }
 .deck-version-picker__other,
-.deck-version-picker__diff { border-top: 1px solid color-mix(in srgb, var(--color-border-paper) 52%, transparent); color: var(--color-text-secondary); font-size: 0.68rem; line-height: 1.5; margin-top: 0.9rem; padding-top: 0.8rem; }
+.deck-version-picker__diff { border-top: 1px solid color-mix(in srgb, var(--color-border-paper) 52%, transparent); color: var(--color-text-secondary); font-size: 0.82rem; line-height: 1.5; margin-top: 0.9rem; padding-top: 0.8rem; }
+.deck-version-picker__other > button[aria-expanded],
+.deck-version-picker__notice button { background: transparent; border: 0; color: var(--color-action-link); cursor: pointer; font: inherit; justify-self: start; min-height: 44px; }
 .deck-version-picker__footer { align-items: center; display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
-
+.deck-version-picker__footer button { min-height: 44px; }
+.deck-version-picker button:disabled { cursor: not-allowed; }
+.deck-version-picker button:focus-visible,
 .deck-version-trigger:focus-visible,
 .deck-icon-button:focus-visible,
 .deck-editor__tabs button:focus-visible,

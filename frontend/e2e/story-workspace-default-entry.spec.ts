@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: retain the password navigation and verify the resulting Web Bearer session across routes and reloads.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Sync] 2026-10-29: align the existing entry fixture with current public session and top-level password-form contracts; preserve navigation assertions.
 // [Input] Authenticated root App entry with deterministic API responses.
@@ -15,6 +16,8 @@
 // [Sync] 2026-08-31: removed /ink-and-memory visits normalize to canonical Chat without exposing a second app shell.
 
 import { expect, test } from '@playwright/test';
+import { installWebSession, expectWebSession } from './fixtures/webSession';
+import { composerModels } from './fixtures/chatComposerApi';
 
 const WEB_BASE = process.env.E2E_WEB_BASE ?? 'http://127.0.0.1:5173';
 
@@ -102,20 +105,24 @@ test('password login at root opens canonical Story Workspace Chat', async ({ pag
   };
   // Date-only fixture clock keeps the saved Writing Session on its declared day; real timers continue.
   await page.clock.setFixedTime(new Date(writingSession.created_at));
-  let authenticated=false,passwordSubmissions=0;
-  await page.route(`${WEB_BASE}/auth/**`,async route=>{
-    const request=route.request(),pathname=new URL(request.url()).pathname;
-    if(pathname==='/auth/session'&&request.method()==='GET')return route.fulfill(authenticated?{json:{user:{id:'101',email,display_name:'Story Workspace Default Entry',avatar_url:null,role:'user',created_at:null},csrf_token:'c'.repeat(43)}}:{status:401,json:{}});
-    if(pathname==='/auth/options'&&request.method()==='GET')return route.fulfill({json:{password_action:WEB_BASE+'/auth/dream/password',google_action:WEB_BASE+'/auth/dream/google'}});
-    if(pathname==='/auth/dream/password'&&request.method()==='POST'){
+  let passwordSubmissions = 0;
+  await page.route(`${WEB_BASE}/auth/**`, async route => {
+    const request = route.request();
+    unexpectedApiRequests.push(request.method() + ' ' + new URL(request.url()).pathname);
+    return route.fulfill({ status: 501, json: { detail: 'Unexpected fixture auth operation' } });
+  });
+  await installWebSession(page, WEB_BASE, {
+    id: '101', email, display_name: 'Story Workspace Default Entry', avatar_url: null, role: 'user', created_at: null,
+  }, {
+    loginPath: '/story-workspace/chat',
+    onLogin(request) {
       expect(request.isNavigationRequest()).toBe(true);
-      const input=new URLSearchParams(request.postData()??'');
-      expect(input.get('email')).toBe(email);expect(input.get('password')).toBe(password);expect(input.get('mode')).toBe('login');
-      passwordSubmissions++;authenticated=true;
-      return route.fulfill({status:303,headers:{location:WEB_BASE+'/story-workspace/chat'},body:''});
-    }
-    unexpectedApiRequests.push(request.method()+' '+pathname);
-    return route.fulfill({status:501,json:{detail:'Unexpected fixture auth operation'}});
+      const input = new URLSearchParams(request.postData() ?? '');
+      expect(input.get('email')).toBe(email);
+      expect(input.get('password')).toBe(password);
+      expect(input.get('mode')).toBe('login');
+      passwordSubmissions++;
+    },
   });
   await page.route(`${WEB_BASE}/api/**`, async (route) => {
     const request = route.request();
@@ -165,6 +172,10 @@ test('password login at root opens canonical Story Workspace Chat', async ({ pag
         type: 'unknown', supportsDirectUpload: false, isConfigured: true,
       } });
       return;
+    }
+    if (pathname === '/api/gateway/models' && request.method() === 'GET') {
+      await expectWebSession(request);
+      return route.fulfill({ json: { data: composerModels, defaultModelAlias: composerModels[0].modelAlias } });
     }
     if (pathname === '/api/system-config') {
       await route.fulfill({ json: {
@@ -399,5 +410,6 @@ test('password login at root opens canonical Story Workspace Chat', async ({ pag
   await test.info().attach('root-entry-request-audit',{body:JSON.stringify({diagnostics,unexpectedApiRequests,expectedLifecycleAborts,successfulHistoryReads}),contentType:'application/json'});
   await expect.poll(() => diagnostics).toEqual([]);
   expect(successfulHistoryReads).toBeGreaterThan(0);
+  expect(passwordSubmissions).toBe(1);
   expect(unexpectedApiRequests).toEqual([]);
 });

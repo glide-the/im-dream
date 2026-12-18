@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Use Web Bearer in Next and retain the isolated Cookie contract in the standalone owner.
 // [Sync] 2026-12-18: Assert focus and scroll at both Notion return levels without changing saved resources or starting sync.
 // [Sync] 2026-10-13: verify due/blocked/recovered scheduled status through read-only polling while retaining policy drafts.
 // [Input] Public Settings entry, real connector/session DTOs and server-confirmed selection/sync errors.
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 // @ts-expect-error Playwright's Node modules are outside the browser tsconfig.
 import { createServer as createNetServer } from 'node:net';
 import { createServer } from 'vite';
-import { CSRF, installFixtures, WEB_BASE } from './fixtures/calendarHarness';
+import { CSRF, installWebCalendarFixtures, WEB_BASE } from './fixtures/calendarHarness';
 
 test.use({ channel: 'chrome', locale: 'zh-CN', viewport: { width: 1180, height: 820 } });
 test.setTimeout(60_000);
@@ -42,7 +43,7 @@ const catalog = { schema_version: 5, package_revision: 'settings-recovery-1',
   skills: [], operations: [] };
 
 async function fixture(page: Page, standalone = false) {
-  const base = standalone ? null : await installFixtures(page, { notionSettingsLifecycle: true });
+  const base = standalone ? null : await installWebCalendarFixtures(page, { notionSettingsLifecycle: true });
   const errors: string[] = [];
   if (standalone) {
     page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -68,7 +69,18 @@ async function fixture(page: Page, standalone = false) {
   let actor = '20260929';
   await page.route('**/auth/session', (route) => route.fulfill({ json: { user: {
     id: actor, email: 'settings-recovery@example.test', display_name: 'Settings QA', avatar_url: null,
-    role: 'user', created_at: '2026-09-01T00:00:00Z' }, csrf_token: CSRF } }));
+    role: 'user', created_at: '2026-09-01T00:00:00Z' }, ...(standalone ? {csrf_token:CSRF} : {}) } }));
+  async function expectAuthenticatedWrite(request: ReturnType<Route['request']>) {
+    const headers = await request.allHeaders();
+    if (standalone) {
+      expect(headers['x-ink-csrf']).toBe(CSRF);
+      expect(headers.authorization).toBeUndefined();
+    } else {
+      expect(headers.authorization).toBe('Bearer fixture-calendar-access');
+      expect(headers['x-ink-csrf']).toBeUndefined();
+      expect(headers.cookie).toBeUndefined();
+    }
+  }
   if (standalone) {
     await page.route('**/api/claude-mcp/capability', route => route.fulfill({ json: { enabled: false } }));
     await page.route('**/api/claude-mcp/servers', route => route.fulfill({ json: { servers: [] } }));
@@ -94,7 +106,7 @@ async function fixture(page: Page, standalone = false) {
     ] } }); return; }
     if (path.endsWith('/pages')) { await route.fulfill({ json: { pages: [] } }); return; }
     if (path.endsWith('/resources/select') && request.method() === 'POST') {
-      expect(request.headers()['x-ink-csrf']).toBe(CSRF);
+      await expectAuthenticatedWrite(request);
       saves += 1; const body = request.postDataJSON() as Record<string, unknown>; saveBodies.push(body);
       if (saveFailure?.marker === true || !saveFailure) {
         const ids = (body.selected_databases as Array<string | { database_id: string }>).map((entry) => typeof entry === 'string' ? entry : entry.database_id);
@@ -104,7 +116,7 @@ async function fixture(page: Page, standalone = false) {
       return;
     }
     if (path.endsWith('/sync') && request.method() === 'POST') {
-      expect(request.headers()['x-ink-csrf']).toBe(CSRF); syncs += 1;
+      await expectAuthenticatedWrite(request); syncs += 1;
       if (syncFailure) await fail(route, syncFailure);
       else { current = { ...current, last_synced_at: '2026-09-28T12:05:00Z', current_snapshot_version: 'settings-snapshot-2' }; await route.fulfill({ json: { connector: current } }); }
       return;

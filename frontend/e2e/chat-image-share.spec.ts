@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover ordered terminal status projections used in chat image cards.
 // [Input] Original export projection, full-history API and PNG download preparation.
 // [Output] Provider-free evidence for ordered content, current tool confirmation, full reads and stitch/fallback filenames.
 // [Pos] Web share regression; no real account, model, database or application service changes.
@@ -53,4 +54,16 @@ test('capture protocol rejects arbitrary document origins, unsafe PNG metadata a
   expect(readChatImageEvent(JSON.stringify({type:'progress',documentId:'document',requestId:'job',done:2,total:1}))).toBeNull();
   expect(readChatImageEvent(JSON.stringify({type:'preview',documentId:'document',requestId:'job',partial:false,fileName:'share.png',images:[{name:'../share.png',size:3,base64:'AAAA',width:1,height:1}]}))).toBeNull();
   expect(readChatImageCommand({type:'workspaceImageResult',documentId:'document',requestId:'job',imageId:'image',image:{type:'text/html',base64:'AAAA'}})).toBeNull();
+});
+
+test('export retains Write and nonzero terminal status fields in original order',()=>{
+  const message: UIMessage={id:'tools',role:'assistant',parts:[
+    {type:'dynamic-tool',toolName:'Write',toolCallId:'write',state:'output-available',input:{file_path:'notes/story.md',content:'Original notes'},output:'Saved'},
+    {type:'dynamic-tool',toolName:'Bash',toolCallId:'exit',state:'output-available',input:{command:'exit 1'},output:'$ exit 1\nfailed\nExit code: 1'},
+  ]};
+  const result=toExportChatMessage(message,'auto',t);
+  expect(result?.blocks).toMatchObject([
+    {kind:'tool',toolName:'Write',status:'completed',statusLabel:'chat.share.written',command:'write notes/story.md',output:'Original notes'},
+    {kind:'tool',toolName:'Bash',terminalLabel:'chat.share.terminal',command:'exit 1',output:'failed',exitCode:'1'},
+  ]);
 });

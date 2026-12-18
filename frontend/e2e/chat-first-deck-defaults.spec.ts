@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover form-to-Bearer handoff, Agent tools, keyboard history, runtime conflicts and pending refresh.
 // [Sync] 2026-12-18: check preview-only Escape, focus return and locked confirmation during the original v1 commit.
 // [Sync] 2026-12-18: Assert the Deck source return, keyboard-only Work activation and original Dream preview route.
 // [Sync] 2026-11-25: verify direct Kastention entry and preview with a restored Web Bearer session.
@@ -25,6 +26,8 @@
 //                    CozeLoop-inspired durable draft/explicit content commits inside the popup.
 
 import { expect, test, type Request } from '@playwright/test';
+import { installWebSession, expectWebSession } from './fixtures/webSession';
+import { composerModels } from './fixtures/chatComposerApi';
 import { STORAGE_KEYS } from '../app/_dream/constants/storageKeys';
 import { installFixtures } from './fixtures/calendarHarness';
 
@@ -315,7 +318,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   });
 
   const email = 'chat-first-deck-defaults@example.test';
-  let authenticated = false;
+  let passwordSubmissions = 0;
   let deckCreated = false;
   let createdDeckState: DeckFixture = { ...createdDeck, voices: [] };
   let createdAgentTypeRevision = 0;
@@ -332,9 +335,12 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   const voiceDeletes: string[] = [];
   const agentTypeWrites: Array<Record<string, unknown>> = [];
   const versionWrites: Array<Record<string, unknown>> = [];
+  const screenplayConflicts: Array<Record<string, unknown>> = [];
+  let holdRuntimeHistory: Promise<void> | undefined;
   const contentPreviewWrites: Array<Record<string, unknown>> = [];
   const contentCommitWrites: Array<Record<string, unknown>> = [];
   let holdCommit: Promise<void> | undefined;
+  let holdPreview: Promise<void> | undefined;
   const screenplayContentVersions = [
     { version: 2, base_version: 1, source_draft_revision: 5, description: '调整 Agents', content_hash: `sha256:${'b'.repeat(64)}`, created_by: 207, created_at: '2026-08-15T10:00:00Z', runtime_plugin_version: '1.0.1' },
     { version: 1, base_version: null, source_draft_revision: 2, description: '首次提交', content_hash: `sha256:${'a'.repeat(64)}`, created_by: 207, created_at: '2026-08-14T10:00:00Z', runtime_plugin_version: '1.0.1' },
@@ -398,28 +404,22 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await page.route(`${WEB_BASE}/auth/**`, async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    if (pathname === '/auth/session' && request.method() === 'GET') {
-      await route.fulfill(authenticated ? { json: {
-        user: { id: '207', email, display_name: '剧本创作者', avatar_url: null,
-          role: 'user', created_at: '2026-08-14T00:00:00Z' },
-        csrf_token: 'c'.repeat(43),
-      } } : { status: 401, json: {} });
-      return;
-    }
-    if (pathname === '/auth/options' && request.method() === 'GET') {
-      await route.fulfill({ json: {
-        password_action: `${WEB_BASE}/auth/dream/password`,
-        google_action: `${WEB_BASE}/auth/dream/google`,
-      } });
-      return;
-    }
-    if (pathname === '/auth/dream/password' && request.method() === 'POST') {
-      authenticated = true;
-      await route.fulfill({ status: 303, headers: { location: `${WEB_BASE}/story-workspace/chat` }, body: '' });
-      return;
-    }
     unexpectedApiRequests.push(`${request.method()} ${pathname}`);
     await route.fulfill({ status: 501, json: { detail: 'Unexpected mocked auth request' } });
+  });
+  await installWebSession(page, WEB_BASE, {
+    id: '207', email, display_name: '剧本创作者', avatar_url: null,
+    role: 'user', created_at: '2026-08-14T00:00:00Z',
+  }, {
+    loginPath: '/story-workspace/chat',
+    onLogin(request) {
+      expect(request.isNavigationRequest()).toBe(true);
+      const input = new URLSearchParams(request.postData() ?? '');
+      expect(input.get('email')).toBe(email);
+      expect(input.get('password')).toBe('chat-first-deck-defaults');
+      expect(input.get('mode')).toBe('login');
+      passwordSubmissions++;
+    },
   });
   await page.route(`${WEB_BASE}/api/**`, async (route) => {
     const request = route.request();
@@ -455,6 +455,13 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
         type: 'unknown', supportsDirectUpload: false, isConfigured: true,
       } });
       return;
+    }
+    if (pathname === '/api/gateway/models' && request.method() === 'GET') {
+      await expectWebSession(request);
+      return route.fulfill({ json: { data: composerModels, defaultModelAlias: composerModels[0].modelAlias } });
+    }
+    if (pathname === '/api/claude-agent/skill-commands' && request.method() === 'GET') {
+      return route.fulfill({ json: { commands: [], skills: [] } });
     }
     if (pathname === '/api/system-config') {
       await route.fulfill({ json: {
@@ -659,6 +666,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       return;
     }
     if (pathname === `/api/decks/${createdDeck.id}/versions/preview` && request.method() === 'POST') {
+      if (holdPreview) await holdPreview;
       const body = request.postDataJSON() as Record<string, unknown>;
       contentPreviewWrites.push(body);
       await route.fulfill({ json: {
@@ -740,6 +748,16 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     }
     const runtimeDeck = pathname.includes(screenplayDeck.id) ? screenplayDeck : createdDeckState;
     const runtimeDeckId = runtimeDeck.id;
+    const runtimeRevision = runtimeDeck.agent_type_revision
+      + (runtimeDeckId === screenplayDeck.id ? screenplayConflicts.length : 0);
+    if (pathname === `/api/voice-decks/${screenplayDeck.id}/plugin-binding` && request.method() === 'PUT') {
+      await expectWebSession(request);
+      screenplayConflicts.push(request.postDataJSON() as Record<string, unknown>);
+      expectedHttpFailures.set(409, (expectedHttpFailures.get(409) ?? 0) + 1);
+      return route.fulfill({ status: 409, json: {
+        error_code: 'BINDING_REVISION_CONFLICT', current_revision: runtimeRevision + 1,
+      } });
+    }
     if (
       pathname === `/api/voice-decks/${runtimeDeckId}/plugin-options`
       && request.method() === 'GET'
@@ -755,8 +773,9 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
           installation_status: 'ready',
           compatibility: 'compatible',
           runtime_readiness: 'ready',
-          selectable: true,
-          reason_code: null,
+          selectable: runtimeDeckId !== screenplayDeck.id || screenplayConflicts.length < 2 || version !== '1.1.0',
+          reason_code: runtimeDeckId === screenplayDeck.id && screenplayConflicts.length >= 2 && version === '1.1.0'
+            ? 'VERSION_UNAVAILABLE' : null,
           recovery: null,
           capability_summary: ['story.result.produce', 'workspace.files.read'],
         })),
@@ -767,6 +786,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       pathname === `/api/voice-decks/${runtimeDeckId}/plugin-binding/history`
       && request.method() === 'GET'
     ) {
+      if (runtimeDeckId === createdDeck.id && holdRuntimeHistory) await holdRuntimeHistory;
       const entries = runtimeDeckId === createdDeck.id ? createdVersionHistory : [{
         deck_plugin_binding_id: 'dpb_22222222222222222222222222222222',
         deck_plugin_id: 'ink.deck.drama-forge',
@@ -779,7 +799,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       }];
       await route.fulfill({ json: {
         deck_id: runtimeDeckId,
-        current_binding_revision: runtimeDeck.agent_type_revision,
+        current_binding_revision: runtimeRevision,
         entries,
       } });
       return;
@@ -791,7 +811,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       const version = runtimeDeck.deck_plugin_version;
       await route.fulfill({ json: {
         deck_id: runtimeDeckId,
-        binding_revision: runtimeDeck.agent_type_revision,
+        binding_revision: runtimeRevision,
         applied_to: 'next_run',
         binding: version ? {
           deck_plugin_binding_id: runtimeDeckId === createdDeck.id
@@ -800,7 +820,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
           deck_id: runtimeDeckId,
           deck_plugin_id: 'ink.deck.drama-forge',
           deck_plugin_version: version,
-          binding_revision: runtimeDeck.agent_type_revision,
+          binding_revision: runtimeRevision,
           status: 'active',
           applied_to: 'next_run',
           selection_validation_summary: {
@@ -817,6 +837,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       pathname === `/api/voice-decks/${createdDeck.id}/plugin-binding`
       && request.method() === 'PUT'
     ) {
+      await expectWebSession(request);
       const body = request.postDataJSON() as Record<string, unknown>;
       versionWrites.push(body);
       createdVersionHistory.forEach((entry) => { entry.status = 'stale'; });
@@ -969,16 +990,19 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await page.getByRole('button', { name: 'Login', exact: true }).click();
 
   await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/chat`);
+  expect(passwordSubmissions).toBe(1);
   const navigation = page.getByRole('navigation', { name: 'Story Workspace 导航' });
   await expect(navigation.getByRole('button')).toHaveCount(4);
   await expect(navigation.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
   await expect(navigation.getByRole('button', { name: /More|更多/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('textbox', { name: 'Chat input' })).toBeVisible();
   const chatAgentSelector = page.getByRole('button', {
-    name: /为本次对话选择一个 Agent|Select an Agent|Choose an Agent/,
+    name: /^(Agent与工具：|Agent and tools: )/,
   });
   await chatAgentSelector.click();
-  await page.getByRole('option', { name: '对白编辑' }).click();
+  await page.getByRole('button', { name: /^(选择Agent|Select Agent)$/ }).click();
+  await page.getByRole('option', { name: '对白编辑', exact: true }).click();
+  await expect(chatAgentSelector).toHaveAttribute('aria-expanded', 'false');
   await expect(chatAgentSelector).toContainText('对白编辑');
 
   await navigation.getByRole('button', { name: "Kastention" }).click();
@@ -1370,12 +1394,16 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(detailsDialog.getByText('v2', { exact: true })).toBeVisible();
   await expect(detailsDialog.getByText('v2 · 当前', { exact: true })).toBeVisible();
   await expect(detailsDialog.getByText('v1.0.1', { exact: true })).toBeVisible();
+  const editorForm = detailsDialog.locator('.deck-editor__main');
+  await expect(editorForm).toHaveJSProperty('inert', false);
   await page.screenshot({
     path: 'output/playwright/story-workspace-chat-first/deck-version-history-wide.png',
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 780 });
   await expect(detailsDialog.getByRole('button', { name: '收起版本记录' })).toBeVisible();
+  await expect(detailsDialog.getByRole('button', { name: '收起版本记录' })).toBeFocused();
+  await expect(editorForm).toHaveJSProperty('inert', true);
   expect(await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
   )).toBe(true);
@@ -1383,8 +1411,50 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     path: 'output/playwright/story-workspace-chat-first/deck-version-history-narrow.png',
     fullPage: true,
   });
+  const runtimeTrigger = detailsDialog.getByRole('button', { name: '选择运行版本', exact: true });
+  const runtimeDialog = page.getByRole('dialog', { name: '选择运行版本', exact: true });
+  const closePicker = runtimeDialog.getByRole('button', { name: '关闭版本选择' });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await runtimeTrigger.click();
+  await expect(closePicker).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(runtimeDialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closePicker).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(runtimeDialog).toHaveCount(0);
+  await expect(runtimeTrigger).toBeFocused();
+  await expect(detailsDialog.locator('.deck-version-panel')).toBeVisible();
+  expect(screenplayConflicts).toHaveLength(0);
+
+  await runtimeTrigger.click();
+  const currentVersion = runtimeDialog.getByRole('radio', { name: /Drama Forge v1\.0\.1/ });
+  const alternativeVersion = runtimeDialog.getByRole('radio', { name: /Drama Forge v1\.1\.0/ });
+  const confirmSwitch = runtimeDialog.getByRole('button', { name: '确认切换' });
+  await currentVersion.press('ArrowDown');
+  await expect(alternativeVersion).toBeChecked();
+  await expect(runtimeDialog).toContainText('只影响下一次运行');
+  await confirmSwitch.click();
+  await expect(runtimeDialog.getByRole('alert')).toContainText('版本已被其他会话修改');
+  await expect(alternativeVersion).toBeChecked();
+  await expect(confirmSwitch).toBeEnabled();
+  await confirmSwitch.click();
+  await expect(runtimeDialog.getByRole('alert')).toContainText('原选择已不可用');
+  await expect(runtimeDialog.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(confirmSwitch).toBeDisabled();
+  await runtimeDialog.getByRole('button', { name: /查看不可用版本/ }).click();
+  await expect(alternativeVersion).toBeDisabled();
+  expect(screenplayConflicts).toEqual([1, 2].map(revision => ({
+    deck_plugin_id: 'ink.deck.drama-forge', deck_plugin_version: '1.1.0',
+    expected_binding_revision: revision, apply_to: 'next_run',
+  })));
+  await runtimeDialog.getByRole('button', { name: '取消' }).click();
+  await expect(runtimeTrigger).toBeFocused();
+  await expect(detailsDialog.getByText('v1.0.1', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1200, height: 760 });
+  await expect(editorForm).toHaveJSProperty('inert', false);
   await detailsDialog.getByRole('button', { name: '收起版本记录' }).click();
+  await expect(detailsDialog.getByRole('button', { name: '版本记录', exact: true })).toBeFocused();
   await detailsDialog.getByRole('tab', { name: /Agents/ }).click();
   await expect(detailsDialog.getByText('Agent Prompt')).toBeVisible();
   await detailsDialog.getByRole('tab', { name: 'Claude 插件' }).click();
@@ -1431,7 +1501,29 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await createDialog.getByRole('button', { name: '选择运行版本' }).click();
   const versionPicker = page.getByRole('dialog', { name: '选择运行版本' });
   await versionPicker.getByRole('radio', { name: /Drama Forge v1\.1\.0/ }).click();
-  await versionPicker.getByRole('button', { name: '确认切换' }).click();
+  let releaseRuntimeHistory!: () => void;
+  holdRuntimeHistory = new Promise<void>(resolve => { releaseRuntimeHistory = resolve; });
+  const historyRefresh = page.waitForRequest(request => request.method() === 'GET'
+    && new URL(request.url()).pathname === `/api/voice-decks/${createdDeck.id}/plugin-binding/history`);
+  try {
+    await versionPicker.getByRole('button', { name: '确认切换' }).click();
+    await historyRefresh;
+    await expect(versionPicker).toHaveAttribute('aria-busy', 'true');
+    await expect(versionPicker.getByRole('button', { name: '保存中…' })).toBeDisabled();
+    await expect(versionPicker.getByRole('button', { name: '关闭版本选择' })).toBeDisabled();
+    await expect(versionPicker.getByRole('button', { name: '取消' })).toBeDisabled();
+    await expect(versionPicker.getByRole('radio', { name: /Drama Forge v1\.0\.1/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    await expect(versionPicker.getByRole('heading', { name: '选择运行版本' })).toBeFocused();
+    expect(versionWrites).toHaveLength(1);
+  } finally {
+    releaseRuntimeHistory();
+    holdRuntimeHistory = undefined;
+  }
+  await expect(versionPicker).toHaveCount(0);
+  await expect(createDialog.getByRole('button', { name: '选择运行版本' })).toBeFocused();
+  await expect(createDialog.getByText('已切换到 v1.1.0，下一次运行生效。')).toBeVisible();
   await expect.poll(() => versionWrites).toEqual([{
     deck_plugin_id: 'ink.deck.drama-forge',
     deck_plugin_version: '1.1.0',
@@ -1481,7 +1573,25 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
 
   const historyTrigger = createDialog.getByRole('button', { name: '版本记录', exact: true });
   await historyTrigger.click();
-  await submitV1.click();
+  await expect(createDialog.getByRole('button', { name: '选择运行版本' })).toBeVisible();
+  let releasePreview!: () => void;
+  holdPreview = new Promise<void>(resolve => { releasePreview = resolve; });
+  try {
+    await submitV1.click();
+    await expect(historyTrigger).toBeDisabled();
+    await expect(createDialog.locator('.deck-editor__workspace')).toHaveJSProperty('inert', true);
+    expect(await createDialog.locator('.deck-version-runtime button').evaluate(button => {
+      button.focus();
+      return document.activeElement === button;
+    })).toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(historyTrigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(firstCommitDialog).toHaveCount(0);
+    expect(versionWrites).toHaveLength(1);
+  } finally {
+    releasePreview();
+    holdPreview = undefined;
+  }
   const previewClose = firstCommitDialog.getByRole('button', { name: '关闭提交版本弹窗' });
   await expect(previewClose).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -1493,6 +1603,8 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(firstCommitDialog).toHaveCount(0);
   await expect(submitV1).toBeFocused();
   await expect(historyTrigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(createDialog.locator('.deck-editor__workspace')).toHaveJSProperty('inert', false);
+  await expect(createDialog.getByRole('button', { name: '选择运行版本' })).toBeEnabled();
   await expect(createDialog.getByLabel('Agent Name')).toHaveValue('雨夜连续性 Agent');
   expect(contentCommitWrites).toHaveLength(0);
   await page.keyboard.press('Escape');
@@ -1620,7 +1732,8 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     `Replacement GET ${cancelled.path}`,
   ).toBe(true);
   await expect.poll(() => diagnostics).toEqual([]);
-  expect(expectedHttpFailureDiagnostics).toHaveLength(4);
+  expect(expectedHttpFailureDiagnostics).toHaveLength(6);
+  expect(screenplayConflicts).toHaveLength(2);
   expect(expectedHttpFailures.get(503)).toBe(0);
   expect(expectedHttpFailures.get(409)).toBe(0);
   expect(createWrites).toEqual([expect.objectContaining({

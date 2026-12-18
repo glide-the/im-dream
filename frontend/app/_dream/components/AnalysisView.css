@@ -1,6 +1,7 @@
 /* [Input] ReflectionBlogPage, PaperStack controls and existing semantic tokens. */
 /* [Output] Named keyboard controls with separate visual indicators and hit targets. */
 /* [Pos] Local Web report reader navigation. */
+/* [Sync] 2026-12-18: Stack short-screen details in reading order and preserve both desktop scroll columns. */
 /* [Sync] 2026-12-18: contain long queues without shrinking the title or covering player actions. */
 .reflection-papers :focus-visible,
 .reflection-reader :focus-visible {
@@ -67,6 +68,39 @@
 .reflection-reader--narrow .reflection-reader__body { min-height: 23rem; }
 .reflection-reader [data-reflection-section] { min-height: 2.75rem; }
 .reflection-reader [data-reflection-detail] { overflow-wrap: anywhere; }
+.reflection-detail__content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.reflection-detail__description,
+.reflection-detail__notes {
+  min-width: 0;
+  overflow-y: auto;
+}
+.reflection-detail__description {
+  flex: 6;
+  padding: 1.25rem 2rem;
+  border-right: 1px solid var(--color-border-paper);
+}
+.reflection-detail__notes {
+  flex: 4;
+  padding: 1.25rem 1.75rem;
+}
+.reflection-reader--narrow .reflection-detail__content {
+  display: block;
+  overflow-y: auto;
+}
+.reflection-reader--narrow .reflection-detail__description,
+.reflection-reader--narrow .reflection-detail__notes {
+  overflow: visible;
+  padding: .75rem 1.25rem;
+}
+.reflection-reader--narrow .reflection-detail__description {
+  border-right: 0;
+  border-bottom: 1px solid var(--color-border-paper);
+}
 .reflection-player {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;

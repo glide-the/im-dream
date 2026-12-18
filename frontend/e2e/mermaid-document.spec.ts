@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise rejected, repeated and superseded native clipboard operations on a single diagram.
 // [Input] Original MermaidBlock, the local diagram document and explicit clipboard/export boundaries.
 // [Output] Real SVG/source/zoom/PNG and document-revision acknowledgement qualification.
 // [Pos] Provider-free browser tests; no backend, account, model, Notion or system-file operations.
@@ -47,4 +48,26 @@ test('native preview intent opens the original full-screen zoom and close intent
 test('PNG rasterization uses the native acknowledgement and rejects stale results',async({page})=>{
   const id=await open(page);await state(page,id);await expect(page.locator('.markdown-media-block__preview svg')).toBeVisible();const button=page.getByRole('button',{name:'Export PNG'});await button.click();await expect.poll(async()=>(await events(page)).filter(e=>e.type==='png').length).toBe(1);
   const png=(await events(page)).find(e=>e.type==='png');expect(Buffer.from(png.base64,'base64').subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');await expect(button).toBeDisabled();await ack(page,{...png,revision:0});await expect(button).toBeDisabled();await ack(page,png);await expect(button).toBeEnabled();
+});
+
+test('diagram rejects a clipboard write, retries the same source and ignores obsolete acknowledgement', async ({page}) => {
+  const id=await open(page);
+  await state(page,id);
+  const button=page.getByRole('button',{name:'Copy Markdown source'});
+  await expect(page.locator('.markdown-media-block__preview svg')).toBeVisible();
+  const copies=async()=>(await events(page)).filter(event=>event.type==='copy');
+  await button.click();
+  await expect.poll(async()=>(await copies()).length).toBe(1);
+  await ack(page,(await copies())[0],false);
+  await expect(page.getByRole('alert')).toHaveText('Could not copy. Please try again.');
+  await button.click();
+  await button.click();
+  await expect.poll(async()=>(await copies()).length).toBe(3);
+  const [original,pending,latest]=await copies();
+  expect(latest.text).toBe(original.text);
+  await ack(page,latest);
+  await ack(page,pending,false);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText('Copied!');
+  await expect(page.locator('.markdown-media-block__preview svg')).toBeVisible();
 });

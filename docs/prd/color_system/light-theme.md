@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 终端与写入预览的成功、失败和进行中状态按深色底面选用前景，实际渲染对比度待测。 -->
 <!-- [Sync] 2026-12-18: 区分 v3.1 出版取样、界面实现与待测的控件组合。 -->
 <!-- [Input] 当前tokens.css声明块、主题模块和现行页面用色规则。 -->
 <!-- [Output] 亮色主题的当前色值、适用范围与测量缺口。 -->
@@ -71,6 +72,9 @@
 | `--color-export-action-text` | `#ffffff` | 导出长图操作文字 |
 | `--color-code-bg` | `#2c2c2c` | 代码块背景 |
 | `--color-code-text` | `#f3eee6` | 代码块文字 |
+| `--color-code-success` | `#7bcf8f` | 深底终端成功状态 |
+| `--color-code-error` | `#ff8a7f` | 深底终端失败状态 |
+| `--color-code-accent` | `#81b7d2` | 深底终端提示符与进行中状态 |
 | `--color-code-inline-bg` | `rgba(0, 0, 0, 0.08)` | 行内代码背景 |
 
 ## 4. 高亮色（亮色）

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: exclude the covered form from focus and leave runtime selection to its own dialog.
 // [Sync] 2026-12-18: leave Escape to the version preview and restore the available trigger on cancellation, conflict or commit.
 // [Sync] 2026-12-18: Group identity, live version actions and close. Keep manual tab activation.
 // [Sync] 2026-11-03: reuse localized Kastention empty-state copy; retain original Agent and form ownership.
@@ -8,7 +9,7 @@
 // [Sync] 2026-08-16: replace the legacy 1200px nested-card editor with the PDF-led 920px
 //                    segmented dialog and restore real binding-version management.
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconClock, IconX } from './chat/Icons';
 import { moveTabFocus } from '../utils/tabKeyboard';
@@ -75,6 +76,7 @@ export default function DeckEditorModal({
   );
   const [section, setSection] = useState<EditorSection>('overview');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOverlay, setHistoryOverlay] = useState(false);
   const historyTriggerRef = useRef<HTMLButtonElement>(null);
   const submitTriggerRef = useRef<HTMLButtonElement>(null);
   const [agentType, setAgentType] = useState<DeckAgentType>(deck.agent_type ?? 'chat');
@@ -82,6 +84,7 @@ export default function DeckEditorModal({
   const [agentTypeSaving, setAgentTypeSaving] = useState(false);
   const [agentTypeError, setAgentTypeError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [committing, setCommitting] = useState(false);
   const contentVersions = useDeckContentVersions(deck.id);
   const DeckIcon = iconMap[deck.icon as keyof typeof iconMap] || iconMap.brain;
   const deckAccent = COLORS[deck.color as keyof typeof COLORS]?.hex || 'var(--color-action-link)';
@@ -92,7 +95,16 @@ export default function DeckEditorModal({
     setAgentTypeError(null);
   }, [deck.agent_type, deck.agent_type_revision, deck.id]);
 
-  const submitLayerActive = Boolean(contentVersions.preview || contentVersions.submitting);
+  const submitLayerActive = Boolean(contentVersions.preview || contentVersions.submitting || committing);
+  useLayoutEffect(() => {
+    if (!historyOpen) return;
+    const media = window.matchMedia('(max-width: 720px)');
+    const syncOverlay = () => setHistoryOverlay(media.matches);
+    syncOverlay();
+    media.addEventListener('change', syncOverlay);
+    return () => media.removeEventListener('change', syncOverlay);
+  }, [historyOpen]);
+
   const restoreVersionFocus = useRef(false);
   useEffect(() => {
     if (submitLayerActive) {
@@ -109,6 +121,7 @@ export default function DeckEditorModal({
     }
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest('dialog[open]')) return;
       if (historyOpen) {
         setHistoryOpen(false);
         requestAnimationFrame(() => historyTriggerRef.current?.focus());
@@ -189,17 +202,18 @@ export default function DeckEditorModal({
                 ref={submitTriggerRef}
                 aria-haspopup="dialog"
                 className="deck-primary-button deck-version-submit-trigger"
-                aria-busy={contentVersions.submitting}
-                disabled={contentVersions.loading || contentVersions.submitting || !contentVersions.state?.dirty || contentVersions.capabilityUnavailable}
+                aria-busy={contentVersions.submitting || committing}
+                disabled={contentVersions.loading || submitLayerActive || !contentVersions.state?.dirty || contentVersions.capabilityUnavailable}
                 onClick={() => void contentVersions.prepare()}
                 type="button"
               >
-                {contentVersions.submitting ? '准备中…' : `提交 v${contentVersions.state?.next_version ?? 1}`}
+                {committing ? '提交中…' : contentVersions.submitting ? '准备中…' : `提交 v${contentVersions.state?.next_version ?? 1}`}
               </button>
             )}
             <button
               aria-expanded={historyOpen}
               className="deck-version-trigger"
+              disabled={submitLayerActive}
               onClick={() => setHistoryOpen((value) => !value)}
               ref={historyTriggerRef}
               type="button"
@@ -213,7 +227,7 @@ export default function DeckEditorModal({
           </button>
         </header>
 
-        <nav aria-label={t('deck.details.sectionsLabel')} className="deck-editor__tabs" role="tablist" onKeyDown={moveTabFocus}>
+        <nav aria-label={t('deck.details.sectionsLabel')} className="deck-editor__tabs" role="tablist" inert={submitLayerActive} onKeyDown={moveTabFocus}>
           {SECTIONS.map((candidate) => (
             <button
               aria-controls={`deck-editor-panel-${candidate.id}`}
@@ -221,7 +235,10 @@ export default function DeckEditorModal({
               tabIndex={section === candidate.id ? 0 : -1}
               id={`deck-editor-tab-${candidate.id}`}
               key={candidate.id}
-              onClick={() => setSection(candidate.id)}
+              onClick={() => {
+                if (historyOverlay && historyOpen) setHistoryOpen(false);
+                setSection(candidate.id);
+              }}
               role="tab"
               type="button"
             >
@@ -231,10 +248,11 @@ export default function DeckEditorModal({
           ))}
         </nav>
 
-        <div className="deck-editor__workspace">
+        <div className="deck-editor__workspace" inert={submitLayerActive}>
           <main
             aria-labelledby={`deck-editor-tab-${section}`}
             className="deck-editor__main"
+            inert={historyOpen && historyOverlay}
             id={`deck-editor-panel-${section}`}
             role="tabpanel"
           >
@@ -440,6 +458,7 @@ export default function DeckEditorModal({
             <DeckVersionPanel
               deckId={deck.id}
               isSystem={isSystem}
+              overlay={historyOverlay}
               onClose={closeHistory}
               onVersionChanged={onVersionChanged}
             />
@@ -454,17 +473,28 @@ export default function DeckEditorModal({
           deckName={deck.name || t('deck.labels.typeName')}
           error={contentVersions.error}
           onCancel={() => {
-            if (contentVersions.submitting) return;
+            if (contentVersions.submitting || committing) return;
             contentVersions.clearPreview();
           }}
           onConfirm={async (description) => {
-            const committed = await contentVersions.commit(description);
-            if (!committed) return false;
-            await onVersionChanged();
-            return true;
+            if (contentVersions.submitting || committing) return false;
+            setCommitting(true);
+            setMutationError(null);
+            try {
+              const committed = await contentVersions.commit(description);
+              if (!committed) return false;
+              try {
+                await onVersionChanged();
+              } catch {
+                setMutationError('版本已提交，卡片结构列表刷新失败。请返回列表重试刷新。');
+              }
+              return true;
+            } finally {
+              setCommitting(false);
+            }
           }}
           preview={contentVersions.preview}
-          submitting={contentVersions.submitting}
+          submitting={contentVersions.submitting || committing}
         />
       )}
     </div>

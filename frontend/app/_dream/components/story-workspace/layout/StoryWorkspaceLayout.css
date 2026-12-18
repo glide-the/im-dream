@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Keep the bottom bar full width after collapse and clear it under a modal activity view. */
 /* [Sync] 2026-12-18: Align More title, five cards and account in one safe-area column. */
 /* [Sync] 2026-11-01: narrow More delegates cards to the shared RN/RNW content; keep Modal scrolling and desktop geometry. */
 /* [Sync] 2026-10-29: narrow More uses one full-page five-entry menu; retain desktop sidebar geometry. */
@@ -39,10 +40,12 @@
   transition: flex-basis 180ms ease, width 180ms ease, min-width 180ms ease;
 }
 
-.story-workspace-layout[data-sidebar-state='collapsed'] .story-workspace-layout__sidebar {
-  flex: 0 0 72px;
-  width: 72px;
-  min-width: 72px;
+@media (min-width: 768px) {
+  .story-workspace-layout[data-sidebar-state='collapsed'] .story-workspace-layout__sidebar {
+    flex: 0 0 72px;
+    width: 72px;
+    min-width: 72px;
+  }
 }
 
 .story-workspace-layout__main {
@@ -1079,8 +1082,14 @@
     min-width: 0;
     height: calc(4.25rem + env(safe-area-inset-bottom, 0px));
     overflow: visible;
+    transition: none;
     border-top: 1px solid var(--color-border-paper);
     border-right: 0;
+  }
+
+  /* ActivitySidebar makes the rail inert. Preserve the underlying page's scroll geometry. */
+  .story-workspace-layout__sidebar[inert] {
+    visibility: hidden;
   }
 
   .story-workspace-layout .story-workspace-sidebar {
@@ -1088,6 +1097,7 @@
     min-width: 0;
     height: 100%;
     min-height: 0;
+    transition: none;
     padding: 0 max(0.5rem, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(0.5rem, env(safe-area-inset-left, 0px));
     background: color-mix(in srgb, var(--color-bg-paper) 96%, transparent);
     box-shadow: 0 -8px 24px color-mix(in srgb, var(--color-shadow-soft) 72%, transparent);
@@ -1170,79 +1180,6 @@
     display: flex !important;
   }
 
-  .modal-surface.story-workspace-narrow-more-page {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    max-width: none;
-    height: 100dvh;
-    max-height: 100dvh;
-    padding: env(safe-area-inset-top, 0px) max(1rem, env(safe-area-inset-right, 0px))
-      0 max(1rem, env(safe-area-inset-left, 0px));
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: var(--color-bg-app);
-  }
-
-  .story-workspace-narrow-more-page .modal-header,
-  .story-workspace-narrow-more-page .modal-content {
-    box-sizing: border-box;
-    width: min(100%, 34rem);
-    margin: 0 auto;
-  }
-
-  .story-workspace-narrow-more-page .modal-header { min-height: 60px; padding-inline: 4px 0; }
-  .story-workspace-narrow-more-page .modal-title { font-size: 1.5rem; font-weight: 600; }
-  .story-workspace-narrow-more-page .modal-close { width: 44px; height: 44px; flex-shrink: 0; }
-
-  .story-workspace-narrow-more-page .modal-content {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 1.5rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px 4px max(1rem, env(safe-area-inset-bottom, 0px));
-    scroll-padding-block: 8px;
-  }
-  .story-workspace-narrow-more-page__items {
-    display: flex;
-    flex-direction: column;
-    flex: none;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .story-workspace-narrow-more-page__items [role='button']:focus-visible,
-  .story-workspace-narrow-more-page__account button:focus-visible {
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 2px;
-  }
-  .story-workspace-narrow-more-page__account {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 1rem;
-    padding-top: .75rem;
-    border-top: 1px solid var(--color-border-paper);
-    color: var(--color-text-secondary);
-    font-size: .875rem;
-  }
-  .story-workspace-narrow-more-page__account span { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
-  .story-workspace-narrow-more-page__account button {
-    min-height: 44px;
-    padding: .5rem .75rem;
-    color: var(--color-text-body);
-    border: 0;
-    border-radius: .5rem;
-    background: transparent;
-    font: inherit;
-    cursor: pointer;
-  }
-  .story-workspace-narrow-more-page__account button:is(:hover, :active) { background: var(--color-bg-hover); }
-  .story-workspace-narrow-more-page__account [role='alert'] { flex-basis: 100%; color: var(--color-state-error); overflow-wrap: anywhere; }
-
   .story-workspace-layout__main {
     flex: 1 1 100%;
     width: 100%;
@@ -1275,3 +1212,77 @@
     box-shadow: none;
   }
 }
+
+/* The mobile Writing header can also open this surface in landscape. */
+.modal-surface.story-workspace-narrow-more-page {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) max(1rem, env(safe-area-inset-right, 0px))
+    0 max(1rem, env(safe-area-inset-left, 0px));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--color-bg-app);
+}
+
+.story-workspace-narrow-more-page .modal-header,
+.story-workspace-narrow-more-page .modal-content {
+  box-sizing: border-box;
+  width: min(100%, 34rem);
+  margin: 0 auto;
+}
+
+.story-workspace-narrow-more-page .modal-header { min-height: 60px; padding-inline: 4px 0; }
+.story-workspace-narrow-more-page .modal-title { font-size: 1.5rem; font-weight: 600; }
+.story-workspace-narrow-more-page .modal-close { width: 44px; height: 44px; flex-shrink: 0; }
+
+.story-workspace-narrow-more-page .modal-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 4px max(1rem, env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: 8px;
+}
+.story-workspace-narrow-more-page__items {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.story-workspace-narrow-more-page__items [role='button']:focus-visible,
+.story-workspace-narrow-more-page__account button:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+.story-workspace-narrow-more-page__account {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 1rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--color-border-paper);
+  color: var(--color-text-secondary);
+  font-size: .875rem;
+}
+.story-workspace-narrow-more-page__account span { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
+.story-workspace-narrow-more-page__account button {
+  min-height: 44px;
+  padding: .5rem .75rem;
+  color: var(--color-text-body);
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.story-workspace-narrow-more-page__account button:is(:hover, :active) { background: var(--color-bg-hover); }
+.story-workspace-narrow-more-page__account [role='alert'] { flex-basis: 100%; color: var(--color-state-error); overflow-wrap: anywhere; }

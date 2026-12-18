@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover manual saves, late receipts and new-note recovery through the visible Writing controls.
 // [Sync] 2026-12-18: Cover centered page titles and reachable mood controls at compact widths.
 // [Sync] 2026-11-25: Writing uses plain backgrounds on both screen sizes.
 // [Input] Production Writing routes/components, original session/preferences DTO fixture and installed Chrome.
@@ -20,7 +21,7 @@ const base=process.env.E2E_WEB_BASE;
 if(!base)throw Error('E2E_WEB_BASE_REQUIRED');
 const evidence=process.env.INK_WRITING_EVIDENCE_DIR??'/tmp/ink-writing-mobile-implementation-20261101/validation';
 const states={happy:{name:'Happy',prompt:'happy'},ok:{name:'OK',prompt:'ok'},unhappy:{name:'Unhappy',prompt:'unhappy'}};
-async function open(page:Page,{width=390,height=844,selected='happy',document=false,long=false,fail=false}:{width?:number;height?:number;selected?:string|null;document?:boolean;long?:boolean;fail?:boolean}={}){
+async function open(page:Page,{width=390,height=844,selected='happy',document=false,long=false,fail=false,widgetOnly=false}:{width?:number;height?:number;selected?:string|null;document?:boolean;long?:boolean;fail?:boolean;widgetOnly?:boolean}={}){
  const f=await installReflectionFixtures(page),writes:unknown[]=[],saves:{session_id:string;editor_state?:{cells:{content?:string}[]}}[]=[],errors=f.errors;let failNext=fail;
  if(fail)f.allowHttpError(503,'/api/preferences');
  await page.addInitScript(()=>{
@@ -37,6 +38,15 @@ async function open(page:Page,{width=390,height=844,selected='happy',document=fa
   return route.fulfill({json:{success:true}});
  });
  await page.route('**/api/sessions',async route=>{if(route.request().method()!=='POST')return route.fallback();saves.push(route.request().postDataJSON());return route.fulfill({json:{success:true}});});
+ if(widgetOnly)await page.route('**/api/sessions/note_existing_qa',route=>{
+  if(route.request().method()!=='GET')return route.fallback();
+  const id='note_existing_qa',created='2026-09-28T07:30:00Z';
+  return route.fulfill({json:{id,name:'Linked conversation',created_at:created,updated_at:created,
+    editor_state:{id,createdAt:created,selectedState:'happy',commentors:[],tasks:[],weightPath:[],overlappedPhrases:[],notFoundPhrases:[],
+      cells:[{id:'widget',type:'widget',widgetType:'chat',data:{id:'card',voiceName:'Guide',
+        voiceConfig:{name:'Writing guide',tagline:'',icon:'brain',color:'blue'},messages:[],createdAt:Date.parse(created)}},
+        {id:'prose',type:'text',content:''}]}}});
+ });
  await page.clock.setFixedTime(new Date('2026-09-28T12:00:00Z'));
  await page.setViewportSize({width,height});
  if(document)await page.addInitScript(()=>{
@@ -150,7 +160,7 @@ test('font swap recomputes original textarea height without changing text or sel
 });
 
 for (const width of [320, 390]) test('Writing header keeps the title centered through a round trip at '+width, async ({page}, info) => {
-  const {writes} = await open(page, {width, height:568});
+  const {writes,errors} = await open(page, {width, height:568});
   const header = page.locator('.writing-page-header');
   const title = header.getByRole('heading', {name:'写作', exact:true});
   const back = header.getByRole('button', {name:'← 更多', exact:true});
@@ -167,5 +177,177 @@ for (const width of [320, 390]) test('Writing header keeps the title centered th
   await back.click();
   await page.getByRole('dialog',{name:'更多'}).getByRole('button',{name:'写作',exact:true}).click();
   await expect(mood).toBeVisible();
+  const editor = page.locator('textarea.writing-prose').first();
+  const text = 'Keep this draft when returning from Settings.';
+  await editor.fill(text);
+  await back.click();
+  await page.getByRole('dialog',{name:'更多'}).getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('button',{name:'返回应用',exact:true}).click();
+  await expect(page).toHaveURL(/\/story-workspace\/writing$/);
+  await expect(page.getByRole('dialog',{name:'更多'})).toHaveCount(0);
+  await expect(mood).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  await editor.focus();
+  await expect(editor).toBeFocused();
   expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test.describe('mobile Writing in a wide landscape viewport', () => {
+  test.use({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'});
+  test('the visible return button opens More and releases the mood control on close', async ({page}) => {
+    const {errors} = await open(page, {width:844, height:390});
+    const header = page.locator('.writing-page-header');
+    await header.getByRole('button',{name:'← 更多'}).click();
+    const dialog = page.getByRole('dialog',{name:'更多'});
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button',{name:'设置',exact:true}).scrollIntoViewIfNeeded();
+    await expect(dialog.getByRole('heading',{name:'更多'})).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await header.getByRole('button',{name:'Happy',exact:true}).click();
+    await expect(page.getByRole('dialog',{name:'How are you feeling today?'})).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+async function openSavedNote(page:Page) {
+  const {f, errors, saves} = await open(page,{width:1280});
+  const editor = page.locator('textarea.writing-prose').first();
+  const text = 'Keep the current note and its original ID.';
+  await editor.fill(text);
+  const saved = () => saves.find(s => s.editor_state?.cells.some(c => c.content === text));
+  await expect.poll(() => saved()?.session_id).toBeTruthy();
+  return {f, errors, saves, editor, text, id:saved()!.session_id,
+    manual:page.getByRole('button',{name:'Save today',exact:true}),
+    create:page.getByTitle('New Session',{exact:true})};
+}
+
+for (const mode of ['light','dark'] as const) test('manual save failure preserves the original note and can retry in '+mode, async ({page}) => {
+  await page.emulateMedia({colorScheme:mode});
+  const {f, errors, editor, text, id, manual} = await openSavedNote(page);
+  f.allowHttpError(503,'/api/sessions');
+  const writes:string[] = [];
+  await page.route('**/api/sessions',async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    writes.push(body.session_id);
+    expect(body.editor_state.cells).toContainEqual(expect.objectContaining({content:text}));
+    if (writes.length === 1) return route.fulfill({status:503,json:{detail:'fixture failure'}});
+    return route.fulfill({json:{success:true}});
+  });
+  await manual.click();
+  const failed = page.getByRole('alert').filter({hasText:'保存失败，请重新保存。'});
+  await expect(failed).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  const colors = await failed.evaluate(el => {
+    const s = getComputedStyle(el);
+    const brightness = (color:string) => {
+      const [r,g,b] = color.match(/\d+/g)!.slice(0,3).map(Number).map(v => v/255)
+        .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
+      return .2126*r + .7152*g + .0722*b;
+    };
+    return {fg:brightness(s.color),bg:brightness(s.backgroundColor)};
+  });
+  expect(colors.fg > colors.bg).toBe(mode === 'light');
+  expect((Math.max(colors.fg,colors.bg)+.05)/(Math.min(colors.fg,colors.bg)+.05)).toBeGreaterThanOrEqual(4.5);
+  await manual.click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  expect(writes).toEqual([id,id]);
+  expect(errors).toEqual([]);
+});
+
+test('new note retains the previous draft through a failure and edits while a retry is pending', async ({page}) => {
+  const {f,errors,editor,text,id,create} = await openSavedNote(page);
+  f.allowHttpError(503,'/api/sessions');
+  let release!:()=>void;
+  const gate = new Promise<void>(resolve => {release = resolve;});
+  const writes:string[] = [];
+  await page.route('**/api/sessions',async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    if (body.session_id !== id) return route.fallback();
+    writes.push(body.editor_state.cells[0].content);
+    if (writes.length === 1) return route.fulfill({status:503,json:{detail:'fixture failure'}});
+    if (writes.length === 2) await gate;
+    return route.fulfill({json:{success:true}});
+  });
+  await create.click();
+  await expect(page.getByRole('alert').filter({hasText:'保存失败'})).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  const edited = text + ' Edited during save.';
+  try {
+    await create.click();
+    await expect.poll(() => writes.length).toBe(2);
+    await create.click();
+    await editor.fill(edited);
+  } finally {release();}
+  await expect(page.getByRole('alert').filter({hasText:'正文已有更新'})).toBeVisible();
+  await expect(editor).toHaveValue(edited);
+  expect(writes.filter(value => value === text)).toHaveLength(2);
+  await create.click();
+  await expect(editor).toHaveValue('');
+  expect(writes.at(-1)).toBe(edited);
+  expect(errors).toEqual([]);
+});
+
+test('a late manual save cannot replace the new entry ID or announce success on the new page', async ({page}) => {
+  const {errors,editor,id,manual,create,saves} = await openSavedNote(page);
+  let release!:()=>void;
+  const gate = new Promise<void>(resolve => {release = resolve;});
+  let waiting = false;
+  await page.route('**/api/sessions',async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    expect(route.request().postDataJSON().session_id).toBe(id);
+    waiting = true;
+    await gate;
+    return route.fulfill({json:{success:true},headers:{'x-fixture-write':'delayed'}});
+  }, {times:1});
+  const delayed = page.waitForResponse(r => r.headers()['x-fixture-write'] === 'delayed');
+  try {
+    await manual.click();
+    await expect.poll(() => waiting).toBe(true);
+    await create.click();
+    await expect(editor).toHaveValue('');
+  } finally {release();}
+  await (await delayed).finished();
+  const fresh = 'This is a separate note.';
+  await editor.fill(fresh);
+  const next = () => saves.filter(s => s.editor_state?.cells.some(c => c.content === fresh));
+  await expect.poll(() => next().length).toBeGreaterThan(0);
+  await expect(page.getByRole('status').filter({hasText:'已保存'})).toHaveCount(0);
+  const newId = next()[0].session_id;
+  expect(newId).toBeTruthy();
+  expect(newId).not.toBe(id);
+  await manual.click();
+  await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+  expect(next().map(s => s.session_id)).toEqual([newId,newId]);
+  expect(errors).toEqual([]);
+});
+
+test('a note with a linked card and empty prose still waits for a successful save before switching', async ({page}) => {
+  const {f,errors}=await open(page,{width:390,widgetOnly:true});
+  const card=page.getByText('Writing guide',{exact:true});
+  await expect(card).toBeVisible();
+  f.allowHttpError(503,'/api/sessions');
+  let attempts=0;
+  await page.route('**/api/sessions',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    const body=route.request().postDataJSON();
+    if(body.session_id!=='note_existing_qa')return route.fallback();
+    expect(body.editor_state.cells).toContainEqual(expect.objectContaining({type:'widget',id:'widget'}));
+    if(++attempts===1)return route.fulfill({status:503,json:{detail:'fixture failure'}});
+    return route.fulfill({json:{success:true}});
+  });
+  const create=page.getByTitle('New Session',{exact:true});
+  await create.click();
+  await expect(page.getByRole('alert').filter({hasText:'保存失败'})).toBeVisible();
+  await expect(card).toBeVisible();
+  await create.click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('textarea.writing-prose').first()).toHaveValue('');
+  expect(attempts).toBe(2);
+  expect(errors).toEqual([]);
 });

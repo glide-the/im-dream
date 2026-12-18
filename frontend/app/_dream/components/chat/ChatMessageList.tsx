@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Use per-card clipboard results and fixed dark-surface foregrounds for tool output.
 // [Sync] 2026-11-18: present existing Notion Read results outside loaded process disclosures with on-demand reading.
 // [Sync] 2026-11-04: show user-facing continuation failures through the existing error card.
 // [Sync] 2026-10-30: share original pure tool projections with Native; original DOM render tree and event handlers remain.
@@ -68,6 +69,9 @@
 // [Sync] 2026-11-13: share message-stack geometry with read-only share surfaces.
 import {CHAT_MESSAGE_LIST_STYLE, CHAT_MESSAGE_GROUP_STYLE} from './chatMessageLayout';
 import { useState } from 'react';
+import { useCopy } from '../../hooks/useCopy';
+import CopyFeedback from './CopyFeedback';
+import { IconCopy } from './Icons';
 import { useTranslation } from 'react-i18next';
 import { getToolName, isToolUIPart, type DynamicToolUIPart, type FileUIPart, type ToolUIPart, type UIMessage } from 'ai';
 import type { UseChatHelpers } from '@ai-sdk/react';
@@ -146,32 +150,38 @@ const WRITE_PREVIEW_EXPANDED_MAX_HEIGHT = '36rem';
 const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
 
 
-function IconCopy() {
+function TerminalCopyButton({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const { copied, failed, copy } = useCopy(1800);
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ width: '1rem', height: '1rem' }}>
-      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </svg>
+    <>
+      <button
+        type="button"
+        onClick={() => void copy(text)}
+        title={t('chat.copyAction')}
+        aria-label={t('chat.copyAction')}
+        style={{
+          flexShrink: 0, minWidth: 44, minHeight: 44, border: 'none', background: 'transparent', cursor: 'pointer',
+          color: copied ? 'var(--color-code-success)' : 'var(--color-code-text)',
+        }}
+      >
+        {copied ? t('chat.copyComplete') : <IconCopy style={{ width: '1rem', height: '1rem' }} />}
+      </button>
+      <CopyFeedback copied={copied} failed={failed} terminal />
+    </>
   );
 }
 
-
 function WriteToolTerminalCard({
   part,
-  partKey,
   isLoading,
   isLastMessage,
-  onCopy,
-  copiedPartId,
   isContentExpanded,
   onToggleContent,
 }: {
   part: ToolUIPart | DynamicToolUIPart;
-  partKey: string;
   isLoading: boolean;
   isLastMessage: boolean;
-  onCopy: (id: string, text: string) => void;
-  copiedPartId: string | null;
   isContentExpanded: boolean;
   onToggleContent: () => void;
 }) {
@@ -201,14 +211,14 @@ function WriteToolTerminalCard({
   const statusLabel = isError ? 'Write failed' : isWritten ? 'Written' : isStreamingInput ? 'Receiving input' : isExecuting ? 'Writing' : 'Ready';
 
   return (
-    <div style={{ overflow: 'hidden', borderRadius: '12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+    <div style={{ overflow: 'hidden', borderRadius: '12px', overflowWrap: 'anywhere', background: 'var(--color-code-bg)', color: 'var(--color-code-text)' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-code-text)' }}>
         <span>‹ Write</span>
-        <span style={{ marginLeft: 'auto', color: isError ? 'var(--color-state-error)' : isWritten ? 'var(--color-state-success)' : 'var(--color-action-link)' }}>{statusLabel}</span>
-        <button type="button" onClick={() => onCopy(partKey, copyText)} title="Copy" style={{ border: 'none', background: 'transparent', color: copiedPartId === partKey ? 'var(--color-state-success)' : 'var(--color-code-text)', cursor: 'pointer' }}>{copiedPartId === partKey ? 'Copied!' : <IconCopy />}</button>
+        <span style={{ marginLeft: 'auto', color: isError ? 'var(--color-code-error)' : isWritten ? 'var(--color-code-success)' : 'var(--color-code-accent)' }}>{statusLabel}</span>
+        <TerminalCopyButton text={copyText} />
       </div>
       <div style={{ padding: '0 1rem 0.9rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.8rem', lineHeight: 1.65 }}>
-        <p style={{ margin: '0 0 0.45rem' }}><span style={{ color: 'var(--color-action-link)' }}>$</span> <span>write {filePath || 'pending-path'}</span></p>
+        <p style={{ margin: '0 0 0.45rem' }}><span style={{ color: 'var(--color-code-accent)' }}>$</span> <span>write {filePath || 'pending-path'}</span></p>
         <div style={{ position: 'relative' }}>
           <pre style={{ margin: 0, whiteSpace: 'pre-wrap', maxHeight: contentMaxHeight, overflow: contentOverflow, color: 'var(--color-code-text)' }}>{displayContent}{isExecuting ? <span style={{ opacity: 0.5 }}>▌</span> : null}</pre>
           {shouldCollapseContent && !isContentExpanded ? (
@@ -236,7 +246,7 @@ function WriteToolTerminalCard({
         ) : null}
       </div>
       {outputText ? (
-        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: isError ? 'var(--color-state-error)' : 'var(--color-state-success)', whiteSpace: 'pre-wrap' }}>{outputText}</div>
+        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: isError ? 'var(--color-code-error)' : 'var(--color-code-success)', whiteSpace: 'pre-wrap' }}>{outputText}</div>
       ) : null}
     </div>
   );
@@ -248,7 +258,6 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
   const [expandedParts, setExpandedParts] = useState<Record<string, boolean>>({});
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const {details:historicalProcessDetails,load:loadHistoricalProcess}=useHistoricalChatProcess(threadId,messages,historicalMessageIds);
-  const [copiedPartId, setCopiedPartId] = useState<string | null>(null);
   const errorCode = readClaudeAgentErrorCode(error);
   const isContinuationFailure = Boolean(errorCode?.startsWith('CLAUDE_RESUME_') || errorCode?.startsWith('CHAT_CONTINUATION_'));
   const isDreamBindingConflict = errorCode === 'DREAM_THREAD_BINDING_CONFLICT';
@@ -278,16 +287,6 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
   const hasCurrentCompaction = latestMessage?.role === 'assistant' && isLoading
     && readContextCompactions(latestMessage.metadata)
       .some((row) => row.state === 'running' || row.state === 'unconfirmed');
-
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedPartId(id);
-      window.setTimeout(() => setCopiedPartId((current) => (current === id ? null : current)), 1800);
-    } catch {
-      setCopiedPartId(null);
-    }
-  };
 
   return (
     <div style={CHAT_MESSAGE_LIST_STYLE}>
@@ -576,11 +575,8 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                     <div key={partKey}>
                       <WriteToolTerminalCard
                         part={toolPart}
-                        partKey={partKey}
                         isLoading={isLoading}
                         isLastMessage={isLastMessage}
-                        onCopy={(id, text) => void handleCopy(id, text)}
-                        copiedPartId={copiedPartId}
                         isContentExpanded={effectiveExpanded}
                         onToggleContent={toggleExpanded}
                       />
@@ -621,20 +617,20 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                   // parseTerminalOutput alone leaves the card showing only results.
                   const displayCommand = resolveToolInputSummary(terminalToolInput).command || command;
                   return (
-                    <div key={partKey} style={{ overflow: 'hidden', borderRadius: '12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                    <div key={partKey} style={{ overflow: 'hidden', borderRadius: '12px', overflowWrap: 'anywhere', background: 'var(--color-code-bg)', color: 'var(--color-code-text)' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-code-text)' }}>
                         <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: '0.55rem' }}>
                           <span style={{ flexShrink: 0 }}>‹ Terminal</span>
                           {terminalSummary ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-code-text)' }}>{terminalSummary}</span> : null}
                         </span>
-                        <button type="button" onClick={() => void handleCopy(partKey, outputText)} title="Copy" style={{ flexShrink: 0, border: 'none', background: 'transparent', color: copiedPartId === partKey ? 'var(--color-state-success)' : 'var(--color-code-text)', cursor: 'pointer' }}>{copiedPartId === partKey ? 'Copied!' : <IconCopy />}</button>
+                        <TerminalCopyButton text={outputText} />
                       </div>
                       <div style={{ padding: '0 1rem 0.9rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.8rem', lineHeight: 1.65 }}>
-                        {displayCommand ? <p style={{ margin: '0 0 0.45rem' }}><span style={{ color: 'var(--color-action-link)' }}>$</span> <span>{displayCommand}</span></p> : null}
+                        {displayCommand ? <p style={{ margin: '0 0 0.45rem' }}><span style={{ color: 'var(--color-code-accent)' }}>$</span> <span>{displayCommand}</span></p> : null}
                         <pre style={{ margin: 0, whiteSpace: 'pre-wrap', maxHeight: '20rem', overflow: 'auto', color: 'var(--color-code-text)' }}>{output || outputText}</pre>
                       </div>
-                      {exitCodeNumber != null ? <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: exitCodeNumber === 0 ? 'var(--color-state-success)' : 'var(--color-state-error)' }}>Exit code: {exitCode}</div> : null}
-                      {isError && exitCodeNumber == null ? <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontSize: '0.75rem', color: 'var(--color-state-error)' }}>Error</div> : null}
+                      {exitCodeNumber != null ? <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: exitCodeNumber === 0 ? 'var(--color-code-success)' : 'var(--color-code-error)' }}>Exit code: {exitCode}</div> : null}
+                      {isError && exitCodeNumber == null ? <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontSize: '0.75rem', color: 'var(--color-code-error)' }}>Error</div> : null}
                     </div>
                   );
                 }
@@ -662,11 +658,8 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                     <div key={partKey}>
                       <WriteToolTerminalCard
                         part={toolPart}
-                        partKey={partKey}
                         isLoading={isLoading}
                         isLastMessage={isLastMessage}
-                        onCopy={(id, text) => void handleCopy(id, text)}
-                        copiedPartId={copiedPartId}
                         isContentExpanded={effectiveExpanded}
                         onToggleContent={toggleExpanded}
                       />

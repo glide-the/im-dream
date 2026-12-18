@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep receipt copy retries beside the digest after unavailable or rejected writes.
 // [Sync] 2026-12-18: reflect the current appearance and expose recoverable plugin read errors in the metadata popup.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Original bound Deck, selected Agent, plugin receipt and platform HTTP/clipboard adapters.
@@ -22,13 +23,16 @@ interface Props {
   onSelectAgent?:(voiceId:string)=>void;onSessionExpired?:()=>void;transport?:typeof fetch;
 }
 function CopyDigestButton({value}:{value:string}) {
-  const {t}=useTranslation(),{copied,copy}=useCopy(1500);
+  const {t}=useTranslation(),{copied,copy,failed}=useCopy(1500);
   const colors=useInkColors();
-  return <Pressable accessibilityRole="button" accessibilityLabel={t('chat.deck.metadataCopyDigest')}
-    accessibilityHint={copied?t('chat.deck.metadataCopied'):undefined} onPress={()=>copy(value)}
-    style={[styles.copy,{borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-surface']}]}>
-    <InkLabel style={{fontSize:10,color:colors['color-text-secondary']}}>{copied?`✓ ${t('chat.deck.metadataCopied')}`:t('chat.deck.metadataCopyDigest')}</InkLabel>
-  </Pressable>;
+  return <View style={{maxWidth:'60%'}}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('chat.deck.metadataCopyDigest')}
+      accessibilityHint={copied?t('chat.deck.metadataCopied'):undefined} onPress={()=>copy(value)}
+      style={[styles.copy,{borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-surface']}]}>
+      <InkLabel accessibilityLiveRegion="polite" style={{fontSize:12,color:colors['color-text-secondary']}}>{copied?`✓ ${t('chat.deck.metadataCopied')}`:t('chat.deck.metadataCopyDigest')}</InkLabel>
+    </Pressable>
+    {failed?<InkLabel accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{color:colors['color-state-error']}}>{t('chat.copyFailed')}</InkLabel>:null}
+  </View>;
 }
 export function ChatAgentBadge({voice}:{voice:Pick<Voice,'name'|'icon'|'color'>}) {
   const colors=useInkColors(),color=deckAgentColor(voice.color,colors);

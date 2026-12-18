@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover dark terminal foregrounds under light appearance and retry the original native Write copy.
 // [Sync] 2026-10-31: hold disposal acknowledgement and prove navigation cannot remove the prior document early.
 // [Input] Production native message/tool/file components, real shared helpers and explicit WebView/file/AppState boundaries.
 // [Output] Tool content/copy, stable MCP document slots, callback identity, storage leases and canonical process-prefetch evidence.
@@ -9,7 +10,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const platform=String.raw`
 import React,{useEffect} from 'react';import {View,Text} from 'react-native-web';export * from 'react-native-web';
 export const AppState={currentState:'active',listeners:new Set(),addEventListener(_,fn){this.listeners.add(fn);return{remove:()=>this.listeners.delete(fn)}}};
-export const NativeModules={InkRuntime:{copyText:async text=>window.__nativeTools.copies.push(text),
+export const NativeModules={InkRuntime:{copyText:async text=>{if(window.__nativeTools.denied)throw new Error('Denied');window.__nativeTools.copies.push(text);},
  async readWorkspaceFile(options){const f=window.__nativeTools;f.reads.push(options);const file={id:'file-'+(++f.fileSerial),uri:'file:///private/file-'+f.fileSerial,name:'attachment.png',type:'image/png',size:8};return f.hold?new Promise(resolve=>f.pending.push(()=>resolve(file))):file;},cancelWorkspaceFile:id=>window.__nativeTools.cancels.push(id),releaseFiles:ids=>window.__nativeTools.released.push(...ids),exportFile:async id=>{window.__nativeTools.exports.push(id);return{completed:true}}}};
 export function Image({source,onLoad,onError,accessibilityLabel}){useEffect(()=>window.__nativeTools.imageFailure?onError?.():onLoad?.({nativeEvent:{source:{width:100,height:80}}}),[source?.uri]);return <View role="img" accessibilityLabel={accessibilityLabel}><Text>{'Private image: '+source?.uri}</Text></View>;}
 `;
@@ -92,4 +93,21 @@ test('Native navigation waits for its matched document close acknowledgement',as
   await expect(page.getByText('Other reply.',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Release document close',exact:true}).click();await expect(page.getByText('Other reply.',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>(window as any).__nativeTools.unmounts)).toBe(1);
+});
+
+test('native terminal and Write cards keep independent copy feedback on the code surface', async ({page}) => {
+  await page.emulateMedia({colorScheme:'light'});
+  await expect(page.getByText('‹ Terminal',{exact:true})).toHaveCSS('color','rgb(243, 238, 230)');
+  await expect(page.getByText('‹ Write',{exact:true})).toHaveCSS('color','rgb(243, 238, 230)');
+  await expect(page.getByText('Exit code: 0',{exact:true})).toHaveCSS('color','rgb(123, 207, 143)');
+  const copies=page.getByRole('button',{name:'Copy',exact:true});
+  await page.evaluate(()=>{(window as any).__nativeTools.denied=true;});
+  await copies.nth(1).click();
+  const error=page.getByText('Could not copy. Please try again.',{exact:true});
+  await expect(error).toHaveCSS('color','rgb(255, 138, 127)');
+  await page.evaluate(()=>{(window as any).__nativeTools.denied=false;});
+  await copies.nth(1).click();
+  await expect(error).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Copied!',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__nativeTools.copies)).toEqual(['$ write notes/story.md\n\nFull file preview\n\nSaved']);
 });

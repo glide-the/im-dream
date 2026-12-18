@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Announce clipboard results and keep the existing action available after failure.
 // [Sync] 2026-11-13: expose render completion so share capture waits for a diagram or its source fallback.
 // [Input] Mermaid chart source text extracted from a ```mermaid fenced code block in chat Markdown.
 // [Sync] 2026-10-30: optional concrete copy/PNG operations and controlled preview connect the native document; Web defaults remain.
@@ -16,8 +17,8 @@
 // [Sync] 2026-08-23: reuse the exact Markdown media frame and immersive Modal skeleton shared with Workspace images; add enlarge beside copy.
 // [Sync] 2026-08-23: scope immersive zoom to the rendered diagram node so the shared paper sheet keeps its fitted geometry.
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
-import { useCopy } from '../../hooks/useCopy';
+import CopyFeedback from './CopyFeedback';
+import { useCopy, useMessageTranslation } from '../../hooks/useCopy';
 import { IconCheck, IconCopy, IconDownload, IconLoader, IconMaximize } from './Icons';
 import Modal from './Modal';
 import './MarkdownMedia.css';
@@ -137,6 +138,7 @@ function ToolbarButton({ title, onClick, disabled, children }: { title: string; 
     <button
       type="button"
       title={title}
+      aria-label={title}
       onClick={onClick}
       disabled={disabled}
       className="markdown-media-block__action"
@@ -149,13 +151,14 @@ function ToolbarButton({ title, onClick, disabled, children }: { title: string; 
 interface MermaidBlockProps {
   chart: string;
   copyText?: (text: string) => Promise<void>;
+  copyRevision?: number;
   savePNG?: (blob: Blob, fileName: string) => Promise<void>;
   preview?: { open: boolean; onChange: (open: boolean) => void };
 }
 
-export default memo(function MermaidBlock({ chart, copyText, savePNG, preview }: MermaidBlockProps) {
-  const { t } = useTranslation();
-  const { copied, copy } = useCopy(2000, copyText);
+export default memo(function MermaidBlock({ chart, copyText, copyRevision, savePNG, preview }: MermaidBlockProps) {
+  const t = useMessageTranslation();
+  const { copied, failed: copyFailed, copy } = useCopy(2000, copyText, copyRevision ?? chart);
   const [rendered, setRendered] = useState<{ chart: string; svg: string } | null>(null);
   const svg = rendered?.chart === chart ? rendered.svg : null;
   const [failed, setFailed] = useState(false);
@@ -251,6 +254,7 @@ export default memo(function MermaidBlock({ chart, copyText, savePNG, preview }:
             {isExporting ? <IconLoader /> : <IconDownload />}
           </ToolbarButton>
         </div>
+        <CopyFeedback copied={copied} failed={copyFailed} />
         <div className="markdown-media-block__content">
           {showPreview ? (
             <div

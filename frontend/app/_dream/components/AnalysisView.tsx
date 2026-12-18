@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep the detail controls fixed and expose a single named scroll region for narrow reading.
 // [Sync] 2026-10-29: reuse original Reflections state via useReflections; Web dashboard, dialogs and report DOM remain.
 /**
  * [Sync] 2026-10-23: report sources include frozen diary scope and explicitly label Notion pages read.
@@ -1645,7 +1646,7 @@ export function ReflectionBlogPage({
               <div aria-hidden="true" style={{width: 36, height: 4, borderRadius: 2, background: 'var(--color-text-muted)'}}/>
             </div>}
             {/* Detail header */}
-            <div style={{ flexShrink: 0, padding: isMobile ? '0.625rem 1.25rem' : '0.875rem 2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--color-border-paper) 50%, transparent)' }}>
+            <div style={{ flexShrink: 0, padding: isMobile ? '0.25rem 1.25rem' : '0.875rem 2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--color-border-paper) 50%, transparent)' }}>
               <div style={{ fontSize: '10px', letterSpacing: '2px', textTransform: 'uppercase', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span>{activeSectionObj?.icon}</span>
                 <span>{t(`analysis.papers.${activeSection}.title`)}</span>
@@ -1655,11 +1656,15 @@ export function ReflectionBlogPage({
               <button type="button" className="reflection-control" aria-label={t('chat.history.close')} onClick={closeDetail}>×</button>
             </div>
 
-            {/* Two-column content with independent scroll */}
-            <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: isMobile ? 'column' : 'row', minHeight: 0 }}>
-              {/* Left: description */}
-              <div style={{ flex: isMobile ? 'none' : '6', overflowY: 'auto', minHeight: 0, padding: isMobile ? '1rem 1.25rem' : '1.25rem 2rem', borderRight: isMobile ? 'none' : '1px solid var(--color-border-paper)', borderBottom: isMobile ? '1px solid var(--color-border-paper)' : 'none', height: isMobile ? '50%' : '100%' }}>
-                <h2 style={{ fontSize: isMobile ? '17px' : '22px', fontWeight: 400, fontFamily: 'Georgia, serif', fontStyle: 'italic', color: 'var(--color-text-primary)', margin: '0 0 0.875rem', lineHeight: 1.3 }}>{selectedItem.title}</h2>
+            <div
+              className="reflection-detail__content"
+              key={`${activeSection}-${selectedItemIdx}`}
+              role={isMobile ? 'region' : undefined}
+              aria-labelledby={isMobile ? `${detailId}-heading` : undefined}
+              tabIndex={isMobile ? 0 : undefined}
+            >
+              <div className="reflection-detail__description">
+                <h2 id={`${detailId}-heading`} style={{ fontSize: isMobile ? '17px' : '22px', fontWeight: 400, fontFamily: 'Georgia, serif', fontStyle: 'italic', color: 'var(--color-text-primary)', margin: '0 0 0.875rem', lineHeight: 1.3 }}>{selectedItem.title}</h2>
                 <p style={{ fontSize: '13px', lineHeight: 1.85, color: 'var(--color-text-body)', margin: '0 0 1rem', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
                   {activeSectionObj?.kind === 'trait' ? selectedItem.evidence : selectedItem.description}
                 </p>
@@ -1681,8 +1686,7 @@ export function ReflectionBlogPage({
                 )}
               </div>
 
-              {/* Right: related notes */}
-              <div style={{ flex: isMobile ? 'none' : '4', overflowY: 'auto', minHeight: 0, padding: isMobile ? '1rem 1.25rem' : '1.25rem 1.75rem', height: isMobile ? '50%' : '100%' }}>
+              <div className="reflection-detail__notes">
                 <div style={{ fontSize: '10px', letterSpacing: '2px', textTransform: 'uppercase', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontWeight: 600, marginBottom: '0.875rem' }}>Related Notes</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '0.625rem' }}>
                   {[75, 60, 68].map((w, idx) => (

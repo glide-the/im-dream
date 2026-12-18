@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: route the restored Web session through Bearer auth and preserve per-thread Agent boundaries.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Sync] 2026-11-19: hold the first history page and verify passive reads wait for restoration.
 // [Sync] 2026-10-28: serve complete Agent catalogs and assert the selector creates no per-Deck GET requests.
@@ -28,6 +29,8 @@
 // [Sync] 2026-10-14: serve the current Chat scheduled-task relation and turn-navigation reads in the fixture.
 
 import { expect, test, type Request } from '@playwright/test';
+import { installWebSession, expectWebSession } from './fixtures/webSession';
+import { composerModels } from './fixtures/chatComposerApi';
 
 const WEB_BASE = process.env.E2E_WEB_BASE ?? 'http://127.0.0.1:5173';
 const RUN_ID = 'run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -237,12 +240,9 @@ test('Dream active Deck context → workbench → Chat active tab → production
     body: '',
   }));
 
-  await page.route(`${WEB_BASE}/auth/session`, async (route) => route.fulfill({
-    json: {
-      user: { id: '314', email: 'dream-e2e@example.test', display_name: 'Dream E2E', avatar_url: null, role: 'user', created_at: null },
-      csrf_token: 'a'.repeat(43),
-    },
-  }));
+  await installWebSession(page, WEB_BASE, {
+    id: '314', email: 'dream-e2e@example.test', display_name: 'Dream E2E', avatar_url: null, role: 'user', created_at: null,
+  });
 
   await page.route(`${WEB_BASE}/api/**`, async (route) => {
     const request = route.request();
@@ -255,6 +255,22 @@ test('Dream active Deck context → workbench → Chat active tab → production
     if (pathname === '/api/pictures/range') return route.fulfill({ json: { pictures: [] } });
     if (pathname === '/api/default-voices') return route.fulfill({ json: {} });
     if (pathname === '/api/storage') return route.fulfill({ json: { type: 'unknown', supportsDirectUpload: false, isConfigured: true } });
+    if (pathname === '/api/gateway/models' && request.method() === 'GET') {
+      await expectWebSession(request);
+      return route.fulfill({ json: { data: composerModels, defaultModelAlias: composerModels[0].modelAlias } });
+    }
+    if (pathname === '/api/connectors' && request.method() === 'GET') return route.fulfill({ json: [] });
+    if (pathname === '/api/claude-mcp/capability' && request.method() === 'GET') {
+      return route.fulfill({ json: {
+        enabled: true, reason_code: null, cli_version: null, minimum_cli_version: null,
+        headless_minimum_cli_version: null, credential_identity: null,
+        management_mode: 'managed_db', schema_capability: 'dream.managed-mcp-resources.v1',
+        schema_version: 1, transports: ['streamable_http', 'sse', 'stdio'],
+      } });
+    }
+    if (pathname === '/api/claude-mcp/servers' && request.method() === 'GET') {
+      return route.fulfill({ json: { servers: [] } });
+    }
     if (pathname === '/api/system-config') return route.fulfill({ json: { data: { im_full_access_enabled: false, workspace_enabled: true } } });
     if (pathname === '/api/decks/defaults/reconcile' && request.method() === 'POST') {
       return route.fulfill({ json: { deck_id: actorSystemDefaultDeck.id, reconciled: false, reason: 'refs_preserved' } });
@@ -533,9 +549,40 @@ test('Dream active Deck context → workbench → Chat active tab → production
 
   await page.goto(`${WEB_BASE}/story-workspace/chat?deck=${dreamDeck.id}`);
   await expect(page.getByRole('tab', { name: '聊天历史' })).toBeVisible();
-  const agentSelector = page.getByRole('button', { name: '为本次对话选择一个 Agent' });
-  await expect(agentSelector).toBeVisible();
-  await expect(agentSelector).toBeEnabled();
+  const toolsTrigger = page.getByRole('button', { name: /^Agent与工具：/ });
+  const agentSelector = page.getByRole('button', { name: '选择Agent', exact: true });
+  const agentList = page.getByRole('listbox', { name: '按卡片结构分组的 Agent' });
+  const openAgentList = async () => {
+    await expect(toolsTrigger).toBeEnabled();
+    await toolsTrigger.click();
+    await expect(agentSelector).toBeVisible();
+    await expect(agentSelector).toBeEnabled();
+    await agentSelector.click();
+    await expect(agentList).toBeVisible();
+  };
+  const closeAgentList = async () => {
+    await page.keyboard.press('Escape');
+    await expect(agentList).toHaveCount(0);
+    await expect(toolsTrigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(toolsTrigger).toBeFocused();
+  };
+  const expectThreadAgentScope = async (currentName: string) => {
+    // History keeps its Kastention. Only the two Agents of this card may be selected.
+    await expect(page.getByRole('button', { name: '为本次对话选择一个 Agent' })).toHaveCount(0);
+    await expect(agentSelector).toHaveCount(0);
+    await openAgentList();
+    await expect(agentList.getByRole('group')).toHaveCount(1);
+    await expect(agentList.getByRole('group', { name: dreamDeck.name })).toBeVisible();
+    await expect(agentList.getByRole('option')).toHaveCount(dreamDeck.voices.length);
+    for (const voice of dreamDeck.voices) {
+      await expect(agentList.getByRole('option', { name: voice.name, exact: true }))
+        .toHaveAttribute('aria-selected', String(voice.name === currentName));
+    }
+    await closeAgentList();
+  };
+  await openAgentList();
+  await expect(agentList.getByRole('option', { name: '故事导演', exact: true })).toBeEnabled();
+  await closeAgentList();
   expect(deckDetailReads).toEqual([]);
   // Full production Next entry, original Web components and original DTO fixtures.
   // Project/Episode/canonical/private publication/Hook/database/model/ledger remain out of scope.
@@ -587,7 +634,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
   expect(createdThreadRequests).toBe(beforeNew);
   await page.setViewportSize({width:1440,height:1000});
   const historyRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/${HISTORICAL_THREAD_ID}/messages`));
-  await page.getByRole('button', { name: historicalThread.title }).click();
+  await page.getByRole('button', { name: historicalThread.title, exact: true }).click();
   await historyRequest;
   await expect(page.getByRole('textbox', { name: '聊天输入' })).toBeVisible();
   expect(historicalReads.filter(path => ['task-links', 'inputs', 'scheduled-tasks', 'subagents', 'plugin-load-receipt', 'status'].includes(path))).toEqual([]);
@@ -608,7 +655,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await historicalProcessToggle.press('Enter');
   await expect(historicalProcessToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('历史思考链仅在展开后挂载。')).toHaveCount(0);
-  await expect(agentSelector).toHaveCount(0);
+  await expectThreadAgentScope('故事导演');
   const historicalDeckContext = page.getByRole('button', { name: "卡片结构信息" });
   await expect(historicalDeckContext).toBeVisible();
   await expect(historicalDeckContext).toContainText(dreamDeck.name);
@@ -652,7 +699,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
   });
   await page.screenshot({ path: '../output/playwright/chat-history-context-wide.png' });
   await page.setViewportSize({ width: 760, height: 780 });
-  await expect(agentSelector).toHaveCount(0);
+  await expectThreadAgentScope('结构顾问');
   await expect.poll(async () => (
     (await page.getByRole('textbox', { name: '聊天输入' }).boundingBox())?.width ?? 0
   )).toBeGreaterThan(360);
@@ -660,7 +707,9 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await page.screenshot({ path: '../output/playwright/chat-history-context-narrow.png' });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '新建' }).click();
-  await expect(agentSelector).toBeVisible();
+  await openAgentList();
+  await expect(agentList.getByRole('option', { name: '故事导演', exact: true })).toBeEnabled();
+  await closeAgentList();
   const activeDreamTab = page.getByRole('tab', { name: 'Dream（6）' });
   await expect(activeDreamTab).toBeVisible();
   await expect(page.getByText('资源连接器', { exact: true })).toHaveCount(0);
@@ -719,12 +768,9 @@ test('Dream home reaches the final run at a narrow low-height viewport', async (
     localStorage.setItem('migration_completed', 'true');
     localStorage.setItem('ink-language', 'zh');
   });
-  await page.route(`${WEB_BASE}/auth/session`, async (route) => route.fulfill({
-    json: {
-      user: { id: '314', email: 'dream-e2e@example.test', display_name: 'Dream E2E', avatar_url: null, role: 'user', created_at: null },
-      csrf_token: 'a'.repeat(43),
-    },
-  }));
+  await installWebSession(page, WEB_BASE, {
+    id: '314', email: 'dream-e2e@example.test', display_name: 'Dream E2E', avatar_url: null, role: 'user', created_at: null,
+  });
   await page.route(`${WEB_BASE}/api/**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/me') return route.fulfill({ json: { id: 314, email: 'dream-e2e@example.test', display_name: 'Dream E2E' } });

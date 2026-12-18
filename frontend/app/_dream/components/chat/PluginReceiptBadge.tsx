@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep legacy clipboard support for missing APIs and report denied receipt copies locally.
 // [Sync] 2026-12-18: use appearance tokens and distinguish failed metadata reads from an empty plugin list.
 // [Sync] 2026-10-29: share original receipt/configured-plugin read lifecycle; Web DOM, labels and Agent selection stay unchanged.
 // [Sync] 2026-11-19: read plugin details when the popover opens, with a legacy receipt probe after restoration.
@@ -12,6 +13,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopy } from '../../hooks/useCopy';
+import CopyFeedback from './CopyFeedback';
 import {
   shortDigest,
 } from '../../api/claudePluginAdminApi';
@@ -39,58 +42,59 @@ const sectionLabelStyle: React.CSSProperties = {
   textTransform: 'uppercase',
 };
 
+async function writeDigest(value: string) {
+  if (typeof navigator.clipboard?.writeText === 'function') {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  // Keep the existing compatibility path for browsers missing the Clipboard API.
+  const previous = document.activeElement;
+  const textarea = document.createElement('textarea');
+  textarea.value = value;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    if (!document.execCommand('copy')) throw new Error('COPY_UNAVAILABLE');
+  } finally {
+    textarea.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+  }
+}
+
 function CopyDigestButton({ value }: { value: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      // Clipboard API unavailable (insecure context) — fall back to a hidden textarea.
-      const textarea = document.createElement('textarea');
-      textarea.value = value;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        if (!document.execCommand('copy')) return;
-      } catch {
-        return;
-      } finally {
-        document.body.removeChild(textarea);
-      }
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  };
+  const { copied, failed, copy } = useCopy(1500, writeDigest);
 
   return (
-    <button
-      type="button"
-      aria-label={t('chat.deck.metadataCopyDigest')}
-      title={copied ? t('chat.deck.metadataCopied') : t('chat.deck.metadataCopyDigest')}
-      onClick={() => void handleCopy()}
-      style={{
-        display: 'inline-flex',
-        flex: '0 0 auto',
-        alignItems: 'center',
-        padding: '1px 6px',
-        borderRadius: 5,
-        border: '1px solid var(--color-border-paper)',
-        background: copied
-          ? 'color-mix(in srgb, var(--color-state-success) 14%, var(--color-bg-surface))'
-          : 'var(--color-bg-surface)',
-        color: copied ? 'var(--color-state-success)' : 'var(--color-text-secondary)',
-        cursor: 'pointer',
-        font: 'inherit',
-        fontSize: 10,
-        fontWeight: 600,
-      }}
-    >
-      {copied ? `✓ ${t('chat.deck.metadataCopied')}` : t('chat.deck.metadataCopyDigest')}
-    </button>
+    <div style={{ maxWidth: '60%' }}>
+      <button
+        type="button"
+        aria-label={t('chat.deck.metadataCopyDigest')}
+        title={copied ? t('chat.deck.metadataCopied') : t('chat.deck.metadataCopyDigest')}
+        onClick={() => void copy(value)}
+        style={{
+          display: 'inline-flex',
+          minHeight: 44,
+          alignItems: 'center',
+          padding: '1px 6px',
+          borderRadius: 5,
+          border: '1px solid var(--color-border-paper)',
+          background: copied
+            ? 'color-mix(in srgb, var(--color-state-success) 14%, var(--color-bg-surface))'
+            : 'var(--color-bg-surface)',
+          color: copied ? 'var(--color-state-success)' : 'var(--color-text-secondary)',
+          cursor: 'pointer',
+          font: 'inherit',
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        {copied ? `✓ ${t('chat.deck.metadataCopied')}` : t('chat.deck.metadataCopyDigest')}
+      </button>
+      <CopyFeedback copied={copied} failed={failed} />
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Use dark-surface foregrounds and scoped clipboard feedback in Write and Terminal.
 // [Input] Original tool DTO, execution/confirmation state and local DOM leaf callbacks.
 // [Output] Native terminal/Write/image/task cards and persistent original MCP App/editor interfaces.
 // [Pos] Native presentation only; original helpers, permission rules and server results define behavior.
@@ -16,7 +17,7 @@ import ToolResultSurface,{type ToolResultSurfaceProps} from './ToolResultSurface
 import {IconCheck,IconCopy,IconChevronRight} from './Icons';
 export interface NativeToolMessagePartProps extends Omit<ToolResultSurfaceProps,'presentation'> {isLast?:boolean;isLoading:boolean;toolChoice?:string;runtimePendingToolCallIds?:ReadonlySet<string>;presentation?:'tool-only'|'app-only'}
 export default function ToolMessagePart(props:NativeToolMessagePartProps){
-  const {t}=useTranslation(),colors=useInkColors(),{copy,copied}=useCopy(),[expanded,setExpanded]=useState(false);
+  const {t}=useTranslation(),colors=useInkColors(),{copy,copied,failed}=useCopy(),[expanded,setExpanded]=useState(false);
   const {part}=props,tool=resolveToolName(part),input=readToolInput(part),status=getToolStatus(part,props.isLoading),output=getToolOutputText(part);
   const metadata=part as typeof part&{mcpAppResult?:unknown;toolMetadata?:{mcpAppResult?:unknown}};
   const app=parseSavedMcpAppToolCall({toolName:tool,toolCallId:part.toolCallId,input,output:'output' in part?part.output:undefined,mcpAppResult:metadata.mcpAppResult??metadata.toolMetadata?.mcpAppResult});
@@ -26,7 +27,8 @@ export default function ToolMessagePart(props:NativeToolMessagePartProps){
   const summary=summarizeToolInvocation(tool,input),title=('title' in part?part.title:undefined)||tool;
   const foreground=colors['color-text-primary'],muted=colors['color-text-muted'],code=colors['color-code-text'];
   const terminalStyle=[styles.terminal,{backgroundColor:colors['color-code-bg']}];
-  const copyButton=(value:string)=><Pressable accessibilityRole="button" accessibilityLabel={copied?'Copied!':'Copy'} onPress={()=>copy(value)} style={styles.icon}>{copied?<IconCheck width={16} height={16} color={colors['color-state-success']}/>:<IconCopy width={16} height={16} color={code}/>}</Pressable>;
+  const copyButton=(value:string)=><Pressable accessibilityRole="button" accessibilityLabel={t(copied?'chat.copyComplete':'chat.copyAction')} accessibilityLiveRegion="polite" onPress={()=>copy(value)} style={styles.icon}>{copied?<IconCheck width={16} height={16} color={colors['color-code-success']}/>:<IconCopy width={16} height={16} color={code}/>}</Pressable>;
+  const copyFailure=failed?<InkLabel accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{color:colors['color-code-error']}}>{t('chat.copyFailed')}</InkLabel>:null;
   const image=imageToolAction(tool,input);
   if(image){
     const completed=part.state==='output-available'||part.state==='output-error',error=part.state==='output-error';
@@ -39,15 +41,15 @@ export default function ToolMessagePart(props:NativeToolMessagePartProps){
     const file=resolveWriteInput(input),content=file.content||(file.partialJson?'Receiving file content…':''),lines=content?content.split('\n').length:0;
     const collapsible=content.length>WRITE_PREVIEW_COLLAPSE_CHAR_LIMIT||lines>WRITE_PREVIEW_COLLAPSE_LINE_LIMIT,isError=status==='error',written=part.state==='output-available';
     const label=isError?'Write failed':written?'Written':part.state==='input-streaming'?'Receiving input':status==='executing'?'Writing':'Ready';
-    return <View style={terminalStyle}><View style={styles.header}><InkLabel style={{color:muted}}>‹ Write</InkLabel><InkLabel style={{flex:1,textAlign:'right',color:colors[isError?'color-state-error':written?'color-state-success':'color-action-link']}}>{label}</InkLabel>{copyButton([file.filePath?`$ write ${file.filePath}`:'$ write',content,output||''].filter(Boolean).join('\n\n'))}</View>
+    return <View style={terminalStyle}><View style={styles.header}><InkLabel style={{color:code}}>‹ Write</InkLabel><InkLabel style={{flex:1,textAlign:'right',color:colors[isError?'color-code-error':written?'color-code-success':'color-code-accent']}}>{label}</InkLabel>{copyButton([file.filePath?`$ write ${file.filePath}`:'$ write',content,output||''].filter(Boolean).join('\n\n'))}</View>{copyFailure}
       <InkLabel selectable style={[styles.code,{color:code}]}>{`$ write ${file.filePath||'pending-path'}`}</InkLabel><ScrollView style={{maxHeight:collapsible?(expanded?576:WRITE_PREVIEW_COLLAPSE_LINE_LIMIT*21.12):384}} scrollEnabled={!collapsible||expanded}><InkLabel selectable numberOfLines={collapsible&&!expanded?WRITE_PREVIEW_COLLAPSE_LINE_LIMIT:undefined} style={[styles.code,{color:code}]}>{content+(status==='executing'?'▌':'')}</InkLabel></ScrollView>
       {collapsible?<Pressable accessibilityRole="button" accessibilityState={{expanded}} onPress={()=>setExpanded(value=>!value)} style={styles.toggle}><InkLabel style={{color:code}}>{expanded?'Collapse file preview':`Show full file (${lines>1?`${lines} lines`:`${content.length} chars`})`}</InkLabel></Pressable>:null}
-      {output?<InkLabel selectable style={[styles.footer,{color:colors[isError?'color-state-error':'color-state-success']}]}>{output}</InkLabel>:null}</View>;
+      {output?<InkLabel selectable style={[styles.footer,{color:colors[isError?'color-code-error':'color-code-success']}]}>{output}</InkLabel>:null}</View>;
   }
   if(status!=='executing'&&output){const parsed=parseTerminalOutput(output),command=resolveToolInputSummary(input).command||parsed.command;return <View style={terminalStyle}>
-    <View style={styles.header}><InkLabel style={{color:muted}}>‹ Terminal</InkLabel><InkLabel numberOfLines={1} style={{flex:1,color:code}}>{summary}</InkLabel>{copyButton(output)}</View>
+    <View style={styles.header}><InkLabel style={{color:code}}>‹ Terminal</InkLabel><InkLabel numberOfLines={1} style={{flex:1,color:code}}>{summary}</InkLabel>{copyButton(output)}</View>{copyFailure}
     {command?<InkLabel selectable style={[styles.code,{color:code}]}>{`$ ${command}`}</InkLabel>:null}<ScrollView style={{maxHeight:320}}><InkLabel selectable style={[styles.code,{color:code}]}>{parsed.output||output}</InkLabel></ScrollView>
-    {parsed.exitCode!==null?<InkLabel style={[styles.footer,{color:colors[Number(parsed.exitCode)===0?'color-state-success':'color-state-error']}]}>{`Exit code: ${parsed.exitCode}`}</InkLabel>:status==='error'?<InkLabel style={[styles.footer,{color:colors['color-state-error']}]}>Error</InkLabel>:null}
+    {parsed.exitCode!==null?<InkLabel style={[styles.footer,{color:colors[Number(parsed.exitCode)===0?'color-code-success':'color-code-error']}]}>{`Exit code: ${parsed.exitCode}`}</InkLabel>:status==='error'?<InkLabel style={[styles.footer,{color:colors['color-code-error']}]}>Error</InkLabel>:null}
   </View>;}
   const detail=(label:string,value:unknown)=>value===undefined?null:<View style={styles.detail}><InkLabel style={{color:muted,fontSize:12}}>{label}</InkLabel><InkLabel selectable style={{color:foreground,fontSize:13}}>{typeof value==='string'?value:JSON.stringify(value,null,2)}</InkLabel></View>;
   return <View style={[styles.card,{borderLeftWidth:2,borderColor:colors[pending?'color-state-warning':'color-action-link']}]}>

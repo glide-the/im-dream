@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Mount Chat inside the production workspace to check the activity drawer against the bottom rail.
 // [Sync] 2026-12-18: cover compact Chat columns, short-screen tab navigation, history focus and activity menu reach.
 // [Input] Production ChatView/ActivitySidebar, public DTO fixtures, controllable clock and the installed local Chrome.
 // [Output] Isolated interface evidence for display, paging/recovery, original navigation/delete, drawer focus and read-only automatic activity.
@@ -37,6 +38,7 @@ const dreamRow = (id = 'run_11111111111111111111111111111111'): StoryWorkspaceDr
   sortKey: 'original-server-order', href: `/story-workspace/dream?run=${id}`,
 });
 interface Fixture {
+  withWorkspaceLayout?: boolean;
   threads: ChatHistoryThread[];
   tasks: ScheduledTask[];
   triggers: ScheduledTrigger[];
@@ -151,7 +153,16 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
         }));
         void i18n.changeLanguage('zh');
         window.__priorityRoot = createRoot(document.querySelector('#root'));
-        window.__priorityRoot.render(React.createElement(ChatView, ${JSON.stringify(initialThread ? { threadId: initialThread } : {})}));
+        const chat = React.createElement(ChatView, ${JSON.stringify(initialThread ? { threadId: initialThread } : {})});
+        if (${Boolean(fixture.withWorkspaceLayout)}) {
+          const {StoryWorkspaceLayout} = await import('/app/_dream/components/story-workspace/layout/StoryWorkspaceLayout.tsx');
+          window.__priorityRoot.render(React.createElement(StoryWorkspaceLayout, {
+            sidebarCollapsed: true,
+            sidebar: React.createElement('nav', null, React.createElement('button', null, '对话')),
+          }, chat));
+        } else {
+          window.__priorityRoot.render(chat);
+        }
       ` : null; },
     }] });
   await server.listen();
@@ -408,6 +419,46 @@ test('compact landing keeps the composer, explicit tab activation and paged hist
     await expect(list.getByRole('button', {name: '对话 column-24', exact: true})).toBeVisible();
     await expect(editor).toHaveText('保留这段草稿');
     expect(harness.mutations).toEqual(['DELETE /api/claude-agent/threads/column-0', 'DELETE /api/claude-agent/threads/column-0']);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('full-screen activity clears the workspace bottom bar through search, dismissal and thread selection', async ({page}, info) => {
+  await page.setViewportSize({width:320, height:460});
+  const harness = await mountChat(page, info, {
+    withWorkspaceLayout: true,
+    threads: Array.from({length: 16}, (_, index) => chatRow('compact-' + index, NOW - (index + 1) * 60000)),
+    tasks: [], triggers: [], dreams: [],
+  });
+  try {
+    const bar = page.locator('.story-workspace-layout__sidebar');
+    const trigger = page.getByRole('button', {name:'活动视图', exact:true});
+    const drawer = page.locator('#chat-activity-sidebar');
+    await expect(bar).toBeVisible();
+    await expect(bar).toHaveCSS('width','320px');
+    await trigger.click();
+    await expect(drawer).toHaveAttribute('aria-modal','true');
+    await expect(bar).toHaveCSS('visibility','hidden');
+    const search = drawer.getByRole('button', {name:'搜索历史对话'});
+    await search.click();
+    await expect(page.getByRole('dialog', {name:'搜索历史对话'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await expect(bar).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(bar).toBeVisible();
+    await trigger.click();
+    await expect(bar).toHaveCSS('visibility','hidden');
+    const last = drawer.locator('[data-activity-key="history:compact-15"] .activity-sidebar__row-main');
+    await expect(last).toBeVisible();
+    await drawer.locator('.activity-sidebar__body').evaluate(node => {node.scrollTop = node.scrollHeight;});
+    await expect(last).toBeInViewport({ratio:1});
+    await last.click();
+    await expect(drawer).toHaveCount(0);
+    await expect(page.getByText('已有正文保持不变。')).toBeVisible();
+    await expect(bar).toBeVisible();
+    expect(harness.mutations).toEqual([]);
     expect(harness.pageErrors).toEqual([]);
   } finally {await harness.close();}
 });

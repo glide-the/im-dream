@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Delegate sign-in feedback to the Writing page and keep the original recording path.
 // [Input] Runtime WebSocket base config, editor engine refs, browser audio APIs, and speech-recognition websocket endpoint.
 // [Output] Voice input hook that streams microphone audio to backend speech recognition.
 // [Pos] voice-input hook node in frontend/app/_dream/hooks
@@ -11,6 +12,7 @@ export interface UseVoiceInputOptions {
   engineRef: RefObject<EditorEngine | null>;
   textareaRefs: RefObject<Map<string, HTMLTextAreaElement>>;
   isAuthenticated: boolean;
+  onSignInRequired: () => void;
 }
 
 export interface UseVoiceInputReturn {
@@ -57,35 +59,12 @@ function downsampleBuffer(buffer: Float32Array, inSampleRate: number, outSampleR
   return result;
 }
 
-function showToast(message: string, isError: boolean = false) {
-  const toast = document.createElement('div');
-  toast.textContent = message;
-  toast.style.cssText = `
-    position: fixed;
-    top: 70px;
-    right: 20px;
-    background: ${isError ? 'var(--color-state-error)' : 'var(--color-state-success)'};
-    color: white;
-    padding: 12px 20px;
-    border-radius: 6px;
-    font-size: 14px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-    z-index: 10000;
-    box-shadow: 0 4px 12px var(--color-shadow-medium);
-  `;
-  document.body.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 0.3s';
-    setTimeout(() => document.body.removeChild(toast), 300);
-  }, 2000);
-}
-
 // @@@ Voice input hook: manages websocket speech recognition + audio piping
 export function useVoiceInput({
   engineRef,
   textareaRefs,
   isAuthenticated,
+  onSignInRequired,
 }: UseVoiceInputOptions): UseVoiceInputReturn {
   const [userTalking, setUserTalking] = useState(false);
 
@@ -231,12 +210,12 @@ export function useVoiceInput({
     if (!textareaRefs.current) return;
 
     if (!isAuthenticated) {
-      showToast('Please sign in to enable voice input', true);
+      onSignInRequired();
       return;
     }
 
     setUserTalking(prev => !prev);
-  }, [isAuthenticated, textareaRefs]);
+  }, [isAuthenticated, onSignInRequired, textareaRefs]);
 
   return {
     userTalking,

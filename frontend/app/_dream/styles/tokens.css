@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Keep terminal status and prompt foregrounds legible on fixed dark code surfaces. */
 /* [Input] Appearance preference, system scheme and the v3.1 semantic palette.
  * [Output] App surfaces, foregrounds, controls and independent artwork colors.
  * [Pos] Web source of the native inkColors projection.
@@ -48,6 +49,9 @@
   --color-export-action-text: #ffffff;
   --color-code-bg: #2c2c2c;
   --color-code-text: #f3eee6;
+  --color-code-success: #7bcf8f;
+  --color-code-error: #ff8a7f;
+  --color-code-accent: #81b7d2;
   --color-code-inline-bg: rgba(0, 0, 0, 0.08);
 }
 
@@ -94,6 +98,9 @@
   --color-export-action-text: #ffffff;
   --color-code-bg: #0d1117;
   --color-code-text: #e6edf3;
+  --color-code-success: #7bcf8f;
+  --color-code-error: #ff8a7f;
+  --color-code-accent: #81b7d2;
   --color-code-inline-bg: rgba(0, 0, 0, 0.18);
 }
 
@@ -141,6 +148,9 @@
     --color-export-action-text: #ffffff;
     --color-code-bg: #0d1117;
     --color-code-text: #e6edf3;
+    --color-code-success: #7bcf8f;
+    --color-code-error: #ff8a7f;
+    --color-code-accent: #81b7d2;
     --color-code-inline-bg: rgba(0, 0, 0, 0.18);
   }
 }

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise continuous narrow reading at all three heights and independent desktop columns.
 // [Sync] 2026-12-18: cover timeline keyboard return and overflow-safe report switching without extra analysis writes.
 // [Sync] 2026-11-01: verify touch-only detail resizing, snapping/cancel, scrolling and original desktop height.
 // [Sync] 2026-11-02: unknown-submission feedback names the unconfirmed outcome while preserving explicit same-key recovery.
@@ -765,7 +766,7 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   };
   await drag(-220); await expect(handle).toHaveAttribute('aria-valuenow', '90');
   expect((await detail.boundingBox())!.height).toBeGreaterThan(initial);
-  const content = detail.locator('h2').locator('..');
+  const content = detail.getByRole('region', {name: 'Repeated concern', exact:true});
   await content.hover(); await page.mouse.wheel(0, 350);
   await expect.poll(() => content.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
   await expect(handle).toHaveAttribute('aria-valuenow', '90');
@@ -780,6 +781,43 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   await expect(page.getByRole('button', {name:/Repeated concern/})).toBeFocused();
   expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
   await cdp.detach();
+});
+
+for (const fontScale of ['100%', '125%']) test('short-screen details scroll from the result to related notes at every height, ' + fontScale, async ({page}) => {
+  const fixture = await installReflectionFixtures(page, {seedReport:true});
+  fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for reading. '.repeat(120);
+  await openAnalysis(page, {width:320, height:460});
+  await page.evaluate(scale => {document.documentElement.style.fontSize = scale;}, fontScale);
+  const report = page.locator('[data-analysis-report-id="9001"]');
+  await report.click();
+  const result = page.getByRole('button', {name:/Repeated concern/});
+  await result.click();
+  const detail = page.locator('[data-reflection-detail]');
+  const handle = detail.getByRole('separator', {name:'Resize reflection details', exact:true});
+  const content = detail.getByRole('region', {name:'Repeated concern', exact:true});
+  const heading = content.getByRole('heading', {name:'Repeated concern', exact:true});
+  const end = content.getByText('Related notes coming soon', {exact:true});
+  for (const [key, height] of [['Home','45'], ['ArrowUp','70'], ['End','90']]) {
+    await handle.press(key);
+    await expect(handle).toHaveAttribute('aria-valuenow',height);
+    await content.press('Home');
+    await expect.poll(() => content.evaluate(el => el.scrollTop)).toBe(0);
+    await expect(heading).toBeInViewport({ratio:1});
+    expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+    await content.press('End');
+    await expect.poll(() => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    await content.evaluate(el => el.scrollIntoView({block:'end'}));
+    await expect(end).toBeInViewport({ratio:1});
+    await expect(handle).toHaveAttribute('aria-valuenow',height);
+  }
+  await detail.getByRole('button', {name:'Close', exact:true}).click();
+  await expect(result).toBeFocused();
+  await page.getByRole('button', {name:'Past Reflections', exact:true}).click();
+  await expect(report).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+  expect(fixture.base.getUnexpected()).toEqual([]);
 });
 
 test('a long report queue keeps named, reachable controls and returns to the current result', async ({page}) => {
@@ -837,9 +875,20 @@ test('a long report queue keeps named, reachable controls and returns to the cur
 
 test('desktop report detail keeps its original fixed height and has no resize handle', async ({page}) => {
   const fixture = await installReflectionFixtures(page, {seedReport: true});
+  fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for reading. '.repeat(120);
   await openAnalysis(page, {width: 1440, height: 900});
   await page.locator('[data-analysis-report-id="9001"]').click(); await page.getByRole('button', {name: /Repeated concern/}).click();
   await expect(page.getByRole('separator', {name: 'Resize reflection details'})).toHaveCount(0);
   expect(await page.locator('[data-reflection-detail]').evaluate(node => parseFloat(getComputedStyle(node).height))).toBeCloseTo(405, 0);
+  const description = page.locator('.reflection-detail__description');
+  const notes = page.locator('.reflection-detail__notes');
+  const textBox = (await description.boundingBox())!;
+  const notesBox = (await notes.boundingBox())!;
+  expect(notesBox.x).toBeCloseTo(textBox.x + textBox.width, 0);
+  expect(notesBox.y).toBe(textBox.y);
+  await description.hover();
+  await page.mouse.wheel(0,350);
+  await expect.poll(() => description.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await notes.evaluate(el => el.scrollTop)).toBe(0);
   expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
 });

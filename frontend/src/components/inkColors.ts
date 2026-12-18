@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Mirror Web code-surface foregrounds for native terminal and Write cards.
 // [Sync] 2026-12-18: Project v3.1 foregrounds and independent artwork colors.
 // [Sync] 2026-10-29: project the original subscription action/progress token in all three palettes.
 // [Sync] 2026-10-28: project the original light/dark Memory Yellow accent for native share controls.
@@ -20,6 +21,7 @@ const light = {
   'color-voice-yellow':'#f39c12','color-voice-purple':'#9b59b6','color-voice-pink':'#e91e63','color-voice-green':'#27ae60','color-state-warning':'#804916',
   'color-text-body':'#4b3f33','color-action-primary':'#5f4a36',
   'color-state-success':'#43623b','color-code-bg':'#2c2c2c','color-code-text':'#f3eee6','color-code-inline-bg':'rgba(0, 0, 0, 0.08)',
+  'color-code-success':'#7bcf8f','color-code-error':'#ff8a7f','color-code-accent':'#81b7d2',
 };
 export type InkColors = typeof light;
 const dark: InkColors = {
@@ -34,6 +36,7 @@ const dark: InkColors = {
   'color-voice-yellow':'#f7c96a','color-voice-purple':'#c99be1','color-voice-pink':'#ff8fbd','color-voice-green':'#7bdba0','color-state-warning':'#f7c96a',
   'color-text-body':'#eee8df','color-action-primary':'#f3e8d8',
   'color-state-success':'#7bcf8f','color-code-bg':'#0d1117','color-code-text':'#e6edf3','color-code-inline-bg':'rgba(0, 0, 0, 0.18)',
+  'color-code-success':'#7bcf8f','color-code-error':'#ff8a7f','color-code-accent':'#81b7d2',
 };
 const systemDark: InkColors = {...dark,
   'color-bg-app':'#1f1b16', 'color-bg-paper':'#2a251e', 'color-bg-surface':'rgba(42, 37, 30, 0.82)',

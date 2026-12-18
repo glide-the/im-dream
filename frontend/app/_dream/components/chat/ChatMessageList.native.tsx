@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Report message clipboard failure next to the original native action.
 // [Sync] 2026-11-14: retain complete message part order; extract final text only for a validated historical projection.
 // [Sync] 2026-11-08: pass each message surface color to formula-containing text documents.
 // [Sync] 2026-11-03: measure viewport-bound user previews and coalesce bottom movement after native layout; expansion retains reading intent.
@@ -43,7 +44,7 @@ export interface NativeChatMessageListProps {
   onOpenLink?:(url:string)=>void;onOpenWorkspace?:(uri:string)=>void;workspaceAvailability?:WorkspaceAvailability;workspaceResources?:WorkspaceResources;onAddImageMaterial?:(file:NativePickedFile)=>Promise<boolean>;
 }
 function MessageText({text,user,showActions,origin,onOpenLink,onOpenWorkspace,workspaceSessionId,workspaceAvailability,workspaceResources,onAddImageMaterial,leadingAction,viewportHeight,onExpand}:{text:string;user:boolean;showActions:boolean;origin?:string;workspaceSessionId?:string;workspaceAvailability?:WorkspaceAvailability;workspaceResources?:WorkspaceResources;onAddImageMaterial?:(file:NativePickedFile)=>Promise<boolean>;onOpenLink?:(url:string)=>void;onOpenWorkspace?:(uri:string)=>void;leadingAction?:ReactNode;viewportHeight:number;onExpand:()=>void}){
-  const {t}=useTranslation(),{copied,copy}=useCopy(),colors=useInkColors();
+  const {t}=useTranslation(),{copied,copy,failed}=useCopy(),colors=useInkColors();
   const [expanded,setExpanded]=useState(false),[naturalHeight,setNaturalHeight]=useState(0);
   const previewHeight=Math.max(userMessageLayout.lineHeight,viewportHeight*userMessageLayout.previewViewportFraction-userMessageLayout.paddingVertical*2-userMessageLayout.actionHeight);
   const collapsible=user&&viewportHeight>0&&naturalHeight>previewHeight+userMessageLayout.actionHeight;
@@ -59,9 +60,10 @@ function MessageText({text,user,showActions,origin,onOpenLink,onOpenWorkspace,wo
         <InkLabel style={{fontSize:13.6,color:colors['color-action-link']}}>{t(expanded?'chat.message.collapse':'chat.message.expand')}</InkLabel>
       </Pressable>:null}
     </View>
-    {user||showActions?<Pressable accessibilityRole="button" accessibilityLabel={copied?'Copied!':'Copy'} onPress={()=>copy(text)} style={styles.copy}>
+    {user||showActions?<Pressable accessibilityRole="button" accessibilityLabel={t(copied?'chat.copyComplete':'chat.copyAction')} accessibilityLiveRegion="polite" onPress={()=>copy(text)} style={styles.copy}>
       {copied?<IconCheck width={15.2} height={15.2} color={colors['color-state-success']}/>:<IconCopy width={15.2} height={15.2} color={colors['color-text-muted']}/>}
     </Pressable>:null}
+    {(user||showActions)&&failed?<InkLabel accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{color:colors['color-state-error']}}>{t('chat.copyFailed')}</InkLabel>:null}
   </View>;
 }
 function Reasoning({text,streaming,forceExpanded}:{text:string;streaming:boolean;forceExpanded:boolean}){

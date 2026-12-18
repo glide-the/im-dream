@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Scope writing feedback and More visibility to the active account, route and entry.
 // [Sync] 2026-12-18: Keep account prompts, settings return and writing comments scoped to the current screen.
 // [Sync] 2026-11-25: insert a named text reference through the existing Session save.
 // [Sync] 2026-11-25: insert explicitly confirmed Calendar references with their matching titles into the current journal.
@@ -110,6 +111,7 @@ import {
 import { useComments } from './hooks/useComments';
 import { useTextCells } from './hooks/useTextCells';
 import { useVoiceInput } from './hooks/useVoiceInput';
+import Toast from './components/chat/Toast';
 import NotebookLines from './components/Editor/NotebookLines';
 import NoteNotionTextCell, {type NoteWritingHandle} from './components/notes/NoteNotionTextCell';
 import { useEditSessionEvents } from './hooks/useEditSessionEvents';
@@ -309,6 +311,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     activeAccount.current === account && account.sessionScope === getBrowserCsrfToken(), [account]);
   useLayoutEffect(() => {
     activeAccount.current = account;
+    setMobileMoreOpen(false);
     migrationBusy.current = false;
     setShowMigrationDialog(false);
     setPendingImport(null);
@@ -437,8 +440,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     setSelectedState,
     selectedStateLoading,
     userTimezone,
-    ensureStateForPersistence,
-    getFirstLineFromState,
+    handleSaveToday: saveToday,
     saveSessionToDatabase,
     ensureSessionPersistedForAgent,
     loadPersistedEditorSession,
@@ -542,10 +544,29 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     }
   });
 
+  const [writingNotice, setWritingNotice] = useState<{
+    key: 'saved' | 'changed' | 'saveFailed' | 'signInToSave' | 'signInToSpeak';
+    sequence: number;
+  } | null>(null);
+  const saveSequence = useRef(0);
+  const creatingNote = useRef<number | null>(null);
+  const dismissWritingNotice = useCallback(() => setWritingNotice(null), []);
+  useLayoutEffect(() => {
+    saveSequence.current += 1;
+    creatingNote.current = null;
+    setWritingNotice(null);
+  }, [account, writingRouteActive, state?.id]);
+  useLayoutEffect(() => {
+    if (!writingRouteActive || !mobileWriting) setMobileMoreOpen(false);
+  }, [writingRouteActive, mobileWriting]);
+  const promptVoiceLogin = useCallback(() => {
+    setWritingNotice({key: 'signInToSpeak', sequence: ++saveSequence.current});
+  }, []);
   const { userTalking, handleToggleTalking } = useVoiceInput({
     engineRef,
     textareaRefs,
     isAuthenticated,
+    onSignInRequired: promptVoiceLogin,
   });
 
   // @@@ Comment management (grouping, navigation, chat)
@@ -832,91 +853,46 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     confirmStartFresh();
   }, [confirmStartFresh]);
 
-  const handleNewSessionClick = useCallback(() => {
-    handleNewSession(state);
-  }, [handleNewSession, state]);
+  const handleNewSessionClick = useCallback(async () => {
+    if (creatingNote.current !== null || !stillCurrent()) return;
+    const sequence = ++saveSequence.current;
+    const id = engineRef.current?.getState().id;
+    const current = () => stillCurrent() && creatingNote.current === sequence
+      && saveSequence.current === sequence && engineRef.current?.getState().id === id;
+    creatingNote.current = sequence;
+    setWritingNotice(null);
+    try {
+      const result = await handleNewSession(current);
+      if (current() && result === 'changed') setWritingNotice({key: 'changed', sequence});
+    } catch {
+      if (current()) setWritingNotice({key: 'saveFailed', sequence});
+    } finally {
+      if (creatingNote.current === sequence) creatingNote.current = null;
+    }
+  }, [engineRef, handleNewSession, stillCurrent]);
 
   const handleSaveToday = useCallback(async () => {
-    if (!engineRef.current) return;
+    const draft = engineRef.current?.getState();
+    if (!draft || !stillCurrent()) return;
+    const sequence = ++saveSequence.current;
     if (!isAuthenticated) {
-      const toast = document.createElement('div');
-      toast.textContent = 'Please sign in to save';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-error);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 2000);
+      setWritingNotice({key: 'signInToSave', sequence});
       return;
     }
-    const currentState = ensureStateForPersistence();
-    if (!currentState) return;
-
+    setWritingNotice(null);
+    const id = draft.id;
+    const signature = getEditorStatePersistenceSignature(draft);
+    const current = () => stillCurrent() && saveSequence.current === sequence && engineRef.current?.getState().id === id;
     try {
-      const firstLine = getFirstLineFromState(currentState);
-      const savedSessionId = await saveSessionToDatabase(currentState, firstLine);
-      engineRef.current.setCurrentEntryId(savedSessionId);
-
-      const toast = document.createElement('div');
-      toast.textContent = 'Saved';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-success);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-    `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 2000);
-    } catch (error) {
-      console.error('Failed to save:', error);
-      // Show error toast
-      const toast = document.createElement('div');
-      toast.textContent = 'Save failed';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-error);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 2000);
+      const savedId = await saveToday();
+      const live = engineRef.current?.getState();
+      if (current() && live && savedId === id && getEditorStatePersistenceSignature(live) === signature) {
+        setWritingNotice({key: 'saved', sequence});
+      }
+    } catch {
+      if (current()) setWritingNotice({key: 'saveFailed', sequence});
     }
-  }, [ensureStateForPersistence, getFirstLineFromState, isAuthenticated, saveSessionToDatabase]);
+  }, [engineRef, isAuthenticated, saveToday, stillCurrent]);
 
   const handleLoadEntry = useCallback((entry: CalendarEntry) => {
     const loaded = loadPersistedEditorSession({
@@ -1791,6 +1767,10 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
           fontFamily: 'var(--font-family-ui)',
           boxSizing: 'border-box'
         }}>
+          {writingNotice && (
+            <Toast key={writingNotice.sequence} message={i18n.t(`writingFeedback.${writingNotice.key}`)}
+              role={writingNotice.key === 'saved' ? 'status' : 'alert'} onClose={dismissWritingNotice} />
+          )}
           {mobileWriting && !writingDocument ? <header className="writing-page-header">
             <button type="button" className="writing-page-header__back" aria-label={`← ${i18n.t('nav.more')}`}
               onClick={() => {setMobileMoreOpen(true);setMobileMoreNonce(value => value + 1);}}>
