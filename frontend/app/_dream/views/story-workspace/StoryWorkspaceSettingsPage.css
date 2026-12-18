@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Keep retry feedback inline and narrow horizontal navigation focus within the visible scrollport. */
 /* [Input] Story Workspace Settings structure, semantic theme tokens, and the shared 767px narrow-layout boundary. */
 /* [Output] Responsive Settings category rail, Work tabs, and single-column preference content. */
 /* [Pos] Canonical styling for the Story Workspace Settings and Work surfaces. */
@@ -345,6 +346,33 @@
   border-top: 1px dashed var(--color-border-paper);
 }
 
+.story-workspace-settings__theme-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  color: var(--color-state-error);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.story-workspace-settings__connector-row {
+  background: transparent;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.story-workspace-settings__connector-row:hover:enabled {
+  background: var(--color-bg-hover);
+}
+
+.story-workspace-settings__connector-row:focus-visible,
+.story-workspace-work__panel [data-mcp-trigger]:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
 .story-workspace-settings__theme-options {
   display: flex;
   flex-wrap: wrap;
@@ -354,7 +382,7 @@
 
 .story-workspace-settings__theme-button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 44px;
   align-items: center;
   gap: 7px;
   padding: 8px 14px;
@@ -481,6 +509,11 @@
     overflow-x: auto;
     padding-bottom: 4px;
     scrollbar-width: thin;
+  }
+
+  .story-workspace-work__tabs button:focus-visible,
+  .story-workspace-settings__nav-item:focus-visible {
+    outline-offset: -2px;
   }
 
   .story-workspace-work__tabs button {

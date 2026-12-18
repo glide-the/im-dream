@@ -1,0 +1,73 @@
+/* [Input] Workspace session, status and semantic appearance tokens. */
+/* [Output] Bounded side panel with scrollable files, breadcrumbs and upload feedback. */
+/* [Pos] Web FileSidebar styles. */
+/* [Sync] 2026-12-18: preserve full filenames and reachable file actions in compact windows. */
+.workspace-files {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  box-sizing: border-box;
+  width: min(20rem, 100vw);
+  max-height: 100dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  background: var(--color-bg-app);
+  border-left: 1px solid var(--color-border-paper);
+}
+.workspace-files[data-overlay=true] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0;
+}
+.workspace-files button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.workspace-files button:hover:not(:disabled) {background: var(--color-bg-hover);}
+.workspace-files button:focus-visible {outline: 2px solid var(--color-border-focus); outline-offset: -2px;}
+.workspace-files button:disabled {color: var(--color-text-muted); opacity: .55; cursor: default;}
+.workspace-files svg {width: 1.1rem; height: 1.1rem; flex: none;}
+.workspace-files__header, .workspace-files__actions, .workspace-files__path, .workspace-files__row, .workspace-files__entry {
+  display: flex;
+  align-items: center;
+}
+.workspace-files__header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex: none;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--color-border-paper);
+}
+.workspace-files__actions, .workspace-files__path {flex-wrap: wrap; color: var(--color-text-secondary);}
+.workspace-files__path > span {max-width: 100%;}
+.workspace-files__scroll {
+  flex: 1 0 7rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 .75rem 1rem;
+  font-size: .875rem;
+}
+.workspace-files__scroll[data-over=true] {background: var(--color-bg-active);}
+.workspace-files__row, .workspace-files__item {padding: .5rem 0; border-bottom: 1px solid var(--color-border-paper);}
+.workspace-files .workspace-files__entry {flex: 1; min-width: 0; gap: .375rem; text-align: left; justify-content: flex-start;}
+.workspace-files__entry > span {min-width: 0;}
+.workspace-files small, .workspace-files p {display: block; color: var(--color-text-secondary);}
+.workspace-files [role=alert], .workspace-files .workspace-files__danger {color: var(--color-state-error);}

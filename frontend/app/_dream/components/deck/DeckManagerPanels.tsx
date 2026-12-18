@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Render one launcher title, distinguish previews from edits and restore search, filter, scroll and keyboard focus.
 // [Sync] 2026-10-29: reuse the original related-conversation page size from shared Deck constants; Web presentation remains.
 // [Sync] 2026-10-29: share original home visibility, query and preview selections with Native; retain Web markup and CSS.
 // [Input] Persisted Deck DTOs, PDF page-layout contract, pagination policy, and DeckManager callbacks.
@@ -14,6 +15,7 @@
 // [Sync] 2026-08-17: let orchestration dispatch typed preview examples to Chat or the dedicated Dream workbench.
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,6 +28,7 @@ import type { Deck } from '../../api/voiceApi';
 import { DECK_ENABLED_LAUNCH_LIMIT, DECK_MANAGEMENT_PAGE_SIZE, DECK_RELATED_THREADS_PAGE_SIZE } from '../../constants/deck';
 import { COLORS, iconMap } from '../deckVisuals';
 import './DeckManagerPanels.css';
+import { moveTabFocus } from '../../utils/tabKeyboard';
 import {isReactNativeHost} from '../../platform/mobileHost';
 import {isSystemDeckDisplay,isDeckHomeVisible,matchesDeckHomeQuery,deckPreviewVoices,deckExamplePrompt} from './deckPresentation';
 
@@ -46,7 +49,17 @@ interface DeckManagerPanelProps {
   onDeleteRelatedThread: (threadId: string) => Promise<void>;
 }
 
+export interface DeckLaunchPosition {
+  query: string;
+  agentType: AgentTypeFilter;
+  deckId: string;
+  shortcut: boolean;
+  top: number;
+  left: number;
+}
+
 interface DeckLaunchPanelProps {
+  position?: DeckLaunchPosition;
   decks: Deck[];
   creatingDeck: boolean;
   refreshingDecks: boolean;
@@ -54,7 +67,7 @@ interface DeckLaunchPanelProps {
   operationError: string | null;
   onCreateDeck: () => void;
   onRefreshDecks: () => void;
-  onOpenDeck: (deckId: string) => void;
+  onOpenDeck: (deckId: string, position: DeckLaunchPosition) => void;
   onOpenSettings: () => void;
 }
 
@@ -75,6 +88,7 @@ type StatusFilter = 'all' | 'enabled' | 'disabled';
 
 export function DeckLaunchPanel({
   decks,
+  position,
   creatingDeck,
   refreshingDecks,
   refreshError,
@@ -85,10 +99,33 @@ export function DeckLaunchPanel({
   onOpenSettings,
 }: DeckLaunchPanelProps) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
-  const [agentType, setAgentType] = useState<AgentTypeFilter>('all');
+  const [query, setQuery] = useState(position?.query ?? '');
+  const [agentType, setAgentType] = useState<AgentTypeFilter>(position?.agentType ?? 'all');
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const menuBoundaryRef = useRef<HTMLDivElement>(null);
+  const openPreview = (deckId: string, shortcut = false) => {
+    const root = menuBoundaryRef.current;
+    onOpenDeck(deckId, {
+      query, agentType, deckId, shortcut,
+      top: root?.closest('.deck-manager-shell__scroll')?.scrollTop ?? 0,
+      left: root?.querySelector('.deck-manager-enabled__strip')?.scrollLeft ?? 0,
+    });
+  };
+
+  useLayoutEffect(() => {
+    const root = menuBoundaryRef.current;
+    if (!root || !position) return;
+    const scroll = root.closest('.deck-manager-shell__scroll');
+    const strip = root.querySelector('.deck-manager-enabled__strip');
+    if (strip) strip.scrollLeft = position.left;
+    if (scroll) scroll.scrollTop = position.top;
+    const selector = position.shortcut ? '.deck-manager-enabled__item' : '.deck-manager-launch-card';
+    const source = Array.from(root.querySelectorAll<HTMLButtonElement>(selector))
+      .find(button => button.dataset.deckHomeId === position.deckId);
+    if (source) source.focus({ preventScroll: true });
+    else root.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }, [position]);
+
   const visibleHomeDecks = useMemo(
     () => decks.filter(isDeckHomeVisible),
     [decks],
@@ -136,7 +173,7 @@ export function DeckLaunchPanel({
   return (
     <div className="deck-manager-home deck-manager-home--launcher" data-deck-manager-launcher ref={menuBoundaryRef}>
       <div className="deck-manager-home__topbar">
-        <span className="deck-manager-home__section-label">{t('deck.home.sectionLabel')}</span>
+        <h1>{t('deck.home.title')}</h1>
         <div className="deck-manager-home__top-actions">
           <button
             aria-label={t('deck.actions.refresh')}
@@ -180,7 +217,6 @@ export function DeckLaunchPanel({
       </div>
 
       <header className="deck-manager-home__header">
-        <h1>{t('deck.home.title')}</h1>
         <p>{t('deck.home.launchDescription')}</p>
       </header>
 
@@ -224,7 +260,7 @@ export function DeckLaunchPanel({
                   className={`deck-manager-enabled__item${isSystemDeckDisplay(deck) ? ' deck-manager-enabled__item--system' : ''}`}
                   data-deck-home-id={deck.id}
                   data-deck-home-kind={isSystemDeckDisplay(deck) ? 'system' : 'user'}
-                  onClick={() => onOpenDeck(deck.id)}
+                  onClick={() => openPreview(deck.id, true)}
                   style={{ '--deck-accent': accent } as CSSProperties}
                   title={`${deck.name}${isSystemDeckDisplay(deck) ? ` · ${t('deck.labels.system')}` : ''}`}
                   type="button"
@@ -248,10 +284,10 @@ export function DeckLaunchPanel({
       {visibleHomeDecks.length > 0 ? (
         <section aria-labelledby="deck-manager-launch-catalog-title" className="deck-manager-launch-catalog">
           <div className="deck-manager-launch-catalog__controls">
-            <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" role="tablist">
+            <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" onKeyDown={moveTabFocus} role="tablist">
               {(['all', 'chat', 'dream'] as const).filter(candidate => !isReactNativeHost() || candidate !== 'dream').map((candidate) => (
                 <button
-                  aria-selected={agentType === candidate}
+                  aria-selected={agentType === candidate} tabIndex={agentType === candidate ? 0 : -1}
                   key={candidate}
                   onClick={() => setAgentType(candidate)}
                   role="tab"
@@ -288,7 +324,7 @@ export function DeckLaunchPanel({
                 emptyLabel={t('deck.home.availableListEmpty')}
                 label={t('deck.home.availableListTitle')}
                 listLabel={t('deck.home.availableListLabel')}
-                onOpenDeck={onOpenDeck}
+                onOpenDeck={openPreview}
                 t={t}
               />
               <DeckLaunchGroup
@@ -296,7 +332,7 @@ export function DeckLaunchPanel({
                 emptyLabel={t('deck.home.systemListEmpty')}
                 label={t('deck.home.systemListTitle')}
                 listLabel={t('deck.home.systemListLabel')}
-                onOpenDeck={onOpenDeck}
+                onOpenDeck={openPreview}
                 t={t}
               />
             </div>
@@ -334,7 +370,7 @@ function DeckLaunchGroup({
               <button
                 aria-label={isSystemDeckDisplay(deck)
                   ? t('deck.home.systemDeckLabel', { deck: deck.name })
-                  : `${t('deck.actions.edit')} ${deck.name}`}
+                  : t('deck.home.openDeck', { deck: deck.name })}
                 className={`deck-manager-launch-card${isSystemDeckDisplay(deck) ? ' deck-manager-launch-card--system' : ''}`}
                 data-deck-home-id={deck.id}
                 data-deck-home-kind={isSystemDeckDisplay(deck) ? 'system' : 'user'}
@@ -383,6 +419,13 @@ export function DeckPreviewPanel({
   const { i18n, t } = useTranslation();
   const isSystem = isSystemDeckDisplay(deck);
   const Icon = iconMap[deck.icon as keyof typeof iconMap] || iconMap.brain;
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const heading = previewHeading.current;
+    const scroll = heading?.closest('.deck-manager-shell__scroll');
+    if (scroll) scroll.scrollTop = 0;
+    heading?.focus({ preventScroll: true });
+  }, [deck.id]);
   const {voices,trialVoice,examples} = deckPreviewVoices(deck);
   const fallbackPrompt = deck.description || t('deck.preview.defaultDescription', { deck: deck.name });
   const locale = i18n.resolvedLanguage === 'zh' ? 'zh-CN' : 'en-US';
@@ -413,7 +456,7 @@ export function DeckPreviewPanel({
         </span>
         <div className="deck-manager-preview__title-row">
           <div>
-            <h1>{deck.name}</h1>
+            <h1 tabIndex={-1} ref={previewHeading}>{deck.name}</h1>
             <p>{deck.description || t('deck.labels.noDescription')}</p>
           </div>
           <div className="deck-manager-preview__actions">
@@ -769,10 +812,10 @@ export function DeckSettingsPanel({
 
       <section aria-labelledby="deck-manager-all-title" className="deck-manager-catalog">
         <div className="deck-manager-catalog__controls">
-          <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" role="tablist">
+          <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" onKeyDown={moveTabFocus} role="tablist">
             {(['all', 'chat', 'dream'] as const).filter(candidate => !isReactNativeHost() || candidate !== 'dream').map((candidate) => (
               <button
-                aria-selected={agentType === candidate}
+                aria-selected={agentType === candidate} tabIndex={agentType === candidate ? 0 : -1}
                 key={candidate}
                 onClick={() => selectAgentType(candidate)}
                 role="tab"

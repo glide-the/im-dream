@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Restore the launcher's search, filter, scroll and initiating control after preview without persisting navigation state.
 // [Sync] 2026-10-29: use shared original related-conversation pagination; endpoints and Web orchestration remain.
 // [Sync] 2026-11-19: show the saved catalog before the shared background default repair.
 // [Input] Existing Deck/Agent CRUD APIs, PDF-led home, original create defaults, and pre-refactor maintenance editor.
@@ -36,7 +37,7 @@ import {
   useStoryWorkspaceDreamLaunch,
 } from '../hooks/story-workspace/useStoryWorkspaceDreamLaunch';
 import DeckEditorModal from './DeckEditorModal';
-import { DeckLaunchPanel, DeckPreviewPanel, DeckSettingsPanel } from './deck/DeckManagerPanels';
+import { DeckLaunchPanel, DeckPreviewPanel, DeckSettingsPanel, type DeckLaunchPosition } from './deck/DeckManagerPanels';
 import {isReactNativeHost} from '../platform/mobileHost';
 
 interface Props {
@@ -66,6 +67,7 @@ export default function DeckManager({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [busyDeckId, setBusyDeckId] = useState<string | null>(null);
+  const [launchPosition, setLaunchPosition] = useState<DeckLaunchPosition>();
   const [previewDeckId, setPreviewDeckId] = useState<string | null>(null);
   const [previewLaunchError, setPreviewLaunchError] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
@@ -342,12 +344,10 @@ export default function DeckManager({
   const activeDeck = decks.find((deck) => deck.id === activeDeckId) ?? null;
   const previewDeck = decks.find((deck) => deck.id === previewDeckId) ?? null;
 
-  const openDeckPreview = (deckId: string) => {
+  const openDeckPreview = (deckId: string, position: DeckLaunchPosition) => {
+    setLaunchPosition(position);
     setPreviewLaunchError(null);
     setPreviewDeckId(deckId);
-    requestAnimationFrame(() => {
-      scrollContainerRef.current?.scrollTo({ top: 0 });
-    });
   };
 
   const tryDeckFromPreview = async (deckId: string, voice: Voice, input?: string) => {
@@ -393,6 +393,7 @@ export default function DeckManager({
             />
           ) : surface === 'launcher' ? (
             <DeckLaunchPanel
+              position={launchPosition}
               creatingDeck={creatingDeck}
               decks={decks}
               onCreateDeck={() => void handleCreateDeck()}

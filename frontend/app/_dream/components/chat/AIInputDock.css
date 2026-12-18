@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: use the measured composer width, one paper surface and keyboard-accessible attachment choices. */
 /* [Input] AIInputDock semantic tokens and the Story Workspace viewport or narrowed Chat column. */
 /* [Output] Responsive composer controls with one visible Send or Stop action at the trailing edge. */
 /* [Pos] Local responsive presentation contract for the shared Chat input dock. */
@@ -49,13 +50,25 @@
   background: transparent; color: var(--color-text-primary); cursor: pointer;
 }
 .ai-input-dock__add-options button:hover { background: var(--color-bg-hover); }
-.ai-input-dock__add-actions button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.ai-input-dock__remove-file::after { content: ''; position: absolute; inset: -10px; }
+.ai-input-dock__add-options button { max-width: 100%; overflow-wrap: anywhere; }
+.ai-input-dock__add-options button:focus-visible,
+.ai-input-dock__attachment-button:focus-visible,
+.ai-input-dock__send-button:focus-visible,
+.ai-input-dock__remove-file:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
 .ai-input-dock__action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-top: .65rem;
   min-width: 0;
 }
 
 .ai-input-dock__leading-actions {
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
   flex-wrap: wrap;
@@ -97,7 +110,7 @@
 
 /* [Sync] 2026-11-13: compact reference-style toolbar; preserve wrapping and trailing Send/Stop. */
 .ai-input-dock .ai-input-dock__attachment-button {width:44px;padding:0!important;display:grid;place-items:center;border:0!important;}
-.ai-input-dock .ai-input-dock__leading-actions {gap:4px!important;}
+.ai-input-dock .ai-input-dock__leading-actions {gap:4px;}
 
 /* [Sync] 2026-11-13: keep the model selector beside the original trailing Send/Stop. */
 .ai-input-dock__trailing-actions{gap:4px;max-width:65%;}
@@ -110,3 +123,46 @@
 .ai-input-dock__add-actions{flex:0 0 44px;}
 .ai-input-dock__leading-actions>.composer-tools-trigger{flex:0 1 auto;max-width:calc(100% - 48px);}
 .ai-input-dock__trailing-actions{flex:0 1 auto;min-width:0;}
+
+/* Fit the actual workspace column, including split panes on desktop. */
+.ai-input-dock {container: composer / inline-size;}
+.ai-input-dock[data-mode=full]:focus-within {
+  box-shadow: 0 0 0 1px var(--color-border-focus) !important;
+}
+.ai-input-dock[data-mode=full] .markdown-input-editor__content {
+  min-height: clamp(4.5rem, 10dvh, 7rem);
+  max-height: clamp(6rem, 32dvh, 20rem);
+}
+.ai-input-dock[data-mode=full] .ai-input-dock__hint-row {
+  line-height: 1.5;
+  font-family: var(--font-family-ui, inherit);
+  overflow-wrap: anywhere;
+}
+.ai-input-dock[data-mode=full] .composer-tools-trigger {
+  background: transparent;
+  border: 0;
+  padding: 0 .5rem;
+  color: var(--color-text-primary);
+}
+.ai-input-dock[data-mode=full] :is(.composer-tools-trigger, .ai-input-dock__attachment-button):is(:hover, [aria-expanded=true]) {
+  background: var(--color-bg-hover) !important;
+}
+.ai-input-dock[data-mode=full] .ai-input-dock__add-options {
+  margin: .5rem 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.ai-input-dock[data-mode=full] .ai-input-dock__add-options button {background: var(--color-bg-hover);}
+@container composer (max-width: 23rem) {
+  .ai-input-dock__action-row {gap: .25rem;}
+  .ai-input-dock__hint-row {flex-wrap: wrap; row-gap: .25rem !important;}
+  .ai-input-dock .ai-input-dock__trailing-actions {max-width: 52%;}
+  .ai-input-dock .model-selector__trigger {padding: 0 .375rem; gap: .25rem;}
+  .ai-input-dock .composer-tools-trigger {gap: .25rem;}
+}
+@container composer (max-width: 16rem) {
+  .ai-input-dock__action-row {flex-wrap: wrap;}
+  .ai-input-dock .ai-input-dock__leading-actions {flex-basis: 100%;}
+  .ai-input-dock .ai-input-dock__trailing-actions {max-width: 100%;}
+}

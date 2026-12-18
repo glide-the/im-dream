@@ -1,3 +1,8 @@
+/* [Input] Appearance preference, system scheme and the v3.1 semantic palette.
+ * [Output] App surfaces, foregrounds, controls and independent artwork colors.
+ * [Pos] Web source of the native inkColors projection.
+ * [Sync] 2026-12-18: Apply system dark values only when the user follows the OS.
+ * [Sync] 2026-12-18: Separate legible foregrounds from chart, Deck and clock accents. */
 :root {
   --color-bg-app: #f6efe5;
   --color-bg-paper: #fffaf2;
@@ -12,22 +17,25 @@
   --color-border-focus: #5f4a36;
   --color-text-primary: #3f3429;
   --color-text-body: #4b3f33;
-  --color-text-secondary: #7a6a59;
-  --color-text-muted: #9a8a78;
+  --color-text-secondary: #60503f;
+  --color-text-muted: #6b5a49;
   --color-action-primary: #5f4a36;
-  --color-action-link: #4a90e2;
-  --color-action-link-hover: #357abd;
-  --color-state-success: #7e9468;
-  --color-state-success-hover: #6f835c;
-  --color-state-warning: #c78855;
-  --color-state-error: #a86652;
-  --color-state-danger: #b35f50;
-  --color-state-danger-hover: #9f4f42;
+  --color-action-link: #245783;
+  --color-action-link-hover: #194361;
+  --color-state-success: #43623b;
+  --color-state-success-hover: #34532e;
+  --color-state-warning: #804916;
+  --color-state-error: #903f30;
+  --color-state-danger: #923c33;
+  --color-state-danger-hover: #783022;
   --color-disabled-bg: #d6cbbb;
   --color-shadow-soft: rgba(91, 69, 44, 0.08);
   --color-shadow-medium: rgba(91, 69, 44, 0.16);
   --color-scrollbar-thumb: #cab7a4;
   --color-scrollbar-thumb-hover: #b29d88;
+  --color-clock-minute: #7a6a59;
+  --color-accent-ochre: #c78855;
+  --color-accent-sage: #7e9468;
   --color-voice-blue: #4a90e2;
   --color-voice-purple: #9b59b6;
   --color-voice-pink: #e91e63;
@@ -57,28 +65,31 @@
   --color-border-focus: #ead8bd;
   --color-text-primary: #f3e8d8;
   --color-text-body: #eee8df;
-  --color-text-secondary: #c8bcae;
-  --color-text-muted: #9f9283;
+  --color-text-secondary: #d3c6b7;
+  --color-text-muted: #c6b8a8;
   --color-action-primary: #f3e8d8;
   --color-action-link: #81b7d2;
-  --color-action-link-hover: #6aa3bf;
+  --color-action-link-hover: #9acbe2;
   --color-state-success: #7bcf8f;
   --color-state-success-hover: #64bd78;
   --color-state-warning: #f7c96a;
   --color-state-error: #ff7a70;
   --color-state-danger: #ff8a7f;
-  --color-state-danger-hover: #e06060;
+  --color-state-danger-hover: #ffaba3;
   --color-disabled-bg: #58504a;
   --color-shadow-soft: rgba(0, 0, 0, 0.32);
   --color-shadow-medium: rgba(0, 0, 0, 0.45);
   --color-scrollbar-thumb: #4a4238;
   --color-scrollbar-thumb-hover: #6a5e52;
+  --color-clock-minute: #c8bcae;
+  --color-accent-ochre: #f7c96a;
+  --color-accent-sage: #7bcf8f;
   --color-voice-blue: #81b7d2;
   --color-voice-purple: #c99be1;
   --color-voice-pink: #ff8fbd;
   --color-voice-green: #7bdba0;
   --color-voice-yellow: #f7c96a;
-  --color-text-on-action: #ffffff;
+  --color-text-on-action: #231b15;
   --color-export-action-bg: #6b5a45;
   --color-export-action-text: #ffffff;
   --color-code-bg: #0d1117;
@@ -87,7 +98,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root:not([data-theme]) {
     --color-bg-app: #1f1b16;
     --color-bg-paper: #2a251e;
     --color-bg-surface: rgba(42, 37, 30, 0.82);
@@ -101,28 +112,31 @@
     --color-border-focus: #f3eee6;
     --color-text-primary: #f3eee6;
     --color-text-body: #eee8df;
-    --color-text-secondary: #c8bcae;
-    --color-text-muted: #9f9283;
+    --color-text-secondary: #d3c6b7;
+    --color-text-muted: #c6b8a8;
     --color-action-primary: #f3eee6;
     --color-action-link: #81b7d2;
-    --color-action-link-hover: #6aa3bf;
+    --color-action-link-hover: #9acbe2;
     --color-state-success: #7bcf8f;
     --color-state-success-hover: #5abd72;
     --color-state-warning: #f7c96a;
     --color-state-error: #ff7a70;
     --color-state-danger: #ff8a7f;
-    --color-state-danger-hover: #e06060;
+    --color-state-danger-hover: #ffaba3;
     --color-disabled-bg: #58504a;
     --color-shadow-soft: rgba(0, 0, 0, 0.32);
     --color-shadow-medium: rgba(0, 0, 0, 0.45);
     --color-scrollbar-thumb: #4a4238;
     --color-scrollbar-thumb-hover: #6a5e52;
+    --color-clock-minute: #c8bcae;
+    --color-accent-ochre: #f7c96a;
+    --color-accent-sage: #7bcf8f;
     --color-voice-blue: #81b7d2;
     --color-voice-purple: #c99be1;
     --color-voice-pink: #ff8fbd;
     --color-voice-green: #7bdba0;
     --color-voice-yellow: #f7c96a;
-    --color-text-on-action: #ffffff;
+    --color-text-on-action: #231b15;
     --color-export-action-bg: #6b5a45;
     --color-export-action-text: #ffffff;
     --color-code-bg: #0d1117;

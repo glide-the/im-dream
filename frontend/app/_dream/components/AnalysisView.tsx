@@ -26,6 +26,7 @@
  *         to aggregate/report APIs.
  */
 
+// [Sync] 2026-12-18: label both report navigators, preserve keyboard focus and contain long result queues.
 // [Sync] 2026-11-01: narrow report details gain handle-only drag and snapping; desktop and report selection remain.
 import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +34,7 @@ import type { TFunction } from 'i18next';
 import type {ReflectionAnalysisContentOptions,ReflectionResult,ReflectionSectionConfig,ReflectionSectionKey} from '../api/voiceApi';
 import ReflectionAnalysisContentControls from './ReflectionAnalysisContentControls';
 import './AnalysisTaskProgress.css';
+import './AnalysisView.css';
 import useReflections,{type AnalysisSessionCandidate} from '../hooks/useReflections';
 import useReflectionReport from '../hooks/useReflectionReport';
 import useReflectionDetailSheet from '../hooks/useReflectionDetailSheet';
@@ -1030,7 +1032,7 @@ function PaperStack({
   if (totalPapers === 0) return null;
 
   return (
-    <div style={{
+    <div className="reflection-papers" style={{
       position: 'relative', width: '100%',
       maxWidth: isMobile ? '520px' : '1100px',
       height: isMobile ? '520px' : '650px',
@@ -1054,6 +1056,8 @@ function PaperStack({
           return (
             <div
               key={idx}
+              inert={!isActive}
+              aria-hidden={!isActive}
               style={{
                 position: 'absolute', top: 0, left: '50%',
                 transform: `translateX(-50%) translateY(${offset}px) rotate(${isActive ? 0 : isBehind ? -0.5 : 0.5}deg)`,
@@ -1127,11 +1131,13 @@ function PaperStack({
                       {isAuthenticated && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                           <button
+                            type="button"
                             onClick={() => onConfigClick(paper.section)}
-                            title="Configure prompts"
+                            aria-label={t('analysis.configurePrompts', {title: paper.title})}
+                            title={t('analysis.configurePrompts', {title: paper.title})}
                             style={{
                               background: 'none', border: '1px solid var(--color-border-paper)',
-                              borderRadius: '50%', width: '26px', height: '26px', cursor: 'pointer',
+                              borderRadius: '50%', width: '40px', height: '40px', cursor: 'pointer',
                               color: 'var(--color-text-muted)', fontSize: '12px',
                               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                               transition: 'all 0.2s', padding: 0,
@@ -1193,35 +1199,18 @@ function PaperStack({
       {totalPapers > 1 && (
         <>
           <NavArrow
+            label={t('analysis.previousResult')}
             direction="left" disabled={currentPaper === 0}
             onClick={() => onPaperChange(Math.max(0, currentPaper - 1))}
             isMobile={isMobile}
           />
           <NavArrow
+            label={t('analysis.nextResult')}
             direction="right" disabled={currentPaper === totalPapers - 1}
             onClick={() => onPaperChange(Math.min(totalPapers - 1, currentPaper + 1))}
             isMobile={isMobile}
           />
-          {/* Dot indicators */}
-          <div style={{
-            position: 'absolute', bottom: isMobile ? '-24px' : '-40px',
-            left: '50%', transform: 'translateX(-50%)',
-            display: 'flex', gap: '10px', zIndex: 20,
-          }}>
-            {papers.map((_, idx) => (
-              <button
-                key={idx}
-                onClick={() => onPaperChange(idx)}
-                style={{
-                  width: '12px', height: '12px', borderRadius: '50%',
-                  background: idx === currentPaper
-                    ? 'var(--color-text-muted)'
-                    : 'color-mix(in srgb, var(--color-text-muted) 40%, transparent)',
-                  border: 'none', cursor: 'pointer', transition: 'all 0.3s', padding: 0,
-                }}
-              />
-            ))}
-          </div>
+          <ResultIndicators items={papers} selected={currentPaper} onSelect={onPaperChange} />
         </>
       )}
     </div>
@@ -1231,15 +1220,35 @@ function PaperStack({
 // ──────────────────────────────────────────────
 // Navigation arrow for PaperStack
 // ──────────────────────────────────────────────
-function NavArrow({ direction, disabled, onClick, isMobile }: {
-  direction: 'left' | 'right'; disabled: boolean; onClick: () => void; isMobile: boolean;
+function ResultIndicators({items, selected, onSelect}: {
+  items: {title: string}[]; selected: number; onSelect: (index: number) => void;
+}) {
+  const { t } = useTranslation();
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = strip.current;
+    const target = row?.children[selected];
+    if (!row || !(target instanceof HTMLElement)) return;
+    if (target.offsetLeft < row.scrollLeft) row.scrollLeft = target.offsetLeft;
+    else if (target.offsetLeft + target.offsetWidth > row.scrollLeft + row.clientWidth)
+      row.scrollLeft = target.offsetLeft + target.offsetWidth - row.clientWidth;
+  }, [selected]);
+  return <div ref={strip} className="reflection-indicators">
+    {items.map((item, index) => <button type="button" key={index}
+      aria-label={t('analysis.goToResult', {index: index + 1, title: item.title})}
+      aria-current={index === selected ? 'true' : undefined} onClick={() => onSelect(index)} />)}
+  </div>;
+}
+
+function NavArrow({ direction, disabled, onClick, isMobile, label }: {
+  direction: 'left' | 'right'; disabled: boolean; onClick: () => void; isMobile: boolean; label: string;
 }) {
   const isLeft = direction === 'left';
   const size = isMobile ? '40px' : '48px';
   const arrowStyle: React.CSSProperties = {
     position: 'absolute',
-    left: isLeft ? (isMobile ? '12px' : 'calc(50% - 540px)') : 'auto',
-    right: isLeft ? 'auto' : (isMobile ? '12px' : 'calc(50% - 540px)'),
+    left: isLeft ? (isMobile ? '12px' : 'max(0px, 50% - 540px)') : 'auto',
+    right: isLeft ? 'auto' : (isMobile ? '12px' : 'max(0px, 50% - 540px)'),
     top: '50%', transform: 'translateY(-50%)',
     width: size, height: size, borderRadius: '50%',
     background: disabled
@@ -1255,7 +1264,7 @@ function NavArrow({ direction, disabled, onClick, isMobile }: {
     zIndex: 20,
   };
   return (
-    <button style={arrowStyle} onClick={onClick} disabled={disabled}
+    <button type="button" aria-label={label} style={arrowStyle} onClick={onClick} disabled={disabled}
       onMouseEnter={e => {
         if (!disabled) {
           e.currentTarget.style.transform = 'translateY(-50%) scale(1.1)';
@@ -1398,6 +1407,12 @@ export function ReflectionBlogPage({
 
   const {blogSections,activeSection,selectedItemIdx,setSelectedItemIdx,activeSectionObj,activeItems,selectedItem,handleSectionChange,goToPrev,goToNext,cfill}=useReflectionReport(report,initialSection);
   const sectionButtonRefs = useRef<Partial<Record<SectionKey, HTMLButtonElement | null>>>({});
+  const selectedTitleRef = useRef<HTMLButtonElement>(null);
+  const closeDetail = () => {
+    const title = selectedTitleRef.current;
+    setSelectedItemIdx(null);
+    requestAnimationFrame(() => { if (title?.isConnected) title.focus(); });
+  };
   const detailSheet = useReflectionDetailSheet();
   const readingAreaRef = useRef<HTMLDivElement>(null);
   const detailId = useId();
@@ -1418,6 +1433,7 @@ export function ReflectionBlogPage({
   const fullDateStr = date.toLocaleDateString(dateLocale, {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: timezone,
   });
+  const shortDate = date.toLocaleDateString(dateLocale, {month: 'short', day: 'numeric', timeZone: timezone});
 
   const coverArt = (size: number) => (
     <div style={{
@@ -1436,36 +1452,30 @@ export function ReflectionBlogPage({
   );
 
   return (
-    <div role="region" aria-label={t('analysis.history.report')} style={{
+    <div className={isMobile ? 'reflection-reader reflection-reader--narrow' : 'reflection-reader'} role="region" aria-label={t('analysis.history.report')} style={{
       width: '100%', height: '100%',
       display: 'flex', flexDirection: 'column',
-      overflow: 'hidden',
       background: 'radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--color-border-paper) 24%, transparent), transparent 28%), linear-gradient(135deg, var(--color-bg-app) 0%, var(--color-bg-paper) 100%)',
       fontFamily: "'Excalifont', 'Xiaolai', Georgia, serif",
     }}>
 
       {/* ── Sticky Nav ── */}
-      <div style={{
-        flexShrink: 0, zIndex: 100,
-        background: 'color-mix(in srgb, var(--color-bg-surface-solid) 86%, transparent)',
-        backdropFilter: 'blur(18px)',
-        boxShadow: '0 10px 28px color-mix(in srgb, var(--color-border-paper) 16%, transparent)',
-        borderBottom: '1px solid var(--color-border-paper)',
-        padding: isMobile ? '0.5rem 1rem' : '0.5rem 1.5rem',
-        display: 'flex', alignItems: 'center',
-      }}>
+      <header className="reflection-reader__header">
         <button
           ref={backButtonRef}
+          className="reflection-back"
+          type="button"
           onClick={onBack}
-          style={{ background: 'none', border: '1px solid var(--color-border-paper)', borderRadius: '20px', padding: '4px 14px', cursor: 'pointer', color: 'var(--color-text-body)', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', transition: 'all 0.2s', whiteSpace: 'nowrap' }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
         >
-          <span>←</span>
+          <span aria-hidden="true">←</span>
           <span>{backLabel ?? t('analysis.pastReflections')}</span>
         </button>
-      </div>
+        {isMobile && <h1 aria-label={`${t('analysis.history.report')} · ${fullDateStr}`}>
+          {t('analysis.history.report')} · {shortDate}
+        </h1>}
+      </header>
 
+      <div className="reflection-reader__context" tabIndex={0}>
       {saveError && <div role="alert" style={{ padding: '8px 16px', color: 'var(--color-state-error)', fontSize: 12 }}>
         {saveError} {onRetrySave && <button type="button" onClick={onRetrySave} disabled={saving}>{dateLocale.startsWith('zh') ? '重试保存' : 'Retry save'}</button>}
       </div>}
@@ -1483,19 +1493,19 @@ export function ReflectionBlogPage({
           <summary>{dateLocale.startsWith('zh')
             ? `Notion · 已读取 ${report.analysisContent.notion.pages.length} 个页面`
             : `Notion · Pages read: ${report.analysisContent.notion.pages.length}`}</summary>
-          <ul style={{ margin: '4px 0', paddingInlineStart: 20, maxHeight: 96, overflowY: 'auto', overflowWrap: 'anywhere' }}>
+          <ul style={{ margin: '4px 0', paddingInlineStart: 20, overflowWrap: 'anywhere' }}>
             {report.analysisContent.notion.pages.map(page => <li key={page.page_id}>{page.url
               ? <a href={page.url} target="_blank" rel="noopener noreferrer">{page.title || (dateLocale.startsWith('zh') ? '未命名页面' : 'Untitled page')}</a>
               : page.title || (dateLocale.startsWith('zh') ? '未命名页面' : 'Untitled page')}</li>)}
           </ul>
         </details>}
       </div>
-      {/* ── Main content area (flex:1, no outer scroll) ── */}
-      <div ref={readingAreaRef} style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      </div>
+      <div className="reflection-reader__body" ref={readingAreaRef}>
 
         {/* ── Left / Right split (flex:1, shrinks when detail opens) ── */}
         <div style={{
-          flex: 1, overflow: 'hidden', minHeight: 0,
+          flex: 1, overflow: isMobile ? 'auto' : 'hidden', minHeight: 0,
           display: 'flex', flexDirection: isMobile ? 'column' : 'row',
         }}>
 
@@ -1539,10 +1549,10 @@ export function ReflectionBlogPage({
           </div>
 
           {/* RIGHT: Section tabs + title list */}
-          <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: isMobile ? '9rem' : 0 }}>
 
             {/* Section tabs */}
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border-paper)', background: 'color-mix(in srgb, var(--color-bg-surface) 82%, transparent)', flexShrink: 0 }}>
+            <div style={{ display: 'flex', overflowX: 'auto', borderBottom: '1px solid var(--color-border-paper)', background: 'color-mix(in srgb, var(--color-bg-surface) 82%, transparent)', flexShrink: 0 }}>
               {blogSections.map(s => {
                 const isActive = s.key === activeSection;
                 return (
@@ -1550,6 +1560,8 @@ export function ReflectionBlogPage({
                     key={s.key}
                     ref={(node) => { sectionButtonRefs.current[s.key] = node; }}
                     data-reflection-section={s.key}
+                    type="button"
+                    aria-label={`${t(`analysis.papers.${s.key}.title`)} (${s.items.length})`}
                     aria-pressed={isActive}
                     onClick={() => handleSectionChange(s.key)}
                     style={{
@@ -1567,8 +1579,8 @@ export function ReflectionBlogPage({
                     onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
                     onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                   >
-                    <span style={{ fontSize: isMobile ? '14px' : '13px' }}>{s.icon}</span>
-                    {!isMobile && <span style={{ fontSize: '12px', fontWeight: isActive ? 600 : 400, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', whiteSpace: 'nowrap' }}>{t(`analysis.papers.${s.key}.title`)}</span>}
+                    {!isMobile && <span aria-hidden="true" style={{ fontSize: '13px' }}>{s.icon}</span>}
+                    <span style={{ fontSize: '12px', fontWeight: isActive ? 600 : 400, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', whiteSpace: isMobile ? 'normal' : 'nowrap' }}>{t(`analysis.papers.${s.key}.title`)}</span>
                     <span style={{ fontSize: '10px', fontWeight: 600, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', background: isActive ? 'color-mix(in srgb, var(--color-border-paper) 50%, transparent)' : 'color-mix(in srgb, var(--color-border-paper) 28%, transparent)', padding: '1px 5px', borderRadius: '10px' }}>{s.items.length}</span>
                   </button>
                 );
@@ -1583,6 +1595,10 @@ export function ReflectionBlogPage({
                 return (
                   <button
                     key={i}
+                    type="button"
+                    ref={isSelected ? selectedTitleRef : undefined}
+                    aria-expanded={isSelected}
+                    aria-controls={isSelected ? detailId : undefined}
                     onClick={() => setSelectedItemIdx(isSelected ? null : i)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '0.875rem',
@@ -1597,7 +1613,7 @@ export function ReflectionBlogPage({
                     onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
                   >
                     <span style={{ flexShrink: 0, fontSize: '11px', fontWeight: 600, letterSpacing: '1px', color: 'var(--color-text-muted)', fontFamily: 'Georgia, serif', minWidth: '20px', opacity: isSelected ? 1 : 0.5 }}>{num}</span>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: isMobile ? '14px' : '15px', fontFamily: 'Georgia, serif', fontStyle: 'italic', color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-body)', fontWeight: isSelected ? 500 : 400, lineHeight: 1.4, transition: 'color 0.2s' }}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: isMobile ? '14px' : '15px', fontFamily: 'Georgia, serif', fontStyle: 'italic', color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-body)', fontWeight: isSelected ? 500 : 400, lineHeight: 1.4, transition: 'color 0.2s' }}>
                       {item.title}
                     </span>
                     <span style={{ flexShrink: 0, fontSize: '13px', color: 'var(--color-text-muted)', display: 'inline-block', transition: 'transform 0.25s', transform: isSelected ? 'rotate(90deg)' : 'rotate(0deg)' }}>→</span>
@@ -1636,7 +1652,7 @@ export function ReflectionBlogPage({
                 <span style={{ color: 'var(--color-border-paper)' }}>·</span>
                 <span>{selectedItemIdx! + 1} / {activeItems.length}</span>
               </div>
-              <button onClick={() => setSelectedItemIdx(null)} style={{ background: 'none', border: '1px solid var(--color-border-paper)', borderRadius: '50%', width: '22px', height: '22px', cursor: 'pointer', color: 'var(--color-text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', padding: 0, transition: 'all 0.2s', flexShrink: 0 }} onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--color-text-muted)'; }} onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--color-border-paper)'; }}>×</button>
+              <button type="button" className="reflection-control" aria-label={t('chat.history.close')} onClick={closeDetail}>×</button>
             </div>
 
             {/* Two-column content with independent scroll */}
@@ -1685,12 +1701,12 @@ export function ReflectionBlogPage({
 
       {/* ── Player Bar: floating at bottom (outside scroll area) ── */}
       {selectedItem !== null && (
-        <div style={{
+        <div className="reflection-player" style={{
           flexShrink: 0,
           background: 'linear-gradient(90deg, color-mix(in srgb, var(--color-bg-surface-solid) 96%, transparent), color-mix(in srgb, var(--color-bg-paper) 94%, transparent))',
           borderTop: '1px solid color-mix(in srgb, var(--color-border-paper) 78%, transparent)',
           padding: isMobile ? '0.5rem 1rem' : '0.625rem 1.75rem',
-          display: 'flex', alignItems: 'center', gap: isMobile ? '0.5rem' : '1.25rem',
+          alignItems: 'center', gap: isMobile ? '0.5rem' : '1.25rem',
           boxShadow: '0 -14px 36px color-mix(in srgb, var(--color-border-paper) 26%, transparent)',
           backdropFilter: 'blur(18px)',
           zIndex: 10,
@@ -1705,15 +1721,12 @@ export function ReflectionBlogPage({
               <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>{t(`analysis.papers.${activeSection}.title`)}</div>
             </div>
           </div>
-          {/* Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexShrink: 0 }}>
-            <button onClick={goToPrev} disabled={selectedItemIdx === 0} style={{ background: 'none', border: '1px solid var(--color-border-paper)', borderRadius: '50%', width: '28px', height: '28px', cursor: selectedItemIdx === 0 ? 'not-allowed' : 'pointer', color: selectedItemIdx === 0 ? 'var(--color-border-paper)' : 'var(--color-text-body)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', transition: 'all 0.2s', padding: 0 }}>◀</button>
-            <div style={{ display: 'flex', gap: '3px', alignItems: 'center' }}>
-              {activeItems.map((_, n) => (
-                <button key={n} onClick={() => setSelectedItemIdx(n)} style={{ width: n === selectedItemIdx ? '14px' : '5px', height: '5px', borderRadius: '3px', background: n === selectedItemIdx ? 'var(--color-text-muted)' : 'color-mix(in srgb, var(--color-text-muted) 35%, transparent)', border: 'none', cursor: 'pointer', padding: 0, transition: 'all 0.3s', flexShrink: 0 }} />
-              ))}
-            </div>
-            <button onClick={goToNext} disabled={selectedItemIdx === activeItems.length - 1} style={{ background: 'none', border: '1px solid var(--color-border-paper)', borderRadius: '50%', width: '28px', height: '28px', cursor: selectedItemIdx === activeItems.length - 1 ? 'not-allowed' : 'pointer', color: selectedItemIdx === activeItems.length - 1 ? 'var(--color-border-paper)' : 'var(--color-text-body)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', transition: 'all 0.2s', padding: 0 }}>▶</button>
+          <div className="reflection-player__controls">
+            <button type="button" className="reflection-control" aria-label={t('analysis.previousResult')}
+              onClick={goToPrev} disabled={selectedItemIdx === 0}>◀</button>
+            <ResultIndicators items={activeItems} selected={selectedItemIdx!} onSelect={setSelectedItemIdx} />
+            <button type="button" className="reflection-control" aria-label={t('analysis.nextResult')}
+              onClick={goToNext} disabled={selectedItemIdx === activeItems.length - 1}>▶</button>
           </div>
           {/* Counter */}
           <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', letterSpacing: '0.5px', flexShrink: 0 }}>

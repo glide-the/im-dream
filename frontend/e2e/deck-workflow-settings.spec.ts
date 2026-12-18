@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Separate keyboard focus from activation and check the workflow detail tab outline.
 // [Sync] 2026-11-03: assert the Kastention / 卡片结构 workflow heading while preserving original recovery and API scope.
 // [Input] Production StoryWorkspaceSettingsPage and isolated public API fixtures.
 // [Output] Local Chrome checks of workflow scope, removal of the runtime category, detail recovery and narrow layout.
@@ -146,7 +147,14 @@ test('Settings explains the story workflow and opens only workflow-owned details
     await expect(dialog.getByText('详情刷新失败', { exact: false })).toHaveCount(0);
     await expect(dialog).not.toContainText(runtimeDependency.claude_code_plugin_id);
     await expect(dialog.getByRole('tab')).toHaveCount(2);
-    await dialog.getByRole('tab', { name: '状态与记录', exact: true }).click();
+    const configuration = dialog.getByRole('tab', { name: '工作流信息', exact: true });
+    const status = dialog.getByRole('tab', { name: '状态与记录', exact: true });
+    await configuration.press('End');
+    await expect(status).toBeFocused();
+    await expect(configuration).toHaveAttribute('aria-selected', 'true');
+    await expect(status).toHaveCSS('outline-style', 'solid');
+    await page.keyboard.press('Enter');
+    await expect(status).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByRole('heading', { name: '工作流状态', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: '关闭插件详情', exact: true }).click();
 

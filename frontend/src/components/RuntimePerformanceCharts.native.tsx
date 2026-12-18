@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Retain chart series colors independently from status text.
 // [Input] Actual bounded performance samples from the original RuntimeSnapshot and a pause/resume action.
 // [Output] App CPU trends, measured OS-thread rankings and observed command/request activity bands.
 // [Pos] Existing developer-page section; SVG only, no sampling, HTTP, task ownership or invented data.
@@ -21,7 +22,7 @@ function path(points:readonly PerformancePoint[],read:(point:PerformancePoint)=>
 export default function RuntimePerformanceCharts({state,onPause}:{state:PerformanceState;onPause:(paused:boolean)=>void}) {
   const colors=useInkColors(),text={color:colors['color-text-primary']},secondary={color:colors['color-text-secondary']};
   const points=state.points,last=points.at(-1),ranked=last?.threads.filter(item=>item.cpuPercent!==null).sort((a,b)=>b.cpuPercent!-a.cpuPercent!).slice(0,PERFORMANCE_POLICY.displayThreads)??[];
-  const series=ranked.slice(0,3),palette=[colors['color-action-link'],colors['color-state-success'],colors['color-state-warning']];
+  const series=ranked.slice(0,3),palette=[colors['color-voice-blue'],colors['color-accent-sage'],colors['color-accent-ochre']];
   const maximum=Math.max(100,...points.map(point=>point.cpuPercent??0));
   const byActivity=new Map<string,{id:string;label:string;kind:string;phase:string;cpuPercent:number|null;last:number}>();
   points.forEach((point,index)=>point.activities.forEach(activity=>byActivity.set(activity.id,{...activity,last:index})));
@@ -51,7 +52,7 @@ export default function RuntimePerformanceCharts({state,onPause}:{state:Performa
     </View>
     <InkLabel accessibilityRole="header" style={[styles.subtitle,text]}>OS线程区间排行</InkLabel>
     {ranked.map(item=><View key={item.id} style={styles.row}><InkLabel style={text}>{`${item.label} #${item.id} · ${pct(item.cpuPercent)}`}</InkLabel>
-      <View style={[styles.track,{backgroundColor:colors['color-bg-paper']}]}><View style={{height:6,width:`${Math.min(100,item.cpuPercent!)}%`,backgroundColor:colors['color-action-link']}}/></View></View>)}
+      <View style={[styles.track,{backgroundColor:colors['color-bg-paper']}]}><View style={{height:6,width:`${Math.min(100,item.cpuPercent!)}%`,backgroundColor:colors['color-voice-blue']}}/></View></View>)}
     {!ranked.length?<InkLabel style={secondary}>{last?.threadsState==='unavailable'?'OS线程采样不可用，App总量继续显示。':'等待相同OS线程的连续计数。'}</InkLabel>:null}
     {last?.threadsTruncated?<InkLabel style={secondary}>线程明细为部分采样；新建、结束或未读取线程的CPU保持未归因。</InkLabel>:null}
     <InkLabel accessibilityRole="header" style={[styles.subtitle,text]}>原运行实例活动</InkLabel>
@@ -61,8 +62,8 @@ export default function RuntimePerformanceCharts({state,onPause}:{state:Performa
       <InkLabel style={secondary}>{`${new Date(points[activity.last].at).toLocaleTimeString()}观察 · ${phaseNames[activity.phase]??activity.phase}`}</InkLabel>
       <InkLabel style={secondary}>{activity.kind==='command'?`最近观察的主线程CPU ${pct(activity.cpuPercent)}`:'共享或未归因，CPU未计量'}</InkLabel>
       <Svg width="100%" height={34} viewBox="0 0 320 34" accessible={false}>
-        {points.map((point,index)=>{const item=point.activities.find(entry=>entry.id===activity.id);if(!item)return null;const x=8+(point.tick-first)/span*292;return <Rect key={index} x={x} y="23" width={Math.max(2,Math.min(8,292/Math.max(1,points.length)))} height="8" fill={item.kind==='command'?colors['color-state-warning']:colors['color-action-link']}/>;})}
-        {activity.kind==='command'?<Path d={path(points,point=>point.activities.find(item=>item.id===activity.id)?.cpuPercent??null,maximum)} transform="translate(0 0) scale(1 0.18)" stroke={colors['color-state-warning']} strokeWidth="5" fill="none"/>:null}
+        {points.map((point,index)=>{const item=point.activities.find(entry=>entry.id===activity.id);if(!item)return null;const x=8+(point.tick-first)/span*292;return <Rect key={index} x={x} y="23" width={Math.max(2,Math.min(8,292/Math.max(1,points.length)))} height="8" fill={item.kind==='command'?colors['color-accent-ochre']:colors['color-voice-blue']}/>;})}
+        {activity.kind==='command'?<Path d={path(points,point=>point.activities.find(item=>item.id===activity.id)?.cpuPercent??null,maximum)} transform="translate(0 0) scale(1 0.18)" stroke={colors['color-accent-ochre']} strokeWidth="5" fill="none"/>:null}
       </Svg>
     </View>)}
     {!activities.length?<InkLabel style={secondary}>{last?.commandsState==='busy'?'原命令活动读取暂忙，当前活动未知。':'当前保留样本未观察到原生命令或请求；后台业务任务状态未单独枚举。'}</InkLabel>:null}

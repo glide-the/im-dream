@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 日历读取与选择，补充桌面与窄屏操作。 -->
 <!-- [Sync] 2026-11-25: 文章确认提示支持改选和取消。 -->
 <!-- [Sync] 2026-11-25: 日历文章条目的插入操作使用即时浮动提示。 -->
 <!-- [Sync] 2026-10-07: current backend uses pinned Admin sync-run request/claim/renew/finish and accepted-version cache; technical71/11/overview1 and backend lanes passed, normal cap/claims/drain remain unproven; pre-status full history preserved. -->
@@ -169,3 +170,14 @@ P01 现有日历 Modal 持有月历和右侧栏目；P02 左月历、P03 右侧 
 [2026-10-07影响评估与门禁](../../exec/calendar-floating-workspace-20261007.md)和[四阶段增量证据](../../design/claude-agent/calendar-floating-workspace-workflow-20261007/README.md)对应本次修正；PRD正文仍直接交付骨架，正式交互稿直接交付业务图。此前[2026-10-06执行记录](../../exec/calendar-borderless-ui-20261006.md)、[独立评审](../../exec/calendar-borderless-ui-design-review-20261006.md)与所有历史保留，只证明其当时范围；本次[独立评审](../../exec/calendar-floating-workspace-design-review-20261007.md)已通过且CSS源码完成；浮空54与相关静态/build已实际通过；现行四spec完整71及受影响11/旧overview1、静态/build已实际通过；R2隔离55175/55176和自建副本清理已实际记录，用户5173保留。本次新文档/4图仍待重新检查。
 
 本轮同步发现/简约正文已通过[独立评审](../../exec/notion-calendar-sync-refresh-design-review-20261007.md)并完成前端源码，实际完整71与受影响11/旧overview1见执行记录§14.5，正常Chrome复核限制见[执行记录§10](../../exec/notion-calendar-sync-refresh-20261007.md)。浮空旧54不证明新版通过，全部历史保留。
+
+## 日历读取与选择（v3.1）
+
+```text
+桌面　写作 → 日历日期区 ｜ 日记、任务和文章栏目 → 选中记录后回写作
+窄屏　日历标题、关闭 → 日期和栏目 → 内容纵滚 → 操作与键盘上沿
+```
+
+登录后读取失败留在当前账户。同范围刷新失败保留可用内容，权限失效清除旧记录。删除成功后刷新失败仍移除已删记录。连续选择只接收当前日历最后一次选择。文章仍在明确确认后插入。任务原模型不可用时保持原值标记，选择有效模型后保存。
+
+[交互关系与验收条件](../../design/multi-platform/ui-guidelines-interaction.md)

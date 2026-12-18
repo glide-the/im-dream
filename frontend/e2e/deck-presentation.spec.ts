@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Distinguish the home preview action from editing, and retain eligibility and search after returning.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Original Web panels, Native launcher and persisted-shape Deck/Voice fixtures.
 // [Output] Home eligibility, preview fields and draft-only Chat handoff regression evidence.
@@ -45,10 +46,10 @@ const decks=${JSON.stringify(decks)};
 const f=window.__deckLaunchFixture={trials:[],refreshes:0,edits:[],creates:0,settings:0};
 const native=new URLSearchParams(location.search).has('native');
 await i18n.changeLanguage('en');
-function Fixture(){const [id,setId]=useState(null),deck=decks.find(deck=>deck.id===id);const trial=(deck,voice,input)=>f.trials.push({deckId:deck.id,voiceId:voice.id,input});
+function Fixture(){const [position,setPosition]=useState(),[id,setId]=useState(null),deck=decks.find(deck=>deck.id===id);const trial=(deck,voice,input)=>f.trials.push({deckId:deck.id,voiceId:voice.id,input});
 return native?<div style={{height:'100vh',display:'flex',flexDirection:'column'}}><NativeScreen decks={decks} active loading={false} onRefresh={()=>f.refreshes++} onTryDeck={trial}/></div>:
-<div style={{padding:16}}>{deck?<DeckPreviewPanel deck={deck} launchError={null} launchingDream={false} onBack={()=>setId(null)} onEditDeck={id=>f.edits.push(id)} onTryDeck={(id,voice,input)=>trial(decks.find(deck=>deck.id===id),voice,input)}/>:
-<DeckLaunchPanel decks={decks} creatingDeck={false} refreshingDecks={false} refreshError={null} operationError={null} onCreateDeck={()=>f.creates++} onRefreshDecks={()=>f.refreshes++} onOpenDeck={setId} onOpenSettings={()=>f.settings++}/>}</div>}
+<div className="deck-manager-shell deck-manager-shell--launcher" style={{height:'100dvh'}}><div className="deck-manager-shell__scroll"><div className="deck-manager-shell__content">{deck?<DeckPreviewPanel deck={deck} launchError={null} launchingDream={false} onBack={()=>setId(null)} onEditDeck={id=>f.edits.push(id)} onTryDeck={(id,voice,input)=>trial(decks.find(deck=>deck.id===id),voice,input)}/>:
+<DeckLaunchPanel decks={decks} creatingDeck={false} refreshingDecks={false} refreshError={null} operationError={null} onCreateDeck={()=>f.creates++} onRefreshDecks={()=>f.refreshes++} position={position} onOpenDeck={(id,position)=>{setPosition(position);setId(id);}} onOpenSettings={()=>f.settings++}/>}</div></div></div>}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `;
 let server:Awaited<ReturnType<typeof createServer>>,base:string;
@@ -66,21 +67,71 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>{await server?.close();});
 test.beforeEach(async({page})=>{const errors:string[]=[];diagnostics.set(page,errors);page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(base).origin?route.continue():route.abort());});
 test.afterEach(async({page})=>{expect(diagnostics.get(page)).toEqual([]);});
+for (const width of [390,1280]) {
+  test('Web launcher has one title and restores its filtered scroll position at '+width+'px',async({page})=>{
+    await page.setViewportSize({width,height:350});
+    await page.goto(base);
+    const home=page.locator('[data-deck-manager-launcher]');
+    const title=home.getByRole('heading',{level:1,name:'Kastention',exact:true});
+    await expect(title).toBeVisible();
+    await expect(home.getByText('Kastention',{exact:true})).toHaveCount(1);
+    await expect(home.locator('.deck-manager-home__topbar h1')).toHaveCount(1);
+    await expect(home.locator('.deck-manager-home__header p')).toContainText('Open an available Kastention');
+    const search=home.getByRole('searchbox');
+    await search.fill('NOTES');
+    const chat=home.locator('.deck-manager-filter-tabs').getByRole('tab').nth(1);
+    await chat.click();
+    const scroller=page.locator('.deck-manager-shell__scroll');
+    const row=home.locator('.deck-manager-launch-card[data-deck-home-id="published"]');
+    await row.focus();
+    await row.evaluate(node=>node.scrollIntoView({block:'center'}));
+    const top=await scroller.evaluate(node=>node.scrollTop);
+    expect(top).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-deck-preview-id="published"]')).toBeVisible();
+    await page.getByRole('button',{name:/Back to Kastention/}).click();
+    await expect(row).toBeFocused();
+    await expect(search).toHaveValue('NOTES');
+    await expect(chat).toHaveAttribute('aria-selected','true');
+    await expect.poll(()=>scroller.evaluate(node=>node.scrollTop)).toBe(top);
+    expect(await scroller.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  });
+}
 for(const native of [false,true]) {
   const kind=native?'Native presentation boundary':'original Web';
   test(`${kind} preserves eligibility, search, original preview and draft-only example callback`,async({page})=>{
     await page.setViewportSize({width:390,height:844});await page.goto(base+(native?'?native=1':''));
-    await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toBeVisible();
+    const row = native ? page.getByTestId('native-deck-card-published') : page.locator('.deck-manager-launch-card[data-deck-home-id="published"]');
+    await expect(row).toBeVisible();
+    await expect(row).toHaveAccessibleName('Open Published Notes');
+    await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Open Unpublished Notes',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Open Disabled Deck',exact:true})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Edit Unpublished Notes',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Edit Disabled Deck',exact:true})).toHaveCount(0);
     if(native)await expect(page.getByText('Dream Workspace',{exact:true})).toHaveCount(0);
+    else {
+      const filters = page.locator('.deck-manager-filter-tabs').getByRole('tab');
+      await filters.first().press('ArrowLeft');
+      await expect(filters.last()).toBeFocused();
+      await expect(filters.first()).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Space');
+      await expect(filters.nth(1)).toHaveAttribute('aria-selected', 'true');
+    }
     await page.getByRole(native?'textbox':'searchbox',{name:"Search available Kastention"}).fill('NOTES');
-    await page.getByRole('button',{name:'Edit Published Notes',exact:true}).click();
+    await row.click();
     await expect(page.getByText('Agents 4',{exact:true})).toBeVisible();await expect(page.getByText('0.1.12',{exact:true})).toBeVisible();
     const example=page.getByRole('button',{name:native?'Writer: Keep the original first line':/Writer.*Keep the original first line/});await example.click();
     expect(await page.evaluate(()=>(window as any).__deckLaunchFixture.trials)).toEqual([{deckId:'published',voiceId:'writer',input:'Keep the original first line'}]);
     await page.getByRole('button',{name:/Try now/}).click();
     expect(await page.evaluate(()=>(window as any).__deckLaunchFixture.trials)).toEqual([{deckId:'published',voiceId:'writer',input:'Keep the original first line'},{deckId:'published',voiceId:'writer'}]);
-    await page.getByRole('button',{name:/Back to Kastention/}).click();await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:/Back to Kastention/}).click();await expect(row).toHaveAccessibleName('Open Published Notes');
+    await expect(page.getByRole(native?'textbox':'searchbox',{name:'Search available Kastention'})).toHaveValue('NOTES');
+    if (!native) {
+      await expect(row).toBeFocused();
+      await expect(page.locator('.deck-manager-filter-tabs').getByRole('tab').nth(1)).toHaveAttribute('aria-selected','true');
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   });
 }

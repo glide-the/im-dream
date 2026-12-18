@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Assert focus and scroll at both Notion return levels without changing saved resources or starting sync.
 // [Sync] 2026-10-13: verify due/blocked/recovered scheduled status through read-only polling while retaining policy drafts.
 // [Input] Public Settings entry, real connector/session DTOs and server-confirmed selection/sync errors.
 // Business scope: connector status changes; saved policy/resource drafts remain intact.
@@ -147,6 +148,34 @@ async function pauseClock(page: Page) {
   await page.clock.install({ time: new Date('2026-09-28T12:00:00Z') });
   await page.clock.pauseAt(new Date('2026-09-28T12:00:01Z'));
 }
+
+for (const width of [390, 1280]) test('Resources restores Notion list and management focus at ' + width + 'px', async ({page}) => {
+  const f = await fixture(page);
+  await page.setViewportSize({width, height: 480});
+  await page.goto(`${WEB_BASE}/story-workspace/settings/resources`);
+  const trigger = page.locator('button[data-connector-trigger="notion"]');
+  await trigger.focus();
+  await trigger.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const main = page.locator('[data-story-workspace-region="main"]');
+  const directoryTop = await main.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Notion CLI', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '重新连接 Notion', exact: true })).toBeEnabled();
+  const manage = page.getByRole('button', {name: /管理资源范围/});
+  await manage.focus();
+  await manage.evaluate(node => node.scrollIntoView({block:'center'}));
+  const overviewTop = await main.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading',{name:'资源范围',exact:true})).toBeFocused();
+  await page.getByRole('button', {name:'Notion',exact:true}).click();
+  await expect(manage).toBeFocused();
+  await expect.poll(()=>main.evaluate(node=>node.scrollTop)).toBe(overviewTop);
+  await page.getByRole('button', {name:'资源链接',exact:true}).click();
+  await expect(trigger).toBeFocused();
+  await expect.poll(()=>main.evaluate(node=>node.scrollTop)).toBe(directoryTop);
+  expect(f.saves()).toBe(0);
+  expect(f.syncs()).toBe(0);
+});
 
 test('Settings saved selection then busy sync completes the whole public recovery journey', async ({ page }) => {
   const f = await fixture(page); await openSettings(page); await resources(page); await selectAdditional(page); await pauseClock(page);

@@ -1,9 +1,16 @@
+// [Sync] 2026-12-18: expose HTTP status to distinguish a revoked Workspace from a retryable read failure.
 // [Input] Original Workspace file/tree DTOs, authenticated same-origin endpoints and optional platform HTTP.
 // [Output] Shared original tree projection, formatting, list/read and DELETE request behavior.
 // [Pos] Workspace file API/model owner; Web keeps its existing markup and native injects the local transport.
 // [Sync] 2026-10-28: extract original sidebar helpers and repair the missing DELETE method/CSRF without changing paths or permissions.
 import {API_BASE} from '../lib/apiBase';
 import {browserRequestHeaders} from '../lib/browserSession';
+
+export class WorkspaceFilesHttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 export interface FileInfo {
   name: string;
@@ -99,12 +106,12 @@ export function buildWorkspaceDownloadUrl(sessionId: string, filePath: string): 
 
 export async function readWorkspaceFileTree(sessionId:string,options:{transport?:typeof fetch;signal?:AbortSignal}={}):Promise<FileInfo[]> {
   const response=await (options.transport??fetch)(`${API_BASE}/api/workspace/files?${new URLSearchParams({sessionId,recursive:'1'})}`,{headers:browserRequestHeaders(),signal:options.signal});
-  if(!response.ok){const payload=await response.json().catch(()=>({})) as {error?:string};throw new Error(payload.error||`目录刷新失败 (${response.status})`);}
+  if(!response.ok){const payload=await response.json().catch(()=>({})) as {error?:string};throw new WorkspaceFilesHttpError(response.status, payload?.error||`目录刷新失败 (${response.status})`);}
   const payload=await response.json() as {tree?:FileInfo[];files?:FileInfo[]};
   const files=payload.tree?.length?payload.tree:buildTree(payload.files??[]);
   return files.map(entry=>({...entry,path:normalizePath(entry.path),children:entry.children}));
 }
 export async function deleteWorkspaceFile(sessionId:string,path:string,transport:typeof fetch=fetch):Promise<void> {
   const response=await transport(`${API_BASE}/api/workspace/files`,{method:'DELETE',headers:{...browserRequestHeaders(),'Content-Type':'application/json'},body:JSON.stringify({sessionId,path})});
-  if(!response.ok){const payload=await response.json().catch(()=>({})) as {error?:string};throw new Error(payload.error||`删除失败 (${response.status})`);}
+  if(!response.ok){const payload=await response.json().catch(()=>({})) as {error?:string};throw new WorkspaceFilesHttpError(response.status, payload?.error||`删除失败 (${response.status})`);}
 }

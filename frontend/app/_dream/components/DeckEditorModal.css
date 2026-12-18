@@ -1,3 +1,5 @@
+/* [Sync] 2026-12-18: use the native modal backdrop for version confirmation and keep its scroll area bounded. */
+/* [Sync] 2026-12-18: Keep names, versions and real submit states visible in narrow editors. */
 /* [Input] DeckEditorModal semantics, Deck design PDF, CozeLoop-inspired version facts, and IM tokens. */
 /* [Output] Compact 920px maintenance dialog with segmented content and an in-flow folded history panel. */
 /* [Pos] Deck maintenance and runtime-version presentation in frontend/app/_dream/components. */
@@ -28,19 +30,33 @@
 }
 
 .deck-editor__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-border-paper) 54%, transparent);
-  display: flex;
-  gap: 1rem;
-  justify-content: space-between;
-  min-height: 72px;
-  padding: 0.8rem 1rem 0.8rem 1.25rem;
+  gap: .5rem;
+  padding: 1rem 1rem .5rem 1.25rem;
+  background: var(--color-bg-paper);
+  flex: none;
 }
-
-.deck-editor__identity { align-items: center; display: flex; gap: 0.75rem; min-width: 0; }
+.deck-editor__identity { align-items: center; display: flex; gap: .75rem; min-width: 0; }
 .deck-editor__identity > div { min-width: 0; }
-.deck-editor__identity h1 { font-size: 0.98rem; font-weight: 680; letter-spacing: -0.015em; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deck-editor__identity p { color: var(--color-text-muted); font-size: 0.7rem; margin: 0.22rem 0 0; }
+.deck-editor__identity h1 { color: var(--color-text-primary); font-size: 1.125rem; line-height: 1.4; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.deck-editor__identity p { color: var(--color-text-secondary); font-size: .8125rem; line-height: 1.5; margin: .2rem 0 0; overflow-wrap: anywhere; }
+.deck-editor__header .deck-icon-button { height: 44px; width: 44px; color: var(--color-text-body); }
+.deck-editor__header svg { width: 1.125rem; height: 1.125rem; flex: none; }
+.deck-editor__header-actions :is(.deck-version-trigger, .deck-version-submit-trigger) {
+  min-height: 44px;
+  font-size: .875rem;
+  padding-inline: .875rem;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.deck-editor__header-actions .deck-version-submit-trigger:disabled {
+  opacity: 1;
+  color: var(--color-text-body);
+  border-color: var(--color-disabled-bg);
+  background: var(--color-disabled-bg);
+}
 .deck-editor__deck-icon,
 .deck-agent-editor__avatar {
   align-items: center;
@@ -94,6 +110,7 @@
 .deck-icon-button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
 .deck-editor__tabs {
+  background: var(--color-bg-paper);
   align-items: flex-end;
   border-bottom: 1px solid color-mix(in srgb, var(--color-border-paper) 54%, transparent);
   display: flex;
@@ -280,8 +297,23 @@
 .deck-version-runtime-history summary { color: var(--color-text-secondary); cursor: pointer; font-size: 0.66rem; font-weight: 650; }
 
 .deck-editor__feedback { background: color-mix(in srgb, var(--color-state-error) 8%, var(--color-bg-surface-solid)); border-top: 1px solid color-mix(in srgb, var(--color-state-error) 18%, var(--color-border-paper)); color: var(--color-state-error); font-size: 0.68rem; padding: 0.55rem 1rem; }
-.deck-version-submit-backdrop { align-items: center; background: var(--color-bg-overlay); display: flex; inset: 0; justify-content: center; padding: 1rem; position: fixed; z-index: 10030; }
-.deck-version-submit { background: var(--color-bg-surface-solid); border: 1px solid color-mix(in srgb, var(--color-border-paper) 68%, transparent); border-radius: 11px; box-shadow: 0 18px 54px var(--color-shadow-medium); box-sizing: border-box; max-height: min(680px, calc(100dvh - 2rem)); overflow-y: auto; padding: 1.2rem; width: min(520px, calc(100vw - 2rem)); }
+.deck-version-submit::backdrop { background: var(--color-bg-overlay); }
+.deck-version-submit {
+  background: var(--color-bg-surface-solid);
+  color: var(--color-text-primary);
+  font: inherit;
+  border: 1px solid color-mix(in srgb, var(--color-border-paper) 68%, transparent);
+  border-radius: 11px;
+  box-shadow: 0 18px 54px var(--color-shadow-medium);
+  box-sizing: border-box;
+  max-height: min(680px, calc(100dvh - 2rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  margin: auto;
+  padding: 1.2rem;
+  width: min(520px, calc(100vw - 2rem));
+}
 .deck-version-submit > header { align-items: flex-start; display: flex; justify-content: space-between; }
 .deck-version-submit h2 { font-size: 0.94rem; margin: 0.2rem 0 0; }
 .deck-version-submit__lead { color: var(--color-text-secondary); font-size: 0.7rem; line-height: 1.5; }
@@ -329,13 +361,30 @@
 @media (max-width: 720px) {
   .deck-editor-backdrop { align-items: stretch; padding: 0; }
   .deck-editor { border: 0; border-radius: 0; max-height: 100dvh; width: 100vw; }
-  .deck-editor__header { min-height: 64px; padding-left: 0.9rem; }
-  .deck-editor__identity p { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .deck-version-trigger { min-height: 40px; padding-inline: 0.55rem; }
-  .deck-version-trigger span { display: none; }
-  .deck-version-submit-trigger { font-size: 0; padding-inline: 0.62rem; }
-  .deck-version-submit-trigger::after { content: '提交'; font-size: 0.7rem; }
-  .deck-editor__tabs { gap: 0.9rem; overflow-x: auto; padding-inline: 0.9rem; }
+  .deck-editor {
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .deck-editor__header {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    padding: .75rem 1rem .5rem;
+    gap: .75rem .5rem;
+    max-height: 40dvh;
+    overflow: auto;
+    box-sizing: border-box;
+  }
+  .deck-editor__identity { gap: .625rem; }
+  .deck-editor__header > .deck-icon-button { grid-area: 1 / 2; align-self: start; }
+  .deck-editor__header-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: .5rem;
+  }
+  .deck-editor__header-actions > button { flex: 1 1 auto; min-width: 0; }
+  .deck-editor__tabs { flex: none; gap: 1rem; overflow-x: auto; padding-inline: 1rem; }
+  .deck-editor__tabs button { flex: none; font-size: .875rem; }
+  .deck-editor__tabs button:focus-visible { outline-offset: -3px; }
   .deck-editor__workspace { position: relative; }
   .deck-editor-panel { padding: 1.1rem 1rem 1.5rem; }
   .deck-editor-overview { grid-template-columns: 1fr; }
@@ -357,14 +406,10 @@
   .deck-version-submit > footer button { width: 100%; }
 }
 
-@media (max-width: 480px) {
-  .deck-editor__header { gap: 0.35rem; }
-  .deck-editor__identity { gap: 0.5rem; }
-  .deck-editor__deck-icon { height: 34px; width: 34px; }
-  .deck-editor__identity p { max-width: 9.5rem; }
-  .deck-version-submit-trigger { min-width: 48px; padding-inline: 0.45rem; white-space: nowrap; }
-  .deck-version-trigger { font-size: 0; justify-content: center; padding: 0; width: 40px; }
-  .deck-version-trigger span { display: inline; font-size: 0.82rem; }
+@media (max-height: 460px) {
+  .deck-editor { overflow-y: auto; overscroll-behavior: contain; }
+  .deck-editor__header { max-height: none; overflow: visible; padding-block: .5rem; }
+  .deck-editor__workspace { flex: 1 0 12rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

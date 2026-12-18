@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Preserve the current account's stable route when moving through Settings and returning to the app.
 // [Sync] 2026-11-12: render external links inside the existing Settings shell.
 // [Sync] 2026-11-03: retain the visited Chat subtree during authenticated route navigation.
 // [Sync] 2026-11-01: forward the Writing page return to the existing narrow More menu without route or business changes.
@@ -27,7 +28,8 @@
 // [Sync] 2026-08-31: make Chat the unmatched-location fallback and rename retained App surfaces as workspace content, removing legacy app-view ownership.
 // [Sync] 2026-09-02: pass the Execution query Episode UID without creating router-owned selection state.
 /* eslint-disable react-refresh/only-export-components -- This explicit route module intentionally exports route helpers for App integration. */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useAuth } from '../contexts/AuthContext';
 import { StoryWorkspaceLayout } from '../components/story-workspace/layout/StoryWorkspaceLayout';
 import {
   StoryWorkspaceReviewDetail,
@@ -130,6 +132,25 @@ function splitStoryWorkspaceHref(href: string): { pathname: string; search: stri
     : { pathname: href, search: '' };
 }
 
+// Keep the return inside the router, with only durable, route-owned selections.
+// Chat draft/agent launches and requested Reflections sections are single-use intents.
+function settingsOrigin(match: StoryWorkspaceRouteMatch): string {
+  const query = new URLSearchParams();
+  if (match.route === 'dream' || match.route === 'episode-review' || storyWorkspaceDreamStageForRoute(match)) {
+    const run = readStoryWorkspaceRunParam(match.query);
+    if (run) query.set('run', run);
+    else if (match.route === 'dream') {
+      const deck = readStoryWorkspaceDeckParam(match.query);
+      if (deck) query.set('deck', deck);
+    }
+  } else if (match.route === 'run-execution') {
+    const episode = readStoryWorkspaceEpisodeParam(match.query);
+    if (episode) query.set('episode', episode);
+  }
+  const suffix = query.toString();
+  return suffix ? `${match.canonicalPath}?${suffix}` : match.canonicalPath;
+}
+
 function renderStoryWorkspaceRoute(
   match: StoryWorkspaceRouteMatch,
   onReview: (selection: StoryWorkspaceReviewSelection) => void,
@@ -139,7 +160,8 @@ function renderStoryWorkspaceRoute(
   resolvedDreamRun: WorkflowRun | null,
   decksContent: ReactNode,
   workspaceContent: Partial<Record<'writing' | 'timeline' | 'analysis' | 'chat', ReactNode>>,
-  renderSettings: ((section: ReturnType<typeof storyWorkspaceSettingsSectionForRoute>, onNavigate: (path: string, notice?: string) => void) => ReactNode) | undefined,
+  renderSettings: StoryWorkspaceRouterProps['renderSettings'],
+  onBackToApp: () => void,
 ) {
   const runId = storyWorkspaceDreamResolvedRunId(resolvedDreamRun);
   const initialDeckId = readStoryWorkspaceDeckParam(match.query);
@@ -185,7 +207,7 @@ function renderStoryWorkspaceRoute(
       return <StoryWorkspaceScenesPage onReview={(scene) => onReview({ resourceType: 'scene', resourceId: scene.id })} refreshNonce={refreshNonce} />;
     case 'subscription':
       return renderSettings
-        ? renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate)
+        ? renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate, onBackToApp)
         : <StoryWorkspaceSubscriptionPage />;
     case 'settings':
     case 'settings-work':
@@ -196,7 +218,7 @@ function renderStoryWorkspaceRoute(
     case 'settings-model':
     case 'settings-about':
       return renderSettings
-        ? renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate)
+        ? renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate, onBackToApp)
         : <StoryWorkspaceSettingsPage
             activeSection={storyWorkspaceSettingsSectionForRoute(match.route)}
             currentLanguage="en"
@@ -204,6 +226,7 @@ function renderStoryWorkspaceRoute(
             onEnergyBarChange={() => undefined}
             onLanguageChange={() => undefined}
             onNavigate={onNavigate}
+            onBackToApp={onBackToApp}
             showEnergyBar
           />;
     case 'decks':
@@ -257,7 +280,11 @@ export interface StoryWorkspaceRouterProps {
   /** Reopen the actor-scoped Dream source thread before rendering canonical Chat. */
   onChatThreadRequest?: (threadId: string) => void;
   onRouteChange?: (route: StoryWorkspaceRoute) => void;
-  renderSettings?: (section: ReturnType<typeof storyWorkspaceSettingsSectionForRoute>, onNavigate: (path: string, notice?: string) => void) => ReactNode;
+  renderSettings?: (
+    section: ReturnType<typeof storyWorkspaceSettingsSectionForRoute>,
+    onNavigate: (path: string, notice?: string) => void,
+    onBackToApp: () => void,
+  ) => ReactNode;
 }
 
 export function StoryWorkspaceRouter({
@@ -434,6 +461,18 @@ export function StoryWorkspaceRouter({
     || activeRoute === 'settings-model'
     || activeRoute === 'settings-about'
     || activeRoute === 'subscription';
+  const { user } = useAuth();
+  const owner = user?.id;
+  const returnTo = useRef<{ owner: string; path: string } | null>(null);
+  useLayoutEffect(() => {
+    if (returnTo.current?.owner !== owner) returnTo.current = null;
+    if (owner && !isSettingsRoute) returnTo.current = { owner, path: settingsOrigin(activeMatch) };
+  }, [activeMatch, isSettingsRoute, owner]);
+
+  function backToApp() {
+    const origin = returnTo.current;
+    handleNavigate(origin && origin.owner === owner ? origin.path : STORY_WORKSPACE_PATHS.dream);
+  }
 
   return (
     <StoryWorkspaceLayout
@@ -484,7 +523,7 @@ export function StoryWorkspaceRouter({
       {(chatVisited || activeRoute==='chat') && <div data-testid="retained-chat-route" hidden={activeRoute!=='chat'} inert={activeRoute!=='chat'} style={{display:activeRoute==='chat'?'flex':'none',width:'100%',height:'100%',flex:1,minHeight:0,minWidth:0,overflow:'hidden'}}>
         {workspaceContent.chat ?? <StoryWorkspaceDashboardPage title="对话" description="在右侧工作区打开对话。" />}
       </div>}
-      {activeRoute!=='chat' && renderStoryWorkspaceRoute(
+      {activeRoute!=='chat' && <Fragment key={isSettingsRoute ? owner : undefined}>{renderStoryWorkspaceRoute(
         activeMatch,
         handleOpenReview,
         resourceRefreshNonce,
@@ -494,7 +533,8 @@ export function StoryWorkspaceRouter({
         decksContent,
         workspaceContent,
         renderSettings,
-      )}
+        backToApp,
+      )}</Fragment>}
     </StoryWorkspaceLayout>
   );
 }

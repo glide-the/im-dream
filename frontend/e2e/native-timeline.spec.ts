@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: retries refresh only their own historical picture or comment request.
 // [Input] Production Native Timeline, shared Web data state and original report/session/picture DTO fixtures.
 // [Output] Read-only report/picture/comment navigation, read retry and retained-page evidence.
 // [Pos] Explicit RNW/platform fixture; normal accounts, backend, database, CLI and models remain outside this lane.
@@ -46,6 +47,28 @@ async function timelineFixture(page:Page,options:Parameters<typeof installReflec
 test('native Timeline opens the original saved report and returns to the same list and Chat draft',async({page})=>{
  const f=await timelineFixture(page,{seedReport:true});await open(page);const report=page.getByRole('button',{name:/Open analysis created/});await expect(report).toHaveCount(1);await report.click();await expect(page.getByText('Diary scope · 1 entries',{exact:true})).toBeVisible();await page.getByRole('tab',{name:'Recurring Themes',exact:true}).click();await page.getByRole('button',{name:'Repeated concern',exact:true}).click();await expect(page.getByText('A stable provider-free reflection result.',{exact:true})).toBeVisible();await page.getByRole('button',{name:'← Timeline',exact:true}).click();await expect(report).toBeInViewport({ratio:1});await expect(page.getByRole('button',{name:'← More',exact:true})).toBeInViewport({ratio:1});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Existing Chat draft');expect(f.createRequests).toEqual([]);expect(f.startRequests).toEqual([]);expect(f.errors).toEqual([]);await page.screenshot({path:'/tmp/ink-more-app-navigation-20261029/native-timeline.png'});
 });
+for (const resource of ['pictures/2026-10-13/full','sessions/batch']) {
+  test(`native timeline retries only the failed ${resource} read`,async({page})=>{
+    const fixture=await timelineFixture(page);
+    fixture.allowHttpError(503, '/api/'+resource);
+    await page.route('**/api/'+resource,route=>route.fulfill({status:503,json:{detail:'unavailable'}}),{times:1});
+    await open(page);
+    await page.getByRole('button',{name:'Historical drawing',exact:true}).click();
+    await expect(page.getByRole('alert')).toHaveText(resource==='sessions/batch'
+      ? 'Comments could not be loaded.' : 'The full image could not be loaded.');
+    await expect(page.getByText('No starred comments yet.')).toHaveCount(0);
+    await page.getByRole('button',{name:'Retry',exact:true}).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('Original starred comment',{exact:true})).toBeVisible();
+    await expect.poll(()=>fixture.reads.filter(read=>read.path.endsWith('/full')).length).toBe(1);
+    expect(fixture.reads.filter(read=>read.path==='/api/sessions/batch')).toHaveLength(1);
+    await page.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Historical drawing',exact:true})).toBeVisible();
+    expect(fixture.createRequests).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  });
+}
+
 test('native Timeline historical picture reads full image and applied comments through the original endpoints',async({page})=>{
  const f=await timelineFixture(page);await open(page);await page.getByRole('button',{name:'Historical drawing',exact:true}).click();await expect(page.getByText('Original starred comment',{exact:true})).toBeVisible();await expect(page.getByText('🧠 Original reader ⭐',{exact:true})).toBeVisible();expect(f.reads.find(read=>read.path==='/api/sessions/batch')).toMatchObject({method:'POST',body:{ids:['diary-reflection-1']}});expect(f.reads.some(read=>read.path==='/api/pictures/2026-10-13/full')).toBe(true);await page.getByRole('button',{name:'Close',exact:true}).click();await expect(page.getByText('Original starred comment')).toHaveCount(0);expect(f.createRequests).toEqual([]);expect(f.errors).toEqual([]);
 });

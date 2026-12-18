@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Check that the narrow More card and desktop sidebar retain the route and draft on device write failure.
 // [Sync] 2026-11-13: verify five menu peers and Settings selection for the preserved resource deep link.
 // [Sync] 2026-11-01: verify shared Web/native cards, guidance, responsive geometry and retained Modal behavior.
 // [Sync] 2026-10-30: keep exact accessible navigation names while qualifying native icon guidance and local theme status.
@@ -39,6 +40,27 @@ test.afterEach(async({page})=>{expect(errors.get(page)).toEqual([]);});
 const nav=(page:Page)=>page.getByRole('navigation',{name:'Story Workspace 导航',exact:true});
 const more=(page:Page)=>nav(page).getByRole('button',{name:'更多',exact:true});
 async function open(page:Page,width=390,lang='zh'){await page.setViewportSize({width,height:844});await page.goto(base+'?lang='+lang);await expect(page.getByRole('textbox',{name:'Existing unsent input',exact:true})).toHaveValue('Keep the current unsent input');}
+for (const width of [390,1280]) test('Web local theme failure stays at its trigger at '+width+'px',async({page})=>{
+ await page.emulateMedia({colorScheme:'light'});
+ await open(page,width);
+ if(width<768)await more(page).click();
+ const action=width<768?page.getByRole('dialog',{name:'更多'}).getByRole('button',{name:'主题',exact:true}):page.locator('.story-workspace-sidebar__theme-button');
+ await page.evaluate(()=>{
+   const write=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(key,value){
+     if(key==='ink-theme'){Storage.prototype.setItem=write;throw new DOMException('Blocked','QuotaExceededError');}
+     return write.call(this,key,value);
+   };
+ });
+ await action.click();
+ await expect(page.getByRole('alert')).toHaveText('显示偏好保存失败，请重试。');
+ await expect(page.locator('html')).not.toHaveAttribute('data-theme','dark');
+ await action.click();
+ await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+ await expect(page.getByRole('alert')).toHaveCount(0);
+ await expect(page.getByRole('textbox',{name:'Existing unsent input',includeHidden:true})).toHaveValue('Keep the current unsent input');
+});
+
 test('narrow Web More is one full-page menu with five ordered peers',async({page})=>{
  await open(page);await more(page).click();const dialog=page.getByRole('dialog',{name:'更多',exact:true});await expect(dialog).toBeVisible();const list=dialog.getByRole('navigation',{name:'更多',exact:true});expect(await list.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))).toEqual(['写作','时间线','回顾','主题','设置']);await expect(list.getByText('记下想法与日常点滴',{exact:true})).toBeVisible();await expect(list.getByRole('heading',{name:'记录与回顾',exact:true})).toBeVisible();await expect(list.getByRole('heading',{name:'应用偏好',exact:true})).toBeVisible();await expect(list.getByRole('button',{name:'主题',exact:true})).toContainText('当前：跟随系统');
  const box=await dialog.boundingBox();expect(box).not.toBeNull();expect(box!.x).toBe(0);expect(box!.y).toBe(0);expect(box!.width).toBe(390);expect(box!.height).toBe(844);await page.screenshot({path:evidenceRoot+'/web-more-zh-light.png'});
@@ -65,7 +87,7 @@ test('desktop Settings owns the preserved resources deep link without an indepen
  await expect(page.getByRole('textbox',{name:'Existing unsent input'})).toHaveValue('Keep the current unsent input');
 });
 test('narrow keyboard close contains focus and restores the original input without navigation',async({page})=>{
- await open(page);await page.getByRole('textbox',{name:'Existing unsent input'}).fill('An unfinished message');await more(page).click();await expect(page.getByRole('button',{name:'关闭',exact:true})).toBeFocused();await page.keyboard.press('Shift+Tab');await expect(page.getByRole('dialog').getByRole('button',{name:'Logout',exact:true})).toBeFocused();await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'关闭',exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);expect(await page.evaluate(()=>(window as any).__moreFixture.paths)).toEqual([]);await expect(page.getByRole('textbox',{name:'Existing unsent input'})).toHaveValue('An unfinished message');
+ await open(page);await page.getByRole('textbox',{name:'Existing unsent input'}).fill('An unfinished message');await more(page).click();await expect(page.getByRole('button',{name:'关闭',exact:true})).toBeFocused();await page.keyboard.press('Shift+Tab');await expect(page.getByRole('dialog').getByRole('button',{name:'退出登录',exact:true})).toBeFocused();await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'关闭',exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toHaveCount(0);expect(await page.evaluate(()=>(window as any).__moreFixture.paths)).toEqual([]);await expect(page.getByRole('textbox',{name:'Existing unsent input'})).toHaveValue('An unfinished message');
  await page.evaluate(()=>history.pushState({},'',location.pathname+'?lang=zh&navigation=1'));await more(page).click();await expect(page.getByRole('dialog')).toBeVisible();await page.goBack();await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByRole('textbox',{name:'Existing unsent input'})).toHaveValue('An unfinished message');
 });
 test('native More renderer uses the same ordered peers and distinct navigation/theme callbacks',async({page})=>{
@@ -112,4 +134,28 @@ test('narrow theme persistence failure keeps the current appearance and allows r
  await theme.click();await expect(dialog.getByRole('alert')).toBeVisible();await expect(theme).toHaveText(appearance!);await expect(dialog).toBeVisible();
  await page.evaluate(()=>(window as any).__restoreMoreStorage());await theme.click();await expect(dialog.getByRole('alert')).toHaveCount(0);await expect(theme).toContainText('当前：深色');
  expect(await page.evaluate(()=>(window as any).__moreFixture.paths)).toEqual([]);
+});
+
+test('the More account follows the cards and OS changes keep the unsent input', async ({page}, info) => {
+  await page.emulateMedia({colorScheme:'light'});
+  await open(page, 320);
+  await page.setViewportSize({width:320, height:420});
+  await more(page).click();
+  const dialog = page.getByRole('dialog', {name:'更多', exact:true});
+  const content = dialog.locator('.modal-content');
+  const account = dialog.getByRole('button', {name:'退出登录', exact:true});
+  const header = dialog.locator('.modal-header');
+  const position = await header.boundingBox();
+  await page.emulateMedia({colorScheme:'dark'});
+  await expect(page.locator('html')).toHaveCSS('color-scheme','dark');
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/);
+  await expect(dialog.getByRole('button', {name:'主题'})).toContainText('深色');
+  await account.focus();
+  await expect(account).toBeInViewport();
+  expect(await header.boundingBox()).toEqual(position);
+  expect(await content.evaluate(e => e.scrollHeight > e.clientHeight && e.scrollWidth <= e.clientWidth)).toBe(true);
+  await info.attach('more-compact-account', {body:await page.screenshot(), contentType:'image/png'});
+  await page.keyboard.press('Escape');
+  await expect(more(page)).toBeFocused();
+  await expect(page.getByLabel('Existing unsent input')).toHaveValue('Keep the current unsent input');
 });

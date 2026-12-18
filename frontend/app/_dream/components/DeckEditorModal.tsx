@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: leave Escape to the version preview and restore the available trigger on cancellation, conflict or commit.
+// [Sync] 2026-12-18: Group identity, live version actions and close. Keep manual tab activation.
 // [Sync] 2026-11-03: reuse localized Kastention empty-state copy; retain original Agent and form ownership.
 // [Input] Deck/Voice CRUD, real runtime-version facts, plugin refs, and Chat handoff.
 // [Output] Compact IM maintenance dialog with overview, Agents, plugins, and folded version history.
@@ -8,6 +10,8 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import { IconClock, IconX } from './chat/Icons';
+import { moveTabFocus } from '../utils/tabKeyboard';
 import type { Deck, Voice } from '../api/voiceApi';
 import type { DeckAgentType } from '../api/deckPluginApi';
 import type { ActiveChatVoice } from '../lib/chat-schema';
@@ -72,6 +76,7 @@ export default function DeckEditorModal({
   const [section, setSection] = useState<EditorSection>('overview');
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyTriggerRef = useRef<HTMLButtonElement>(null);
+  const submitTriggerRef = useRef<HTMLButtonElement>(null);
   const [agentType, setAgentType] = useState<DeckAgentType>(deck.agent_type ?? 'chat');
   const [agentTypeRevision, setAgentTypeRevision] = useState(deck.agent_type_revision ?? 0);
   const [agentTypeSaving, setAgentTypeSaving] = useState(false);
@@ -87,9 +92,23 @@ export default function DeckEditorModal({
     setAgentTypeError(null);
   }, [deck.agent_type, deck.agent_type_revision, deck.id]);
 
+  const submitLayerActive = Boolean(contentVersions.preview || contentVersions.submitting);
+  const restoreVersionFocus = useRef(false);
   useEffect(() => {
+    if (submitLayerActive) {
+      restoreVersionFocus.current = true;
+      return;
+    }
+    if (restoreVersionFocus.current) {
+      restoreVersionFocus.current = false;
+      const submit = submitTriggerRef.current;
+      if (!document.activeElement || document.activeElement === document.body || document.activeElement === submit) {
+        const target = submit && !submit.disabled ? submit : historyTriggerRef.current;
+        target?.focus({preventScroll: true});
+      }
+    }
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing) return;
       if (historyOpen) {
         setHistoryOpen(false);
         requestAnimationFrame(() => historyTriggerRef.current?.focus());
@@ -99,7 +118,7 @@ export default function DeckEditorModal({
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [historyOpen, onClose]);
+  }, [historyOpen, onClose, submitLayerActive]);
 
   const closeHistory = () => {
     setHistoryOpen(false);
@@ -137,7 +156,7 @@ export default function DeckEditorModal({
   };
 
   return (
-    <div className="deck-editor-backdrop" onClick={onClose} role="presentation">
+    <div className="deck-editor-backdrop" onClick={submitLayerActive ? undefined : onClose} role="presentation">
       <section
         aria-labelledby="deck-editor-title"
         aria-modal="true"
@@ -167,7 +186,10 @@ export default function DeckEditorModal({
           <div className="deck-editor__header-actions">
             {!isSystem && (
               <button
+                ref={submitTriggerRef}
+                aria-haspopup="dialog"
                 className="deck-primary-button deck-version-submit-trigger"
+                aria-busy={contentVersions.submitting}
                 disabled={contentVersions.loading || contentVersions.submitting || !contentVersions.state?.dirty || contentVersions.capabilityUnavailable}
                 onClick={() => void contentVersions.prepare()}
                 type="button"
@@ -182,18 +204,21 @@ export default function DeckEditorModal({
               ref={historyTriggerRef}
               type="button"
             >
-              <span aria-hidden="true">◷</span>
+              <IconClock />
               版本记录
             </button>
-            <button aria-label="Close" className="deck-icon-button" onClick={onClose} type="button">×</button>
           </div>
+          <button aria-label={t('chat.history.close')} className="deck-icon-button" disabled={submitLayerActive} onClick={onClose} type="button">
+            <IconX />
+          </button>
         </header>
 
-        <nav aria-label={t('deck.details.sectionsLabel')} className="deck-editor__tabs" role="tablist">
+        <nav aria-label={t('deck.details.sectionsLabel')} className="deck-editor__tabs" role="tablist" onKeyDown={moveTabFocus}>
           {SECTIONS.map((candidate) => (
             <button
               aria-controls={`deck-editor-panel-${candidate.id}`}
               aria-selected={section === candidate.id}
+              tabIndex={section === candidate.id ? 0 : -1}
               id={`deck-editor-tab-${candidate.id}`}
               key={candidate.id}
               onClick={() => setSection(candidate.id)}
@@ -428,7 +453,10 @@ export default function DeckEditorModal({
         <DeckVersionSubmitDialog
           deckName={deck.name || t('deck.labels.typeName')}
           error={contentVersions.error}
-          onCancel={contentVersions.clearPreview}
+          onCancel={() => {
+            if (contentVersions.submitting) return;
+            contentVersions.clearPreview();
+          }}
           onConfirm={async (description) => {
             const committed = await contentVersions.commit(description);
             if (!committed) return false;

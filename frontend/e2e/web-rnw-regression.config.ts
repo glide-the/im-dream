@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: register isolated v3.1 component journeys and split-column Chat interactions.
 // [Sync] 2026-10-31: qualify retained Native composer focus release against its original DOM document.
 // [Sync] 2026-10-31: register actual App production-document baseline for MCP WebKit qualification.
 // [Sync] 2026-10-30: qualify original task navigation/activity and shared readonly snapshots before Native adoption.
@@ -89,6 +90,8 @@ export default defineConfig({
     'e2e/sketch-input.spec.ts',
     'e2e/native-session-gate.spec.ts',
     'e2e/auth-entry-recovery.spec.ts',
+    'e2e/ui-guidelines-v31.spec.ts',
+    'e2e/chat-tools.spec.ts',
     'e2e/chat-first-deck-defaults.spec.ts',
     'e2e/chat-dream-agent-refactor.spec.ts',
     'app/_dream/components/chat/__tests__/AIInputDockSlashMenuRegression.test.ts',

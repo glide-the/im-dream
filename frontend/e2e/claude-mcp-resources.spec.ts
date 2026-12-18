@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Distinguish direct detail reload fallback from in-app service focus and scroll restoration.
 // [Sync] 2026-11-13: align resource heading and connect action with the reviewed card UI; modal submit keeps its original label.
 // [Input] Running frontend entry point plus production-shaped intercepted Claude MCP and boot API fixtures.
 // [Output] Verify managed-DB Resources → Configure → automatic inventory → OAuth → revision-aware Update → Logout → Remove with zero secret persistence.
@@ -800,6 +801,23 @@ test('Resources completes the provider-free Claude MCP login and logout journey'
   await expect(page.getByRole('tab', { name: 'Prompts 1' })).toBeVisible();
   await page.getByRole('button', { name: '资源连接器' }).click();
   await expect(serverCard).toBeVisible();
+  // A direct detail reload has no mounted directory trigger. Focus the directory itself.
+  await expect(page.getByLabel('资源链接设置', { exact: true })).toBeFocused();
+  const discoveriesBeforeReopen = mcpRequests.filter(request =>
+    request.method === 'POST' && request.path === `/api/claude-mcp/servers/${serverName}/discoveries`,
+  );
+  expect(discoveriesBeforeReopen).toHaveLength(4);
+  const manageService = serverCard.getByRole('button', { name: `管理与工具 ${serverName}`, exact: true });
+  await manageService.focus();
+  await manageService.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const main = page.locator('[data-story-workspace-region="main"]');
+  const serviceListTop = await main.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#settings-claude-mcp-detail-title')).toBeFocused();
+  await expect(page.getByRole('tab', { name: 'Tools 41' })).toBeVisible();
+  await page.getByRole('button', { name: '资源连接器', exact: true }).click();
+  await expect(manageService).toBeFocused();
+  await expect.poll(() => main.evaluate(node => node.scrollTop)).toBe(serviceListTop);
 
   await serverCard.getByRole('button', { name: '退出认证' }).click();
   await expect(serverCard).toContainText('已退出');
@@ -836,7 +854,7 @@ test('Resources completes the provider-free Claude MCP login and logout journey'
     request.method === 'POST'
     && request.path === `/api/claude-mcp/servers/${serverName}/discoveries`
   ));
-  expect(discoveryRequests).toHaveLength(4);
+  expect(discoveryRequests).toHaveLength(discoveriesBeforeReopen.length + 1);
   expect(appSettingsPatchRequests).toHaveLength(4);
   expect(mcpRequests.filter((request) => (
     request.method !== 'GET' && !discoveryRequests.includes(request)

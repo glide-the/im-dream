@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: use the isolated Web session handoff for Calendar journeys and a second-tab logout.
+// [Sync] 2026-12-18: allow legacy null and retired saved aliases in the existing scheduled-task fixture.
 // [Sync] 2026-11-26: return the public profile shape for authenticated Web Reflections fixture requests.
 // [Sync] 2026-11-03: complete the real initial mood choice before opening Calendar; retain the first-day chooser and original focus assertions.
 // [Sync] 2026-11-01: opt in to exact same-origin Settings GET cancellation during AuthProvider/Notion owner cleanup.
@@ -83,6 +85,8 @@ type FixtureOptions = {
   longTitle?: boolean;
   taskCount?: number;
   diaryCount?: number;
+  savedModelAlias?: string | null;
+  calendarWebAuth?: boolean;
 };
 
 function baseTask(status: TaskStatus = 'active'): Task {
@@ -116,6 +120,8 @@ function baseTrigger(task: Task, status: TriggerStatus, hasThread = status === '
   };
 }
 
+export {baseTask as calendarTaskFixture, baseTrigger as calendarTriggerFixture};
+
 /** The production history owner aborts replaced/unmounted reads, including Next Strict Mode setup cleanup. */
 export function isReflectionHistoryCancellation(request: PlaywrightRequest): boolean {
   const url = new URL(request.url());
@@ -142,11 +148,16 @@ export function isReflectionHistoryNavigationCancellation(request: PlaywrightReq
         && url.searchParams.has('_rsc') && [...url.searchParams.keys()].every(key => key === '_rsc'));
 }
 
+export async function installWebCalendarFixtures(page: Page, options: FixtureOptions = {}) {
+  return installFixtures(page, {...options, calendarWebAuth: true});
+}
+
 export async function installFixtures(page: Page, options: FixtureOptions = {}) {
   let diaryDeleted = false;
   let reflectionHistoryNavigation = false;
   let taskCount = options.taskCount ?? 1;
   let task = baseTask(options.taskStatus);
+  if (options.savedModelAlias !== undefined) task.model_alias = options.savedModelAlias;
   if (options.longTitle) task = { ...task, title: '晨间复盘与长期写作资料整理：'.repeat(8) };
   let triggers: Trigger[] = options.initialTriggerStatus
     ? [baseTrigger(task, options.initialTriggerStatus, options.initialTriggerHasThread)] : [];
@@ -257,8 +268,17 @@ export async function installFixtures(page: Page, options: FixtureOptions = {}) 
     }
   });
 
+  if (options.calendarWebAuth) {
+    await page.addInitScript(() => {
+      if (!location.pathname.startsWith('/story-workspace/') || localStorage.getItem('ink-dream-web-oauth')) return;
+      sessionStorage.setItem('ink-dream-web-oauth', JSON.stringify({refresh_token:'fixture-calendar-refresh'}));
+    });
+    await page.route('**/auth/refresh', route => route.fulfill({json:{
+      access_token:'fixture-calendar-access', refresh_token:'fixture-calendar-refresh', expires_at:Date.UTC(2099,0,1),
+    }}));
+  }
   await page.route('**/auth/session', async (route) => {
-    const bearer = options.reflectionHistory && route.request().headers().authorization?.startsWith('Bearer ');
+    const bearer = (options.reflectionHistory || options.calendarWebAuth) && route.request().headers().authorization?.startsWith('Bearer ');
     await route.fulfill({ json: {
       user: { id: '20260929', email: 'scheduled-calendar@example.test', display_name: 'Schedule QA', avatar_url: null, role: 'user', created_at: '2026-09-01T00:00:00Z' },
       ...(bearer ? {} : { csrf_token: CSRF }),

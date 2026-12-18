@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep account prompts, settings return and writing comments scoped to the current screen.
 // [Sync] 2026-11-25: insert a named text reference through the existing Session save.
 // [Sync] 2026-11-25: insert explicitly confirmed Calendar references with their matching titles into the current journal.
 // [Sync] 2026-11-24: show URL-derived Notion articles and resume the last prose cell from blank notebook paper.
@@ -68,7 +69,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { useTranslation } from 'react-i18next';
 import NoteShareDialog, {type NoteShareActions} from './components/notes/NoteShareDialog';
 import {projectNote, type NoteShareSource} from './components/notes/noteShare';
-import {IconShare} from './components/chat/Icons';
+import {IconChevronLeft, IconShare} from './components/chat/Icons';
 import type { Commentor, EditorState, TextCell, WritingSuggestionCell as WritingSuggestionCellData } from './engine/EditorEngine';
 import { ChatWidget } from './engine/ChatWidget';
 import type { ChatWidgetData } from './engine/ChatWidget';
@@ -87,11 +88,12 @@ import AgentDropdown from './components/AgentDropdown';
 import ChatWidgetUI from './components/ChatWidgetUI';
 import StateChooser from './components/StateChooser';
 import type { WritingChooserView, WritingContextRequest, WritingContextResult } from './components/Editor/WritingDocument.protocol';
-import type { VoiceConfig } from './api/voiceApi';
+import type { ImportSummary, VoiceConfig } from './api/voiceApi';
+import { getBrowserCsrfToken } from './lib/browserSession';
 import { getVoices, getStateConfig } from './utils/voiceStorage';
-import { getDefaultVoices, chatWithVoiceSSE, importLocalData, loadVoicesFromDecks, ensureVoiceThread } from './api/voiceApi';
+import { getDefaultVoices, chatWithVoiceSSE, getPreferences, getSession, importLocalData, markFirstLoginCompleted, loadVoicesFromDecks, ensureVoiceThread } from './api/voiceApi';
 import { useMobile } from './utils/mobileDetect';
-import { CommentGroupCard } from './components/CommentCard';
+import { CommentGroupCard, commentColors } from './components/CommentCard';
 import { findNormalizedPhrase } from './utils/textNormalize';
 import { useAuth } from './contexts/AuthContext';
 import LoginForm from './components/Auth/LoginForm';
@@ -229,34 +231,40 @@ function McpOAuthCallbackPage() {
   );
 }
 
-// @@@ Color map with gradient colors for watercolor effect
-const colorMap: Record<string, { gradient: string; text: string; glow: string }> = {
-  blue: {
-    gradient: 'linear-gradient(90deg, rgba(77,159,255,0) 0%, rgba(77,159,255,0.05) 30%, rgba(77,159,255,0.12) 60%, rgba(77,159,255,0.25) 100%)',
-    text: '#0066cc',
-    glow: 'rgba(77,159,255,0.15)'
-  },
-  pink: {
-    gradient: 'linear-gradient(90deg, rgba(255,102,179,0) 0%, rgba(255,102,179,0.05) 30%, rgba(255,102,179,0.12) 60%, rgba(255,102,179,0.25) 100%)',
-    text: '#cc0066',
-    glow: 'rgba(255,102,179,0.15)'
-  },
-  yellow: {
-    gradient: 'linear-gradient(90deg, rgba(255,221,51,0) 0%, rgba(255,221,51,0.05) 30%, rgba(255,221,51,0.12) 60%, rgba(255,221,51,0.25) 100%)',
-    text: '#996600',
-    glow: 'rgba(255,221,51,0.15)'
-  },
-  green: {
-    gradient: 'linear-gradient(90deg, rgba(102,255,102,0) 0%, rgba(102,255,102,0.05) 30%, rgba(102,255,102,0.12) 60%, rgba(102,255,102,0.25) 100%)',
-    text: '#006600',
-    glow: 'rgba(102,255,102,0.15)'
-  },
-  purple: {
-    gradient: 'linear-gradient(90deg, rgba(179,102,255,0) 0%, rgba(179,102,255,0.05) 30%, rgba(179,102,255,0.12) 60%, rgba(179,102,255,0.25) 100%)',
-    text: '#6600cc',
-    glow: 'rgba(179,102,255,0.15)'
-  },
-};
+function captureImportKeys() {
+  return new Map(LOCAL_IMPORT_CLEANUP_KEYS.map(key => [key, localStorage.getItem(key)] as const));
+}
+
+function clearUnchangedImportKeys(snapshot: ReturnType<typeof captureImportKeys>) {
+  snapshot.forEach((value, key) => {
+    if (value !== null && localStorage.getItem(key) === value) localStorage.removeItem(key);
+  });
+}
+
+type PendingImport = { summary: ImportSummary; snapshot: ReturnType<typeof captureImportKeys> };
+
+// Both prompts require an explicit choice. Native dialog containment keeps focus off the editor.
+function EntryPrompt({ title, children, onCancel }: {
+  title: string;
+  children: React.ReactNode;
+  onCancel?: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector('h2')?.focus({preventScroll: true});
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog className="app-entry-prompt" ref={ref} aria-labelledby={titleId}
+      onCancel={event => { event.preventDefault(); onCancel?.(); }}>
+      <h2 id={titleId} tabIndex={-1}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
 
 // @@@ Main App Component
 export interface WritingDocumentHost {
@@ -290,7 +298,24 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   // @@@ Auth screen state
   const [authScreen, setAuthScreen] = useState<'login' | 'register'>('login');
   const [showMigrationDialog, setShowMigrationDialog] = useState(false);
-  const [isMigrating, setIsMigrating] = useState(false);
+  const [migrationAction, setMigrationAction] = useState<'import' | 'skip' | null>(null);
+  const [migrationError, setMigrationError] = useState('');
+  const migrationBusy = useRef(false);
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
+  const sessionScope = getBrowserCsrfToken();
+  const account = useMemo(() => ({ id: user?.id, sessionScope, isAuthenticated }), [user?.id, sessionScope, isAuthenticated]);
+  const activeAccount = useRef<typeof account | null>(account);
+  const stillCurrent = useCallback(() =>
+    activeAccount.current === account && account.sessionScope === getBrowserCsrfToken(), [account]);
+  useLayoutEffect(() => {
+    activeAccount.current = account;
+    migrationBusy.current = false;
+    setShowMigrationDialog(false);
+    setPendingImport(null);
+    setMigrationAction(null);
+    setMigrationError('');
+    return () => { activeAccount.current = null; };
+  }, [account]);
   const currentLanguage = (i18n.language || 'en').split('-')[0];
   const [showEnergyBar, setShowEnergyBar] = useState(() => {
     const stored = localStorage.getItem('show-energy-bar');
@@ -745,52 +770,33 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     }
   }, [writingRouteActive]);
 
-  // @@@ Check for localStorage migration after login
+  // Scope each response to the login that started it. A late read cannot erase a newer draft.
   useEffect(() => {
-    const checkMigration = async () => {
-      if (!isAuthenticated || isLoading) return;
-
+    if (!isAuthenticated || isLoading || !stillCurrent()) return;
+    let cancelled = false;
+    async function checkMigration() {
       try {
-        // Get user preferences from database (includes first_login_completed)
-        const { getPreferences } = await import('./api/voiceApi');
+        const snapshot = captureImportKeys();
         const preferences = await getPreferences();
-
-        // Clear completed local account/import data while retaining browser display preferences.
-        if (preferences?.first_login_completed) {
-          // Clear completed local import data and any retired credential.
-          LOCAL_IMPORT_CLEANUP_KEYS.forEach(key => {
-            localStorage.removeItem(key);
-          });
+        if (cancelled || !stillCurrent()) return;
+        if (preferences.first_login_completed) {
+          clearUnchangedImportKeys(snapshot);
           return;
         }
-
-        // First time login - check for localStorage data to migrate
-        const hasLocalData =
-          localStorage.getItem(STORAGE_KEYS.EDITOR_STATE) ||
-          localStorage.getItem(STORAGE_KEYS.CALENDAR_ENTRIES) ||
-          localStorage.getItem(STORAGE_KEYS.DAILY_PICTURES) ||
-          localStorage.getItem(STORAGE_KEYS.VOICE_CONFIGS) ||
-          localStorage.getItem(STORAGE_KEYS.META_PROMPT) ||
-          localStorage.getItem(STORAGE_KEYS.STATE_CONFIG) ||
-          localStorage.getItem(STORAGE_KEYS.SELECTED_STATE) ||
-          localStorage.getItem(STORAGE_KEYS.ANALYSIS_REPORTS);
-
-        if (hasLocalData) {
-          console.log('🔍 First login with localStorage data, showing migration dialog');
-          setShowMigrationDialog(true);
-        } else {
-          // No localStorage data, just mark first login as completed
-          console.log('🔍 First login without localStorage data, marking as completed');
-          const { markFirstLoginCompleted } = await import('./api/voiceApi');
-          await markFirstLoginCompleted();
-        }
+        const hasLocalData = [
+          STORAGE_KEYS.EDITOR_STATE, STORAGE_KEYS.CALENDAR_ENTRIES, STORAGE_KEYS.DAILY_PICTURES,
+          STORAGE_KEYS.VOICE_CONFIGS, STORAGE_KEYS.META_PROMPT, STORAGE_KEYS.STATE_CONFIG,
+          STORAGE_KEYS.SELECTED_STATE, STORAGE_KEYS.ANALYSIS_REPORTS,
+        ].some(key => localStorage.getItem(key));
+        if (hasLocalData) setShowMigrationDialog(true);
+        else await markFirstLoginCompleted();
       } catch (error) {
-        console.error('Failed to check migration status:', error);
+        if (!cancelled && stillCurrent()) console.error('Failed to check migration status:', error);
       }
-    };
-
-    checkMigration();
-  }, [isAuthenticated, isLoading]);
+    }
+    void checkMigration();
+    return () => { cancelled = true; };
+  }, [isAuthenticated, isLoading, stillCurrent]);
 
   // Desktop retains blank-cell autofocus; mobile focuses only after an explicit editor action.
   useEffect(() => {
@@ -927,12 +933,12 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   }, [loadPersistedEditorSession, setRefsReady]);
 
   const handleCalendarEntryDeleted = useCallback((entryId: string) => {
-    if (!entryId || !engineRef.current) return;
+    if (!stillCurrent() || !entryId || !engineRef.current) return;
     const currentId = engineRef.current.getState().id;
     if (currentId === entryId) {
       startDetachedBlankSession();
     }
-  }, [startDetachedBlankSession]);
+  }, [startDetachedBlankSession, stillCurrent]);
 
   const choiceSequence = useRef(0);
   const [choiceSaveError, setChoiceSaveError] = useState<{sessionId:string;stateId:string;sequence:number} | null>(null);
@@ -1122,84 +1128,70 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     setTimeout(() => attemptScroll(), 100);
   }, [jumpToCellRequestNonce, writingRouteActive]);
 
-  // @@@ Handle localStorage migration
   const handleMigrateData = useCallback(async () => {
-    setIsMigrating(true);
+    if (migrationBusy.current || !isAuthenticated || !stillCurrent()) return;
+    migrationBusy.current = true;
+    setMigrationAction('import');
+    setMigrationError('');
+    let receipt = pendingImport;
     try {
-      // Export all localStorage data (convert null to undefined)
-      const migrationData = {
-        currentSession: localStorage.getItem(STORAGE_KEYS.EDITOR_STATE) ?? undefined,
-        calendarEntries: localStorage.getItem(STORAGE_KEYS.CALENDAR_ENTRIES) ?? undefined,
-        dailyPictures: localStorage.getItem(STORAGE_KEYS.DAILY_PICTURES) ?? undefined,
-        voiceCustomizations: localStorage.getItem(STORAGE_KEYS.VOICE_CONFIGS) ?? undefined,
-        metaPrompt: localStorage.getItem(STORAGE_KEYS.META_PROMPT) ?? undefined,
-        stateConfig: localStorage.getItem(STORAGE_KEYS.STATE_CONFIG) ?? undefined,
-        selectedState: localStorage.getItem(STORAGE_KEYS.SELECTED_STATE) ?? undefined,
-        analysisReports: localStorage.getItem(STORAGE_KEYS.ANALYSIS_REPORTS) ?? undefined,
-        oldDocument: localStorage.getItem('document') ?? undefined
-      };
-
-      // Log what we're about to send
-      console.log('📦 Migration data being sent:');
-      console.log('  - currentSession:', migrationData.currentSession ? `${migrationData.currentSession.length} chars` : 'null');
-      console.log('  - calendarEntries:', migrationData.calendarEntries ? `${migrationData.calendarEntries.length} chars` : 'null');
-      console.log('  - dailyPictures:', migrationData.dailyPictures ? `${migrationData.dailyPictures.length} chars` : 'null');
-
-      // Call backend migration endpoint
-      const result = await importLocalData(migrationData);
-
-      // Mark first login as completed in database
-      const { markFirstLoginCompleted } = await import('./api/voiceApi');
-      await markFirstLoginCompleted();
-
-      // Clear completed local import data and any retired credential.
-      LOCAL_IMPORT_CLEANUP_KEYS.forEach(key => {
-        localStorage.removeItem(key);
-      });
-
-      setShowMigrationDialog(false);
-
-      // Show success message
-      alert(`Migration successful! Imported:\n- ${result.imported.sessions} sessions\n- ${result.imported.pictures} pictures\n- ${result.imported.preferences} preferences\n- ${result.imported.reports} reports`);
-    } catch (error: unknown) {
-      console.error('Migration failed:', error);
-      const errorMessage = error instanceof Error ? error.message : String(error);
-
-      // Provide helpful error message based on error type
-      let errorMsg = 'Migration failed: ';
-      if (errorMessage.includes('413') || errorMessage.includes('too large')) {
-        errorMsg += 'Your data is too large to migrate in one request.\n\n';
-        errorMsg += 'This is a known issue that will be fixed soon.\n';
-        errorMsg += 'For now, you can:\n';
-        errorMsg += '1. Skip migration and start fresh, or\n';
-        errorMsg += '2. Wait for the fix and try again later';
-      } else {
-        errorMsg += errorMessage + '\n\nYou can try again later from Settings.';
+      if (!receipt) {
+        const snapshot = captureImportKeys();
+        const result = await importLocalData({
+          currentSession: snapshot.get(STORAGE_KEYS.EDITOR_STATE) ?? undefined,
+          calendarEntries: snapshot.get(STORAGE_KEYS.CALENDAR_ENTRIES) ?? undefined,
+          dailyPictures: snapshot.get(STORAGE_KEYS.DAILY_PICTURES) ?? undefined,
+          voiceCustomizations: snapshot.get(STORAGE_KEYS.VOICE_CONFIGS) ?? undefined,
+          metaPrompt: snapshot.get(STORAGE_KEYS.META_PROMPT) ?? undefined,
+          stateConfig: snapshot.get(STORAGE_KEYS.STATE_CONFIG) ?? undefined,
+          selectedState: snapshot.get(STORAGE_KEYS.SELECTED_STATE) ?? undefined,
+          analysisReports: snapshot.get(STORAGE_KEYS.ANALYSIS_REPORTS) ?? undefined,
+          oldDocument: localStorage.getItem('document') ?? undefined,
+        });
+        if (!stillCurrent()) return;
+        if (!result.success || !result.imported) throw Error('IMPORT_FAILED');
+        receipt = { summary: result.imported, snapshot };
+        setPendingImport(receipt);
       }
-
-      alert(errorMsg);
+      await markFirstLoginCompleted();
+      if (!stillCurrent()) return;
+      clearUnchangedImportKeys(receipt.snapshot);
+      setPendingImport(null);
+      setShowMigrationDialog(false);
+      alert(i18n.t('entryPrompt.imported', { ...receipt.summary }));
+    } catch (error: unknown) {
+      if (!stillCurrent()) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setMigrationError(i18n.t(receipt ? 'entryPrompt.finishFailed'
+        : message.includes('413') || message.includes('too large') ? 'entryPrompt.tooLarge' : 'entryPrompt.importError'));
     } finally {
-      setIsMigrating(false);
+      if (stillCurrent()) {
+        migrationBusy.current = false;
+        setMigrationAction(null);
+      }
     }
-  }, []);
+  }, [i18n, isAuthenticated, pendingImport, stillCurrent]);
 
   const handleSkipMigration = useCallback(async () => {
+    if (migrationBusy.current || pendingImport || !isAuthenticated || !stillCurrent()) return;
+    migrationBusy.current = true;
+    setMigrationAction('skip');
+    setMigrationError('');
     try {
-      // Mark first login as completed in database
-      const { markFirstLoginCompleted } = await import('./api/voiceApi');
+      const snapshot = captureImportKeys();
       await markFirstLoginCompleted();
-
-      // Clear completed local import data and any retired credential.
-      LOCAL_IMPORT_CLEANUP_KEYS.forEach(key => {
-        localStorage.removeItem(key);
-      });
-
+      if (!stillCurrent()) return;
+      clearUnchangedImportKeys(snapshot);
       setShowMigrationDialog(false);
-    } catch (error) {
-      console.error('Failed to skip migration:', error);
-      alert('Failed to skip migration. Please try again.');
+    } catch {
+      if (stillCurrent()) setMigrationError(i18n.t('entryPrompt.skipError'));
+    } finally {
+      if (stillCurrent()) {
+        migrationBusy.current = false;
+        setMigrationAction(null);
+      }
     }
-  }, []);
+  }, [i18n, isAuthenticated, pendingImport, stillCurrent]);
 
   const handleAuthSuccess = useCallback(() => {
     // After successful login/register, check for migration
@@ -1621,21 +1613,8 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     return <McpOAuthCallbackPage />;
   }
 
-  // @@@ Show loading state while checking auth
   if (isLoading) {
-    return (
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: '100vh',
-        fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-        fontSize: '18px',
-        color: 'var(--color-text-secondary)'
-      }}>
-        Loading...
-      </div>
-    );
+    return <div role="status" className="app-account-entry">{i18n.t('entryPrompt.loading')}</div>;
   }
 
   // @@@ Show auth screen if not authenticated
@@ -1647,17 +1626,8 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
 
   if (!isAuthenticated) {
     return (
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100vh',
-        background: `linear-gradient(135deg, rgba(245,240,232,0.8) 0%, rgba(232,220,200,0.9) 100%), url(${loginBannerUrl})`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat',
-        padding: '20px'
-      }}>
+      <div className="app-account-entry" style={{backgroundImage:
+        `linear-gradient(135deg, color-mix(in srgb, var(--color-bg-app) 85%, transparent), color-mix(in srgb, var(--color-bg-paper) 93%, transparent)), url(${loginBannerUrl})`}}>
         {authScreen === 'login' ? (
           <LoginForm
             onSuccess={handleAuthSuccess}
@@ -1674,110 +1644,28 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   }
 
   if (!state || !engineRef.current) {
-    return <div>Loading...</div>;
+    return <div role="status" className="app-account-entry">{i18n.t('entryPrompt.loading')}</div>;
   }
 
 
   return (
     <>
-      {/* @@@ Migration dialog */}
       {showMigrationDialog && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.7)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 10000,
-          padding: '20px'
-        }}>
-          <div style={{
-            backgroundColor: 'var(--color-bg-paper)',
-            border: '2px solid var(--color-border-paper)',
-            borderRadius: '12px',
-            padding: '32px',
-            maxWidth: '500px',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.3)',
-            fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif"
-          }}>
-            <h2 style={{
-              margin: '0 0 16px 0',
-              fontSize: '24px',
-              color: 'var(--color-text-body)',
-              fontWeight: 600
-            }}>
-              Migrate Your Data?
-            </h2>
-            <p style={{
-              margin: '0 0 24px 0',
-              fontSize: '16px',
-              lineHeight: '1.6',
-              color: 'var(--color-text-secondary)'
-            }}>
-              We found data in your browser. Would you like to migrate it to your account?
-              This will move all your sessions, pictures, and preferences to the cloud.
-            </p>
-            <div style={{
-              display: 'flex',
-              gap: '12px',
-              justifyContent: 'space-between'
-            }}>
-              <button
-                onClick={handleMigrateData}
-                disabled={isMigrating}
-                style={{
-                  flex: 1,
-                  padding: '12px 20px',
-                  border: 'none',
-                  background: isMigrating ? 'var(--color-disabled-bg)' : 'var(--color-action-link)',
-                  borderRadius: '6px',
-                  cursor: isMigrating ? 'not-allowed' : 'pointer',
-                  fontSize: '16px',
-                  fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-                  color: 'var(--color-text-on-action)',
-                  fontWeight: 600,
-                  transition: 'all 0.2s'
-                }}
-                onMouseEnter={(e) => {
-                  if (!isMigrating) e.currentTarget.style.backgroundColor = 'var(--color-action-link-hover)';
-                }}
-                onMouseLeave={(e) => {
-                  if (!isMigrating) e.currentTarget.style.backgroundColor = 'var(--color-action-link)';
-                }}
-              >
-                {isMigrating ? 'Migrating...' : 'Migrate Data'}
-              </button>
-              <button
-                onClick={handleSkipMigration}
-                disabled={isMigrating}
-                style={{
-                  flex: 1,
-                  padding: '12px 20px',
-                  border: '1px solid var(--color-border-paper)',
-                  background: 'var(--color-bg-surface-solid)',
-                  borderRadius: '6px',
-                  cursor: isMigrating ? 'not-allowed' : 'pointer',
-                  fontSize: '16px',
-                  fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-                  color: 'var(--color-text-secondary)',
-                  transition: 'all 0.2s'
-                }}
-                onMouseEnter={(e) => {
-                  if (!isMigrating) e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-                }}
-                onMouseLeave={(e) => {
-                  if (!isMigrating) e.currentTarget.style.backgroundColor = 'var(--color-bg-surface-solid)';
-                }}
-              >
-                Skip
-              </button>
-            </div>
+        <EntryPrompt title={i18n.t('entryPrompt.migrateTitle')}>
+          <p>{i18n.t('entryPrompt.migrateDescription')}</p>
+          {!pendingImport && <p>{i18n.t('entryPrompt.skipHint')}</p>}
+          {migrationError && <p role="alert">{migrationError}</p>}
+          <div className="app-entry-prompt__actions">
+            <button type="button" className="app-entry-prompt__primary" onClick={handleMigrateData}
+              disabled={!!migrationAction} aria-busy={migrationAction === 'import'}>
+              {i18n.t(migrationAction === 'import' ? 'entryPrompt.working' : pendingImport ? 'entryPrompt.finish' : 'entryPrompt.migrate')}
+            </button>
+            <button type="button" onClick={handleSkipMigration}
+              disabled={!!migrationAction || !!pendingImport} aria-busy={migrationAction === 'skip'}>
+              {i18n.t(migrationAction === 'skip' ? 'entryPrompt.skipping' : 'entryPrompt.skip')}
+            </button>
           </div>
-        </div>
+        </EntryPrompt>
       )}
 
       {!writingDocument && <div style={{
@@ -1827,14 +1715,30 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                 </div>
               ),
             }}
-            renderSettings={(section, onNavigate) => (
+            renderSettings={(section, onNavigate, onBackToApp) => (
               <StoryWorkspaceSettingsPage
                 activeSection={section}
+                onBackToApp={onBackToApp}
                 onOpenShareSource={async share => {
-                  if (share.kind === 'chat') {handleStoryWorkspaceChatThreadRequest(share.source_id); onNavigate('/story-workspace/chat'); return;}
-                  await ensureSessionPersistedForAgent();
-                  const {getSession} = await import('./api/voiceApi');
+                  if (!stillCurrent()) return;
+                  if (share.kind === 'chat') {
+                    handleStoryWorkspaceChatThreadRequest(share.source_id);
+                    onNavigate('/story-workspace/chat');
+                    return;
+                  }
+                  const origin = window.location.href;
+                  const draft = engineRef.current?.getState();
+                  if (!draft) throw Error('SHARE_SOURCE_UNAVAILABLE');
+                  const signature = getEditorStatePersistenceSignature(draft);
+                  const canOpen = () => {
+                    const live = engineRef.current?.getState();
+                    return stillCurrent() && window.location.href === origin && !!live
+                      && getEditorStatePersistenceSignature(live) === signature;
+                  };
+                  await ensureSessionPersistedForAgent(draft.id);
+                  if (!canOpen()) throw Error('SHARE_SOURCE_UNAVAILABLE');
                   const session = await getSession(share.source_id);
+                  if (!canOpen() || session.id !== share.source_id) throw Error('SHARE_SOURCE_UNAVAILABLE');
                   if (!session.editor_state || !loadPersistedEditorSession({sessionId: session.id, editorState: session.editor_state, labels: session.labels})) throw Error('SHARE_SOURCE_UNAVAILABLE');
                   onNavigate('/story-workspace/writing');
                 }}
@@ -1888,8 +1792,12 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
           boxSizing: 'border-box'
         }}>
           {mobileWriting && !writingDocument ? <header className="writing-page-header">
-            <button type="button" onClick={() => {setMobileMoreOpen(true);setMobileMoreNonce(value => value + 1);}}>{`← ${i18n.t('nav.more')}`}</button>
-            <strong>{i18n.t('nav.writing')}</strong><div ref={setChooserNavigation} className="writing-page-header__chooser" />
+            <button type="button" className="writing-page-header__back" aria-label={`← ${i18n.t('nav.more')}`}
+              onClick={() => {setMobileMoreOpen(true);setMobileMoreNonce(value => value + 1);}}>
+              <IconChevronLeft />{i18n.t('nav.more')}
+            </button>
+            <h1>{i18n.t('nav.writing')}</h1>
+            <div ref={setChooserNavigation} className="writing-page-header__chooser" />
           </header> : null}
           {/* New Session "+" button - top left (desktop only) */}
           {!mobileWriting && (
@@ -2314,6 +2222,10 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                   <div style={{
                     position: 'fixed',
                     bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+                    maxHeight: 'min(40dvh, 20rem)',
+                    boxSizing: 'border-box',
+                    overflowY: 'auto',
+                    overflowWrap: 'anywhere',
                     left: '10px',
                     right: '10px',
                     background: 'var(--color-bg-surface-solid)',
@@ -2332,11 +2244,11 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                     }}>
                       {(() => {
                         const Icon = iconMap[mobileActiveComment.icon as keyof typeof iconMap] || FaBrain;
-                        const colors = colorMap[mobileActiveComment.color] || colorMap.blue;
+                        const colors = commentColors(mobileActiveComment.color);
                         return (
                           <>
                             <Icon size={20} color={colors.text} style={{ marginTop: '2px', flexShrink: 0 }} />
-                            <div style={{ flex: 1 }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontWeight: 600, fontSize: '16px', color: colors.text, marginBottom: '8px' }}>
                                 {mobileActiveComment.voice}
                               </div>
@@ -2429,98 +2341,16 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
         </div>
         </WritingWorkspaceSplitPane>
       )}
-      {/* Warning Dialog */}
       {showWarning && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.5)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000
-        }}>
-          <div style={{
-            backgroundColor: 'var(--color-bg-paper)',
-            border: '2px solid var(--color-border-paper)',
-            borderRadius: '8px',
-            padding: '32px',
-            maxWidth: '400px',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
-            fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif"
-          }}>
-            <h2 style={{
-              margin: '0 0 16px 0',
-              fontSize: '20px',
-              color: 'var(--color-text-body)',
-              fontWeight: 600
-            }}>
-              Start Fresh?
-            </h2>
-            <p style={{
-              margin: '0 0 24px 0',
-              fontSize: '16px',
-              lineHeight: '1.6',
-              color: 'var(--color-text-secondary)'
-            }}>
-              This will delete all your current writing and comments. This action cannot be undone.
-            </p>
-            <div style={{
-              display: 'flex',
-              gap: '12px',
-              justifyContent: 'space-between'
-            }}>
-              <button
-                onClick={handleConfirmStartFresh}
-                style={{
-                  padding: '8px 20px',
-                  border: '1px solid var(--color-state-danger)',
-                  background: 'var(--color-state-danger)',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontSize: '15px',
-                  fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-                  color: 'var(--color-text-on-action)',
-                  fontWeight: 600,
-                  transition: 'all 0.2s'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--color-state-danger-hover)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--color-state-danger)';
-                }}
-              >
-                Delete All
-              </button>
-              <button
-                onClick={() => setShowWarning(false)}
-                style={{
-                  padding: '8px 20px',
-                  border: '1px solid var(--color-border-paper)',
-                  background: 'var(--color-bg-surface-solid)',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontSize: '15px',
-                  fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-                  color: 'var(--color-text-body)',
-                  transition: 'all 0.2s'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--color-bg-surface-solid)';
-                }}
-              >
-                Cancel
-              </button>
-            </div>
+        <EntryPrompt title={i18n.t('entryPrompt.fresh')} onCancel={() => setShowWarning(false)}>
+          <p>{i18n.t('entryPrompt.freshDescription')}</p>
+          <div className="app-entry-prompt__actions">
+            <button type="button" className="app-entry-prompt__danger" onClick={handleConfirmStartFresh}>
+              {i18n.t('entryPrompt.deleteAll')}
+            </button>
+            <button type="button" onClick={() => setShowWarning(false)}>{i18n.t('entryPrompt.cancel')}</button>
           </div>
-        </div>
+        </EntryPrompt>
       )}
 
       {/* Calendar Popup */}

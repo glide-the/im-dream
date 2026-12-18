@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Use the Work keyboard behavior for the two workflow detail tabs.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Input] Selected Deck workflow installation, server detail/readiness, permissions, and lifecycle callbacks.
 // [Output] Workflow information and status drawer with capabilities, history, runs, and recovery.
@@ -5,6 +6,7 @@
 // [Sync] 2026-10-10: remove the runtime-plugin detail branch and dependency list from the product surface.
 
 import { useState } from 'react';
+import { moveTabFocus } from '../../utils/tabKeyboard';
 import type {
   DeckPluginInstallation,
   PluginMutationAction,
@@ -73,13 +75,14 @@ export default function PluginAdminDetail({
           <button type="button" className="plugin-admin-icon-button" aria-label="关闭插件详情" onClick={onClose}>×</button>
         </header>
 
-        <div className="plugin-admin-detail__tabs" role="tablist" aria-label="工作流详情栏目">
+        <div className="plugin-admin-detail__tabs" onKeyDown={moveTabFocus} role="tablist" aria-label="工作流详情栏目">
           {(['configuration', 'status'] as const).map((value) => (
             <button
               key={value}
               type="button"
               role="tab"
               aria-selected={tab === value}
+              tabIndex={tab === value ? 0 : -1}
               className={tab === value ? 'is-active' : ''}
               onClick={() => setTab(value)}
             >

@@ -1,9 +1,10 @@
+// [Sync] 2026-12-18: Return to the originating route and connector, support keyboard tab movement and retry ordered theme saves.
 // [Sync] 2026-11-12: add external links using the original navigation, search and content surface.
 import ExternalLinksSettings from '../../components/sharing/ExternalLinksSettings';
 import type {ExternalShare} from '../../api/externalShareApi';
 // [Sync] 2026-10-15: add one owner memory behavior section.
 // [Sync] 2026-09-14: same-origin Cookie session with in-memory CSRF; no Browser OAuth Bearer/storage.
-import { browserRequestHeaders } from '../../lib/browserSession';
+import { useAppearancePreference } from './useAppearancePreference';
 // [Input] Settings route section, existing resource/plugin managers, and the Work-owned Deck management surface.
 // [Output] Settings shell with route-aware search, one Work category plus single-heading Notion and Claude MCP detail surfaces.
 // [Pos] Canonical Story Workspace Settings page and Work workbench route surface.
@@ -15,7 +16,7 @@ import { browserRequestHeaders } from '../../lib/browserSession';
 // [Sync] 2026-09-16: search the complete Settings route index, including Work tabs and MCP/Notion aliases.
 // [Sync] 2026-09-17: expose Deck Workflow and Claude Code plugin managers together under Work / Plugins.
 /* eslint-disable react-refresh/only-export-components -- route metadata helpers intentionally share this page module. */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FaArrowLeft, FaBriefcase, FaCog, FaCoins, FaDatabase, FaInfoCircle, FaPuzzlePiece, FaRobot, FaSearch } from 'react-icons/fa';
 import { useTranslation } from 'react-i18next';
 import MemoryBehaviorSettings from './MemoryBehaviorSettings';
@@ -28,7 +29,8 @@ import ConnectorNotionDetailPage from '../../components/dashboard/ConnectorNotio
 import ConnectorSettingsSection from '../../components/dashboard/ConnectorSettingsSection';
 import ModelConfigSection from '../../components/dashboard/ModelConfigSection';
 
-import { API_BASE } from '../../lib/apiBase';
+import { moveTabFocus } from '../../utils/tabKeyboard';
+import type { ConnectorReturn } from '../../components/dashboard/connectorReturn';
 import type { StoryWorkspaceStaticRoute } from '../../router/storyWorkspacePath';
 import { getThemeMode, onThemeChange, setThemeMode, type ThemeMode } from '../../utils/theme';
 import { StoryWorkspaceSubscriptionPage } from './StoryWorkspaceSubscriptionPage';
@@ -65,6 +67,7 @@ export interface StoryWorkspaceSettingsPageProps {
   onOpenClaudeMcpDetail?: (serverName: string) => void;
   onCloseClaudeMcpDetail?: () => void;
   onNavigate: (path: string) => void;
+  onBackToApp?: () => void;
   workDeckContent?: ReactNode;
   onOpenShareSource?: (share: ExternalShare) => Promise<void>;
 }
@@ -104,14 +107,7 @@ function AppearanceThemeSetting() {
     return () => { unsubscribe(); };
   }, []);
 
-  const handleThemeChange = useCallback((mode: ThemeMode) => {
-    setThemeMode(mode);
-    void fetch(`${API_BASE}/api/system-config`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...browserRequestHeaders() },
-      body: JSON.stringify({ theme: mode }),
-    }).catch(() => undefined);
-  }, []);
+  const { failure, selectTheme } = useAppearancePreference(setThemeMode, fetch);
 
   return (
     <div className="story-workspace-settings__theme-field">
@@ -125,7 +121,7 @@ function AppearanceThemeSetting() {
               aria-pressed={isActive}
               className={`story-workspace-settings__theme-button${isActive ? ' is-active' : ''}`}
               key={mode}
-              onClick={() => handleThemeChange(mode)}
+              onClick={() => selectTheme(mode)}
               type="button"
             >
               <Icon />
@@ -134,25 +130,41 @@ function AppearanceThemeSetting() {
           );
         })}
       </div>
+      {failure && (
+        <div className="story-workspace-settings__theme-error">
+          <span role="alert">{t(`settings.workspace.preferences.${failure.message}`)}</span>
+          <button className="story-workspace-settings__theme-button" onClick={() => selectTheme(failure.mode)} type="button">
+            {t('settings.workspace.preferences.retry')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 function SettingsSection({
   id,
+  focusOnEntry = false,
   title,
   description,
   children,
 }: {
   id: string;
+  focusOnEntry?: boolean;
   title: string;
   description?: string;
   children: ReactNode;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!focusOnEntry) return;
+    heading.current?.scrollIntoView({ block: 'start' });
+    heading.current?.focus({ preventScroll: true });
+  }, [focusOnEntry]);
   return (
     <section aria-labelledby={`${id}-title`} className="story-workspace-settings__section" id={id}>
       <header className="story-workspace-settings__section-header">
-        <h2 id={`${id}-title`}>{title}</h2>
+        <h2 id={`${id}-title`} ref={heading} tabIndex={focusOnEntry ? -1 : undefined}>{title}</h2>
         {description ? <p>{description}</p> : null}
       </header>
       {children}
@@ -176,6 +188,7 @@ export function StoryWorkspaceSettingsPage({
   onOpenClaudeMcpDetail,
   onCloseClaudeMcpDetail,
   onNavigate,
+  onBackToApp,
   workDeckContent = null,
   onOpenShareSource,
 }: StoryWorkspaceSettingsPageProps) {
@@ -186,6 +199,10 @@ export function StoryWorkspaceSettingsPage({
     || activeSection === 'settings-plugins';
   const workTab = storyWorkspaceWorkTabForSection(activeSection);
   const canShowResourceDetail = isWorkSection && workTab === 'resources';
+  const resourceReturn = useRef<ConnectorReturn | null>(null);
+  useEffect(() => {
+    if (!canShowResourceDetail) resourceReturn.current = null;
+  }, [canShowResourceDetail]);
   const workTabs = [
     { id: 'deck' as const, label: t('settings.workspace.work.tabs.deck'), icon: FaBriefcase },
     { id: 'resources' as const, label: t('settings.workspace.work.tabs.resources'), icon: FaDatabase },
@@ -247,6 +264,7 @@ export function StoryWorkspaceSettingsPage({
 
   const workPanel = workTab === 'resources' ? (
     <ConnectorSettingsSection
+      returnTo={resourceReturn}
       focusNonce={connectorSettingsFocusNonce}
       isMobile={isMobile}
       onOpenNotionDetail={onOpenNotionDetail}
@@ -262,6 +280,7 @@ export function StoryWorkspaceSettingsPage({
   const content = canShowResourceDetail && claudeMcpDetailServerName ? (
     <SettingsSection
       id="settings-claude-mcp-detail"
+      focusOnEntry
       title="Claude MCP"
       description="查看连接身份、可用能力和 Chat 可访问的工具。"
     >
@@ -282,7 +301,7 @@ export function StoryWorkspaceSettingsPage({
         <p>{t('settings.workspace.work.description')}</p>
       </header>
       <div className="story-workspace-work__toolbar">
-        <div aria-label={t('settings.workspace.work.tabsLabel')} className="story-workspace-work__tabs" role="tablist">
+        <div aria-label={t('settings.workspace.work.tabsLabel')} className="story-workspace-work__tabs" onKeyDown={moveTabFocus} role="tablist">
           {workTabs.map(({ id, label, icon: Icon }) => (
             <button
               aria-controls={`story-workspace-work-panel-${id}`}
@@ -385,7 +404,7 @@ export function StoryWorkspaceSettingsPage({
           <button
             aria-label={t('settings.workspace.backToApp')}
             className="story-workspace-settings__back-button"
-            onClick={() => onNavigate('/story-workspace/dream')}
+            onClick={onBackToApp ?? (() => onNavigate('/story-workspace/dream'))}
             type="button"
           >
             <FaArrowLeft aria-hidden="true" />

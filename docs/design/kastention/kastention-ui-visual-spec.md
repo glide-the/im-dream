@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 首页与编辑器采用单一标题，保留旧命名和布局依据。 -->
 <!-- [Sync] 2026-11-03: Kastention产品需求目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
 <!-- [Sync] 2026-11-03: Kastention设计目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
 <!-- [Input] Kastention设计需求.pdf reference images, IM tokens, Deck CRUD, and content-version capability. -->
@@ -7,11 +8,15 @@
                          system shortcuts/cards without exposing drafts. -->
 <!-- [Sync] 2026-08-17: add Work related-Chat previews and guarded deletion states. -->
 
-# 思维模式 UI 视觉与布局规范（Deck）
+# 卡片结构 UI 视觉与布局规范（Kastention）
 
 <!-- [Sync] 2026-10-09: point current Chinese labels to the 思维模式 PRD; retain historical visual sketches. -->
 
-当前中文产品名称为“思维模式”。维护栏标题为“思维模式信息”，名称字段为“思维模式名称”，说明字段为“说明”；版本面板使用“思维模式内容版本”“当前思维模式内容”。导航、工作台页签和所有相关可访问名称按当前语言渲染，英文继续使用 Deck。当前桌面和窄屏骨架由[PRD](../../prd/kastention/kastention.md)所有，业务与状态图见[正式设计](./kastention-terminology.md)；下方旧图示保留原文。沿用原有布局，并检查中文变长后的窄屏显示。
+现行界面使用[卡片结构与 Kastention](../../prd/kastention/kastention.md#当前功能名称)。首页首行只显示一个标题、刷新与创建。用途说明与检索按原顺序显示。编辑页头的名称和版本与同一记录绑定，宽屏右侧排列提交、版本记录和关闭。窄屏将提交与历史移至下一行，关闭与名称保持同排。提交准备中使用真实进度文案。键盘方向键移动页签焦点，回车或空格确认选择。交互和返回关系见[应用适配](../multi-platform/ui-guidelines-interaction.md)。
+
+## 历史命名与布局依据
+
+2026 年 10 月的中文产品名称为“思维模式”。维护栏标题为“思维模式信息”，名称字段为“思维模式名称”，说明字段为“说明”；版本面板使用“思维模式内容版本”“当前思维模式内容”。导航、工作台页签和所有相关可访问名称按当前语言渲染，英文继续使用 Deck。当前桌面和窄屏骨架由[PRD](../../prd/kastention/kastention.md)所有，业务与状态图见[正式设计](./kastention-terminology.md)；下方旧图示保留原文。沿用原有布局，并检查中文变长后的窄屏显示。
 
 ## 1. 视觉结论
 

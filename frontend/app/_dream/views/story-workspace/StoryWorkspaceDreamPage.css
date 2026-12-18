@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Use the semantic error border and keyboard focus in the workbench. */
 /* [Input] Story Workspace Dream page state, durable run projections, and shared color tokens. */
 /* [Output] Responsive Dream editor, market-free re-entry home, searchable history, and Agent-panel presentation. */
 /* [Pos] Canonical styling for the Story Workspace Dream business page. */
@@ -52,7 +53,7 @@
 .story-workspace-dream__run-alert {
   margin: 14px 34px 0;
   padding: 14px 16px;
-  border: 1px solid var(--color-danger, #a3483f);
+  border: 1px solid var(--color-state-danger);
   border-radius: 12px;
   background: var(--dream-paper);
   color: var(--dream-ink);
@@ -1919,4 +1920,14 @@
   .story-workspace-dream-home * {
     transition-duration: 0s !important;
   }
+}
+
+.story-workspace-dream-agent-panel textarea:focus-visible,
+.story-workspace-dream-agent-dialog__composer textarea:focus-visible,
+.story-workspace-dream-tool-confirmation :is(input, select, textarea):focus-visible,
+.story-workspace-dream__editor-fields :is(input, textarea):focus-visible,
+.story-workspace-dream-reentry__search input:focus-visible,
+.story-workspace-dream-launch__form :is(select, textarea):focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
 }

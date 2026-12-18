@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: preserve session read/delete HTTP status for Calendar access revocation.
 // [Sync] 2026-11-25: recover rejected Calendar title metadata when retrying a still-open draft.
 // [Sync] 2026-11-12: preserve pre-stream HTTP error codes and retryability for Writing and historical comment turns.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
@@ -477,6 +478,11 @@ type SessionRangeOptions = {
   limit?: number;
 };
 
+async function sessionRequestError(response: Response, fallback: string) {
+  const body = await response.json().catch(() => null);
+  return Object.assign(new Error(body?.detail || fallback), { status: response.status });
+}
+
 /**
  * List sessions metadata, optionally scoped to a date range.
  */
@@ -493,8 +499,7 @@ export async function listSessions(timezone?: string, options: SessionRangeOptio
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'List sessions failed');
+    throw await sessionRequestError(response, 'List sessions failed');
   }
 
   const data = await response.json();
@@ -510,8 +515,7 @@ export async function getSession(sessionId: string): Promise<UserSession> {
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'Get session failed');
+    throw await sessionRequestError(response, 'Get session failed');
   }
 
   return normalizeUserSession(await response.json());
@@ -548,8 +552,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'Delete session failed');
+    throw await sessionRequestError(response, 'Delete session failed');
   }
 }
 

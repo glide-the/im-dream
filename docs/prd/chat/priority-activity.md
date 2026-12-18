@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 活动栏的空间和返回，补充桌面与窄屏操作。 -->
 <!-- [Sync] 2026-11-02: 现行应用称谓更新为Kastention，业务规则与来源链接保持。 -->
 <!-- [Input] 用户铃铛入口与筛选截图，现有 Chat 历史、Admin 日期任务和 Story Workspace Dream 重入合同。 -->
 <!-- [Output] 活动侧栏的产品范围、优先级展示规则、页面骨架、失败恢复和验收矩阵。 -->
@@ -286,3 +287,14 @@ E1 默认四项均勾选，勾选状态在文字右侧显示，并提供对应�
 - `activitySidebarModel` 复用 `timezone.ts` 并集中五分钟policy；`useActivitySidebarData` 独立协调公开读取，任务快照保存日期key；活动日期变化驱动原日期历史分组重新计算。
 - 历史raw offset只按消费的原批次推进；删除已消费ID后减一，在途旧批次也扣除已成功删除的ID，普通重复ID仍按原始数量消费。近期／历史／搜索删除同步。
 - `ActivitySidebarModel.test.ts` 和 `ActivitySidebar.browser.test.ts` 的12项focused技术检查通过，相关原合同10项通过，changed-files ESLint为0错误0警告；初轮与最终全仓类型检查通过，中间并行Notion文件错误保留在回执。模拟接口截图与功能检查不等于真实业务／模型验收。原Dream landing hook、App、后台服务及数据库没有本轮改动。
+
+## 活动栏的空间和返回（v3.1）
+
+```text
+桌面　铃铛 → 标题、历史检索、刷新、关闭 → 优先级与日期记录共用纵滚 → 任务详情
+窄屏　铃铛 → 安全区内全宽活动 → 显示菜单或任务详情 → 关闭回原入口
+```
+
+对话区实际宽度不足时切换原窄屏层。页头操作保留，正文使用轻分隔，菜单可在可用高度内纵滚。关闭时恢复原焦点，进入指定会话时由目标页接管。筛选、去重与分页条件保持。
+
+[交互关系与验收条件](../../design/multi-platform/ui-guidelines-interaction.md)

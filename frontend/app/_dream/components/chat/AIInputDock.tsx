@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: give attachment choices a full composer row and announce upload failures without moving the draft.
 // [Sync] 2026-11-26: block sending during input reconciliation while keeping the draft editable.
 // [Sync] 2026-11-19: private media and download elements consume Bearer-fetched bytes.
 import { AuthenticatedImage } from './AuthenticatedResource';
@@ -202,7 +203,7 @@ export default function AIInputDock({
     if (!addMenuOpen) return;
     addMenuRef.current?.querySelector<HTMLButtonElement>('[data-add-option]')?.focus();
     const dismiss = (event: globalThis.PointerEvent) => {
-      if (event.target instanceof Node && !addMenuRef.current?.contains(event.target)) setAddMenuOpen(false);
+      if (event.target instanceof Node && !addMenuRef.current?.contains(event.target) && !addButtonRef.current?.contains(event.target)) setAddMenuOpen(false);
     };
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
@@ -214,6 +215,14 @@ export default function AIInputDock({
     setQuery(prefill ?? '');
     skills.resetDismissal();
   }, [prefill, prefillNonce]);
+
+  const dismissAttachmentOptions = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || !addMenuOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setAddMenuOpen(false);
+    addButtonRef.current?.focus();
+  };
 
   const contextPercent = contextUsagePercentage(contextUsage);
 
@@ -461,11 +470,11 @@ export default function AIInputDock({
       style={{
         width: '100%',
         minWidth: 0,
-        padding: '0.85rem 1rem',
-        borderRadius: '1.25rem',
+        padding: mode === 'full' ? '1rem 1.125rem' : '0.85rem 1rem',
+        borderRadius: mode === 'full' ? '1rem' : '1.25rem',
         border: `1px solid ${isDragOver ? 'var(--color-action-link)' : 'var(--color-border-paper)'}`,
         background: isDragOver ? 'color-mix(in srgb, var(--color-action-link) 6%, var(--color-bg-paper))' : 'var(--color-bg-paper)',
-        boxShadow: '0 2px 8px var(--color-shadow-soft)',
+        boxShadow: mode === 'full' ? 'none' : '0 2px 8px var(--color-shadow-soft)',
         boxSizing: 'border-box',
         transition: 'border-color 0.18s ease, background 0.18s ease',
       }}
@@ -482,7 +491,9 @@ export default function AIInputDock({
 
       {(uploadError || uploadHookError) ? (
         <div
+          role="alert"
           style={{
+            overflowWrap: 'anywhere',
             marginBottom: '0.75rem',
             borderRadius: '0.65rem',
             padding: '0.6rem 0.8rem',
@@ -533,6 +544,7 @@ export default function AIInputDock({
                 ) : null}
                 <button
                   type="button"
+                  className="ai-input-dock__remove-file"
                   onClick={() => deleteFile(file.id)}
                   disabled={file.isUploading}
                   aria-label={t('chat.inputDock.deleteFileAria', { name: file.name })}
@@ -653,51 +665,47 @@ export default function AIInputDock({
         </div>
       ) : null}
 
-      <div className="ai-input-dock__action-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.65rem' }}>
-        <div className="ai-input-dock__leading-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-          <div ref={addMenuRef} className="ai-input-dock__add-actions" onKeyDown={event => {
-            if (event.key === 'Escape' && addMenuOpen) {
-              event.preventDefault();
-              setAddMenuOpen(false);
-              addButtonRef.current?.focus();
-            }
-          }}>
-          <button
-            ref={addButtonRef}
-            className="ai-input-dock__attachment-button"
-            type="button"
-            aria-label={t('chat.inputDock.addAttachmentAria')}
-            aria-expanded={addMenuOpen}
-            aria-controls={addMenuOpen ? addOptionsId : undefined}
-            onClick={() => setAddMenuOpen(current => !current)}
-            disabled={disabled}
-            style={{
-              border: '1px solid var(--color-border-paper)',
-              borderRadius: '999px',
-              padding: '0.42rem 0.85rem',
-              background: 'var(--color-bg-app)',
-              color: 'var(--color-text-secondary)',
-              cursor: disabled ? 'not-allowed' : 'pointer',
-              fontSize: '0.8rem',
-              transition: 'background 0.15s ease, color 0.15s ease',
-            }}
-          >
-            <span aria-hidden="true" style={{fontSize:'1.35rem',lineHeight:1}}>+</span>
-          </button>
-          {addMenuOpen ? (
-            <div id={addOptionsId} className="ai-input-dock__add-options" role="group" aria-label={t('chat.inputDock.addAttachmentAria')}>
-              <button type="button" data-add-option disabled={disabled} onClick={() => {
-                setAddMenuOpen(false);
-                addButtonRef.current?.focus();
-                openAttachmentDialog();
-              }}>{t('chat.inputDock.sketch.uploadFile')}</button>
-              <button type="button" data-add-option disabled={disabled} onClick={() => {
-                setAddMenuOpen(false);
-                addButtonRef.current?.focus();
-                setSketchOpen(true);
-              }}>{t('chat.inputDock.sketch.title')}</button>
-            </div>
-          ) : null}
+      {addMenuOpen ? (
+        <div ref={addMenuRef} onKeyDown={dismissAttachmentOptions} id={addOptionsId} className="ai-input-dock__add-options" role="group" aria-label={t('chat.inputDock.addAttachmentAria')}>
+          <button type="button" data-add-option disabled={disabled} onClick={() => {
+            setAddMenuOpen(false);
+            addButtonRef.current?.focus();
+            openAttachmentDialog();
+          }}>{t('chat.inputDock.sketch.uploadFile')}</button>
+          <button type="button" data-add-option disabled={disabled} onClick={() => {
+            setAddMenuOpen(false);
+            addButtonRef.current?.focus();
+            setSketchOpen(true);
+          }}>{t('chat.inputDock.sketch.title')}</button>
+        </div>
+      ) : null}
+
+      <div className="ai-input-dock__action-row">
+        <div className="ai-input-dock__leading-actions">
+          <div className="ai-input-dock__add-actions">
+            <button
+              ref={addButtonRef}
+              onKeyDown={dismissAttachmentOptions}
+              className="ai-input-dock__attachment-button"
+              type="button"
+              aria-label={t('chat.inputDock.addAttachmentAria')}
+              aria-expanded={addMenuOpen}
+              aria-controls={addMenuOpen ? addOptionsId : undefined}
+              onClick={() => setAddMenuOpen(current => !current)}
+              disabled={disabled}
+              style={{
+                border: '1px solid var(--color-border-paper)',
+                borderRadius: '999px',
+                padding: '0.42rem 0.85rem',
+                background: mode === 'full' ? 'transparent' : 'var(--color-bg-app)',
+                color: 'var(--color-text-secondary)',
+                cursor: disabled ? 'not-allowed' : 'pointer',
+                fontSize: '0.8rem',
+                transition: 'background 0.15s ease, color 0.15s ease',
+              }}
+            >
+              <span aria-hidden="true" style={{fontSize:'1.35rem',lineHeight:1}}>+</span>
+            </button>
           </div>
 
           {contextControl}

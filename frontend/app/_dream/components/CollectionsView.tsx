@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: open historical pictures from keyboard buttons in the shared accessible dialog.
 // [Sync] 2026-10-29: share original Timeline data state with native; preserve Web DOM, virtual scroll and focus restoration.
 // [Sync] 2026-10-14: add task-created recap entries with the original timeline card, spacing and load control.
 // [Input] Persisted Writing sessions, historical daily pictures, Voice metadata, and the selected timezone.
@@ -8,7 +9,8 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type {Commentor} from '../engine/EditorEngine';
+import Modal from './chat/Modal';
+import './CollectionsView.css';
 import type {VoiceConfig} from '../api/voiceApi';
 import { ReflectionBlogPage } from './AnalysisView';
 import { type AnalysisReport } from './reflectionHistory';
@@ -103,7 +105,8 @@ function TimelineCard({
   onOpenReport,
 }: TimelineCardProps) {
   const cardCursor = report || dayData?.picture ? 'pointer' : 'default';
-  const CardTag = report ? 'button' : 'div';
+  const CardTag = report || dayData?.picture ? 'button' : 'div';
+  const date = formatDate(`${day.date}T12:00:00`, dateLocale);
   const textContent = textByDate.get(day.date);
   const firstLine = firstLineByDate.get(day.date);
   const commentCount = dayData?.comments?.length || 0;
@@ -129,13 +132,17 @@ function TimelineCard({
 
   return (
     <CardTag
-      type={report ? 'button' : undefined}
+      type={CardTag === 'button' ? 'button' : undefined}
+      className="timeline-card"
       data-analysis-report-id={report?.id}
-      aria-label={report ? t('analysis.history.open', { date: new Date(report.timestamp).toLocaleString(dateLocale, { timeZone: timezone }) }) : undefined}
+      aria-label={report ? t('analysis.history.open', { date: new Date(report.timestamp).toLocaleString(dateLocale, { timeZone: timezone }) })
+        : dayData?.picture ? t('timeline.openImage', { date }) : undefined}
+      aria-haspopup={!report && dayData?.picture ? 'dialog' : undefined}
       onClick={event => {
         if (report) {
           onOpenReport?.(report, event.currentTarget);
         } else if (dayData?.picture) {
+          event.currentTarget.focus({ preventScroll: true });
           onImageClick(dayData.picture);
         }
       }}
@@ -153,7 +160,7 @@ function TimelineCard({
         boxSizing: 'border-box',
         background: 'color-mix(in srgb, var(--color-bg-app) 80%, transparent)',
         borderRadius: '8px',
-        ...(report ? { border: 0, margin: 0, font: 'inherit', color: 'inherit', appearance: 'none' as const, textAlign: 'inherit' as const } : {}),
+        ...(CardTag === 'button' ? { border: 0, margin: 0, font: 'inherit', color: 'inherit', appearance: 'none' as const, textAlign: 'inherit' as const } : {}),
       }}
       onMouseEnter={e => {
         if (report || dayData?.picture) {
@@ -180,7 +187,7 @@ function TimelineCard({
           color: day.isToday ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
           marginBottom: '0.25rem'
         }}>
-          {day.isToday ? t('timeline.today') : formatDate(day.date, dateLocale)}
+          {day.isToday ? t('timeline.today') : date}
         </div>
         <div style={{
           fontSize: '12px',
@@ -269,7 +276,10 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
     if (row) scrollAnchorRef.current = { key: row.key, delta: top - index * slotHeight };
   }, [cardTopOffset, slotHeight]);
 
-  const {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,allCommentsByDate,loadingCommentsForDate,viewingImage,setViewingImage,loadAnalysisHistory,loadPastChunk,handleImageClick}=useTimeline({authenticated:isAuthenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll});
+  const {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,
+    comments, visibleComments, loadingCommentsForDate, viewingImage, closeImage, imageFailed, commentsFailed, retryImage, retryComments,
+    loadAnalysisHistory,loadPastChunk,handleImageClick}=useTimeline({authenticated:isAuthenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll});
+  useEffect(() => { if (!isVisible) closeImage(); }, [isVisible, closeImage]);
   timelineRowsRef.current = timelineRows;
 
   useLayoutEffect(() => {
@@ -369,6 +379,7 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
       ref={scrollContainerRef}
       data-testid="timeline-scroll"
       style={{
+        isolation: 'isolate',
         width: '100%',
         height: '100%',
         background: 'var(--color-bg-app)',
@@ -501,294 +512,42 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
         <div style={{ height: `${totalHeight}px` }} />
       </div>
 
-      {/* Image Lightbox Modal */}
-      {viewingImage && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'var(--color-bg-overlay)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: isMobile ? '1rem' : '3rem'
-          }}
-          onClick={() => setViewingImage(null)}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              maxWidth: '1400px',
-              width: '100%',
-              maxHeight: isMobile ? '95vh' : '90vh',
-              background: 'var(--color-bg-paper)',
-              borderRadius: '12px',
-              overflow: 'hidden',
-              boxShadow: '0 8px 32px var(--color-shadow-medium)',
-              marginTop: isMobile ? 0 : '2rem'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Main content: Image + Comments */}
-            <div style={{
-              display: 'flex',
-              flexDirection: isMobile ? 'column' : 'row',
-              flex: 1,
-              minHeight: 0,
-              overflow: 'hidden'
-            }}>
-              {/* Image on left */}
-              <div style={{
-                flex: isMobile ? '0 0 auto' : '0 0 55%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: '#000',
-                position: 'relative'
-              }}>
-                <img
-                  src={`data:image/${(viewingImage.full_base64 || viewingImage.base64)?.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${viewingImage.full_base64 || viewingImage.base64}`}
-                  alt="Generated image"
-                  style={{
-                    maxWidth: '100%',
-                    maxHeight: '100%',
-                    objectFit: 'contain'
-                  }}
-                />
-                {/* Close button */}
-                <button
-                  onClick={() => setViewingImage(null)}
-                  style={{
-                    position: 'absolute',
-                    top: '1.5rem',
-                    right: '1.5rem',
-                    background: 'var(--color-bg-surface-solid)',
-                    border: 'none',
-                    borderRadius: '50%',
-                    width: '36px',
-                    height: '36px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '22px',
-                    color: 'var(--color-text-body)',
-                    fontWeight: 'bold',
-                    transition: 'all 0.2s',
-                    boxShadow: '0 2px 8px var(--color-shadow-medium)'
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.background = 'var(--color-bg-hover)';
-                    e.currentTarget.style.transform = 'scale(1.1)';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.background = 'var(--color-bg-surface-solid)';
-                    e.currentTarget.style.transform = 'scale(1)';
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-
-              {/* Starred comments on right */}
-              <div style={{
-                flex: isMobile ? '1 1 auto' : '0 0 45%',
-                background: 'var(--color-bg-surface)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-                minWidth: 0
-              }}>
-                {/* Header */}
-                <div style={{
-                  padding: isMobile ? '1rem 1.25rem 0.75rem' : '2rem 2rem 1rem',
-                  borderBottom: '1px solid var(--color-border-paper)',
-                  flexShrink: 0
-                }}>
-                  <div style={{
-                    fontSize: '13px',
-                    color: 'var(--color-text-muted)',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.1em'
-                  }}>
-                    Starred Comments
-                  </div>
-                </div>
-
-                {/* Comments list - scrollable */}
-                <div style={{
-                  flex: 1,
-                  overflowY: 'auto',
-                  overflowX: 'hidden',
-                  padding: isMobile ? '1rem 1.25rem' : '1.5rem 2rem',
-                  minWidth: 0,
-                  width: '100%',
-                  boxSizing: 'border-box'
-                }}>
-                  {(() => {
-                    const imageDate = viewingImage.date;
-
-                    if (loadingCommentsForDate === imageDate) {
-                      return (
-                        <div style={{
-                          textAlign: 'center',
-                          color: 'var(--color-text-muted)',
-                          fontSize: '14px',
-                          fontStyle: 'italic',
-                          padding: '2rem 1rem'
-                        }}>
-                          Loading comments...
-                        </div>
-                      );
-                    }
-
-                    const allCommentsForDate = allCommentsByDate.get(imageDate) || [];
-
-                    let commentsToDisplay: Commentor[] = [];
-
-                    const starredForDate = allCommentsForDate.filter(c => c.feedback === 'star');
-                    if (starredForDate.length > 0) {
-                      commentsToDisplay = starredForDate;
-                    } else {
-                      const chattedComments = allCommentsForDate.filter(c => c.chatHistory && c.chatHistory.length > 0);
-                      if (chattedComments.length > 0) {
-                        const mostRecentChatted = chattedComments.sort((a, b) =>
-                          (b.appliedAt || b.computedAt) - (a.appliedAt || a.computedAt)
-                        )[0];
-                        commentsToDisplay = [mostRecentChatted];
-                      } else {
-                        if (allCommentsForDate.length > 0) {
-                          const lastComment = allCommentsForDate.sort((a, b) =>
-                            (b.appliedAt || b.computedAt) - (a.appliedAt || a.computedAt)
-                          )[0];
-                          commentsToDisplay = [lastComment];
-                        }
-                      }
-                    }
-
-                    if (commentsToDisplay.length === 0) {
-                      return (
-                        <div style={{
-                          textAlign: 'center',
-                          color: 'var(--color-text-muted)',
-                          fontSize: '14px',
-                          fontStyle: 'italic',
-                          padding: '2rem 1rem'
-                        }}>
-                          No comments for this day
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '1rem',
-                        minWidth: 0
-                      }}>
-                        {commentsToDisplay.map((comment) => (
-                          <div
-                            key={comment.id}
-                            style={{
-                              background: 'var(--color-bg-surface-solid)',
-                              border: '1px solid var(--color-border-paper)',
-                              borderRadius: '8px',
-                              padding: '1rem',
-                              transition: 'all 0.2s',
-                              minWidth: 0
-                            }}
-                          >
-                            <div style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '0.5rem',
-                              marginBottom: '0.75rem',
-                              minWidth: 0
-                            }}>
-                              <span style={{ fontSize: '18px', flexShrink: 0 }}>{getIconForVoice(comment.icon)}</span>
-                              <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--color-text-body)', flexShrink: 0 }}>{voiceConfigs[comment.voice]?.name || comment.voice}</span>
-                              {comment.feedback === 'star' && (
-                                <span style={{ fontSize: '14px', marginLeft: 'auto', flexShrink: 0 }}>⭐</span>
-                              )}
-                              {comment.chatHistory && comment.chatHistory.length > 0 && (
-                                <span style={{ fontSize: '14px', marginLeft: comment.feedback === 'star' ? '0.5rem' : 'auto', flexShrink: 0 }}>💬</span>
-                              )}
-                            </div>
-                            <div style={{
-                              fontSize: '12px',
-                              fontStyle: 'italic',
-                              color: 'var(--color-text-muted)',
-                              marginBottom: '0.75rem',
-                              paddingLeft: '1.5rem',
-                              borderLeft: '2px solid var(--color-border-paper)',
-                              wordBreak: 'break-word',
-                              overflowWrap: 'anywhere',
-                              minWidth: 0
-                            }}>
-                              "{extractCompleteSentence(comment.textSnapshot || '', comment.phrase)}"
-                            </div>
-                            <div style={{
-                              fontSize: '13px',
-                              color: 'var(--color-text-secondary)',
-                              lineHeight: '1.7',
-                              paddingLeft: '0.5rem',
-                              wordBreak: 'break-word',
-                              overflowWrap: 'anywhere',
-                              whiteSpace: 'pre-wrap',
-                              minWidth: 0
-                            }}>
-                              {comment.comment}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
+      {viewingImage && isVisible && (
+        <Modal open title={formatDate(`${viewingImage.date}T12:00:00`, dateLocale)}
+          closeLabel={t('chat.history.close')} onClose={closeImage} surfaceClassName="timeline-picture">
+          <div className="timeline-picture__reader" tabIndex={0} role="region" aria-label={t('timeline.starredComments')}>
+            <div className="timeline-picture__image">
+              <img
+                src={`data:image/${(viewingImage.full_base64 || viewingImage.base64).startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${viewingImage.full_base64 || viewingImage.base64}`}
+                alt={viewingImage.prompt}
+              />
+              {imageFailed && <div role="alert">{t('timeline.imageFailed')}
+                <button type="button" onClick={retryImage}>{t('analysis.history.retry')}</button>
+              </div>}
             </div>
-
-            {/* Bottom metadata bar */}
-            <div style={{
-              borderTop: '1px solid var(--color-border-paper)',
-              background: 'var(--color-bg-app)',
-              padding: isMobile ? '0.75rem 1.25rem' : '1rem 2rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexShrink: 0
-            }}>
-              <div style={{
-                fontSize: '13px',
-                color: 'var(--color-text-secondary)'
-              }}>
-                {new Date(viewingImage.date).toLocaleDateString(dateLocale, {
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric'
-                })}
-              </div>
-              <div style={{
-                fontSize: '13px',
-                color: 'var(--color-text-secondary)'
-              }}>
-                {(() => {
-                  const commentCount =
-                    (allCommentsByDate.get(viewingImage.date)?.length)
-                    ?? (timelineByDate.get(viewingImage.date)?.comments?.length || 0);
-                  return t('timeline.entryCount', { count: commentCount });
-                })()}
-              </div>
-            </div>
+            <section className="timeline-picture__comments">
+              <h3>{t('timeline.starredComments')}</h3>
+              {loadingCommentsForDate === viewingImage.date ? <p role="status">{t('timeline.loadingComments')}</p>
+                : commentsFailed ? <div role="alert">{t('timeline.commentsFailed')}
+                  <button type="button" onClick={retryComments}>{t('analysis.history.retry')}</button>
+                </div>
+                : <>
+                  <small>{t('timeline.entryCount', { count: comments.length })}</small>
+                  {!visibleComments.length && <p>{t('timeline.emptyComments')}</p>}
+                  {visibleComments.map(comment => (
+                    <article key={comment.id}>
+                      <strong>{getIconForVoice(comment.icon)} {voiceConfigs[comment.voice]?.name || comment.voice}
+                        {comment.feedback === 'star' && ' ⭐'}
+                        {!!comment.chatHistory?.length && ' 💬'}
+                      </strong>
+                      <blockquote>{extractCompleteSentence(comment.textSnapshot || '', comment.phrase)}</blockquote>
+                      <div>{comment.comment}</div>
+                    </article>
+                  ))}
+                </>}
+            </section>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

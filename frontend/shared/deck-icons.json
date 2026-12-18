@@ -118,10 +118,10 @@
     }
   },
   "colors": {
-    "blue": "color-action-link",
+    "blue": "color-voice-blue",
     "purple": "color-voice-purple",
     "pink": "color-voice-pink",
     "green": "color-voice-green",
-    "yellow": "color-state-warning"
+    "yellow": "color-accent-ochre"
   }
 }

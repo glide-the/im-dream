@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: check the compact dated header and original source target alongside the shared detail handle.
 // [Sync] 2026-11-01: verify native detail PanResponder snapping/cancel, independent scroll and task preservation.
 // [Sync] 2026-11-02: cover account-timezone aggregates, late preference reads and preserved task observation; execution pending after validation pause.
 // [Sync] 2026-11-02: cover completed-task metadata failure and recovery through the existing save retry; execution remains pending.
@@ -262,6 +263,10 @@ test('native saved report detail handle drags and snaps without taking over cont
   const fixture = await installReflectionFixtures(page, {seedReport: true});
   fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for native reading. '.repeat(120);
   await open(page); await page.getByRole('button', {name: /Open analysis created/}).first().click();
+  await expect(page.getByRole('heading',{name:/Analysis report · .*2026/})).toBeVisible();
+  const back = page.getByRole('button',{name:'← Past Reflections',exact:true});
+  await expect(back).toBeVisible();
+  expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByRole('tab', {name: 'Recurring Themes', exact: true}).click();
   await page.getByRole('button', {name: 'Repeated concern', exact: true}).click();
   const handle = page.getByLabel('Resize reflection details', {exact: true});

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: isolate image and comment retries and discard results after switching or closing the viewer.
 // [Input] Original Timeline session/picture/history reads and concrete platform storage/scroll callbacks.
 // [Output] One date range, report cursor, image and comment state shared by Web/native.
 // [Pos] State extracted from CollectionsView; each platform retains its own scroll container and controls.
@@ -25,9 +26,17 @@ export default function useTimeline(options:Options){
   const [textByDate, setTextByDate] = useState<Map<string, string>>(new Map());
   const [firstLineByDate, setFirstLineByDate] = useState<Map<string, string>>(new Map());
   const [picturesByDate, setPicturesByDate] = useState<Map<string, TimelinePicture>>(new Map());
-  const [viewingImage, setViewingImage] = useState<{ base64: string; full_base64?: string; prompt: string; date: string; } | null>(null);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [viewingImage, setViewingImage] = useState<TimelinePicture | null>(null);
   const [loadingCommentsForDate, setLoadingCommentsForDate] = useState<string | null>(null);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [commentsFailed, setCommentsFailed] = useState(false);
+  const imageRequest = useRef(0);
+  const closeImage = useCallback(() => {
+    imageRequest.current++;
+    setViewingImage(null);
+    setLoadingCommentsForDate(null);
+  }, []);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [loadingPast, setLoadingPast] = useState(false);
   const [hasMorePast, setHasMorePast] = useState(true);
   const loadedRangesRef = useRef<Set<string>>(new Set());
@@ -145,6 +154,7 @@ export default function useTimeline(options:Options){
     setTextByDate(new Map());
     setFirstLineByDate(new Map());
     setPicturesByDate(new Map());
+    closeImage();
     loadedRangesRef.current.clear();
 
     const run = async () => {
@@ -279,6 +289,8 @@ export default function useTimeline(options:Options){
   }, [days, analysisReports, timezone]);
   // @@@ Reload comments for a specific date from backend
   const reloadCommentsForDate = async (dateStr: string) => {
+    const request = imageRequest.current;
+    setCommentsFailed(false);
     setLoadingCommentsForDate(dateStr);
 
     try {
@@ -295,6 +307,7 @@ export default function useTimeline(options:Options){
         }
 
         const batch = await getSessionsBatch(sessionsForDate.map(s => s.id), transport);
+        if (request !== imageRequest.current) return;
         const commentsForDate: Commentor[] = [];
 
         batch.forEach((session) => {
@@ -316,21 +329,20 @@ export default function useTimeline(options:Options){
           return next;
         });
       }
-    } catch (error) {
-      console.error('Failed to reload comments for date:', error);
+    } catch {
+      if (request === imageRequest.current) setCommentsFailed(true);
     } finally {
-      setLoadingCommentsForDate(null);
+      if (request === imageRequest.current) setLoadingCommentsForDate(null);
     }
   };
 
-  const handleImageClick = async (picture: TimelinePicture) => {
-    const stored = picturesByDate.get(picture.date) || picture;
-    setViewingImage({ ...stored });
-
+  const loadFullImage = async (stored: TimelinePicture) => {
+    const request = imageRequest.current;
+    setImageFailed(false);
     if (!stored.full_base64 && isAuthenticated) {
       try {
         const fullImage = await getDailyPictureFull(stored.date, transport);
-
+        if (request !== imageRequest.current) return;
         const updatedPicture = { ...stored, full_base64: fullImage };
         setViewingImage(updatedPicture);
 
@@ -339,14 +351,27 @@ export default function useTimeline(options:Options){
           next.set(stored.date, updatedPicture);
           return next;
         });
-      } catch (error) {
-        console.error('Failed to load full image:', error);
+      } catch {
+        if (request === imageRequest.current) setImageFailed(true);
       }
     }
-
-    await reloadCommentsForDate(stored.date);
+  };
+  const handleImageClick = (picture: TimelinePicture) => {
+    imageRequest.current++;
+    const stored = picturesByDate.get(picture.date) || picture;
+    setViewingImage(stored);
+    void loadFullImage(stored);
+    void reloadCommentsForDate(stored.date);
   };
 
 
- return {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,allCommentsByDate,loadingCommentsForDate,viewingImage,setViewingImage,loadAnalysisHistory,loadPastChunk,handleImageClick};
+  const comments = viewingImage ? allCommentsByDate.get(viewingImage.date) ?? [] : [];
+  const starred = comments.filter(comment => comment.feedback === 'star');
+  const chatted = comments.filter(comment => comment.chatHistory?.length);
+  const visibleComments = starred.length ? starred : [...(chatted.length ? chatted : comments)]
+    .sort((a,b) => (b.appliedAt || b.computedAt) - (a.appliedAt || a.computedAt)).slice(0, 1);
+ return {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,allCommentsByDate,comments,visibleComments,loadingCommentsForDate,viewingImage,closeImage,loadAnalysisHistory,loadPastChunk,handleImageClick,
+   imageFailed, commentsFailed,
+   retryImage: () => viewingImage && loadFullImage(viewingImage),
+   retryComments: () => viewingImage && reloadCommentsForDate(viewingImage.date)};
 }

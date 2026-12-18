@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: check preview-only Escape, focus return and locked confirmation during the original v1 commit.
+// [Sync] 2026-12-18: Assert the Deck source return, keyboard-only Work activation and original Dream preview route.
 // [Sync] 2026-11-25: verify direct Kastention entry and preview with a restored Web Bearer session.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Sync] 2026-11-19: verify the catalog is visible while one shared background repair is pending.
@@ -332,6 +334,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   const versionWrites: Array<Record<string, unknown>> = [];
   const contentPreviewWrites: Array<Record<string, unknown>> = [];
   const contentCommitWrites: Array<Record<string, unknown>> = [];
+  let holdCommit: Promise<void> | undefined;
   const screenplayContentVersions = [
     { version: 2, base_version: 1, source_draft_revision: 5, description: '调整 Agents', content_hash: `sha256:${'b'.repeat(64)}`, created_by: 207, created_at: '2026-08-15T10:00:00Z', runtime_plugin_version: '1.0.1' },
     { version: 1, base_version: null, source_draft_revision: 2, description: '首次提交', content_hash: `sha256:${'a'.repeat(64)}`, created_by: 207, created_at: '2026-08-14T10:00:00Z', runtime_plugin_version: '1.0.1' },
@@ -669,6 +672,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     if (pathname === `/api/decks/${createdDeck.id}/versions` && request.method() === 'POST') {
       const body = request.postDataJSON() as Record<string, unknown>;
       contentCommitWrites.push(body);
+      if (holdCommit) await holdCommit;
       const target = (createdDeckState.deck_version ?? 0) + 1;
       const summary = {
         version: target,
@@ -1050,6 +1054,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   const screenplayLaunchCard = deckLauncher.locator(
     `.deck-manager-launch-card[data-deck-home-id="${screenplayDeck.id}"]`,
   );
+  await expect(screenplayLaunchCard).toHaveAccessibleName(`Open ${screenplayDeck.name}`);
   await screenplayLaunchCard.click();
   const screenplayPreview = page.locator(`[data-deck-preview-id="${screenplayDeck.id}"]`);
   const screenplayExample = screenplayPreview.locator('.deck-manager-preview__example').first();
@@ -1110,6 +1115,10 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   });
   await page.setViewportSize({ width: 1200, height: 760 });
 
+  await page.evaluate(() => {
+    history.replaceState(history.state, '', location.pathname + '?draft=fixture&token=fixture&agent=fixture');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
   await deckLauncher.getByRole('button', { name: /Open Kastention settings|打开卡片结构设置/ }).click();
   await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/settings/work`);
   let settingsNavigation = page.getByRole('navigation', { name: 'Settings categories navigation' });
@@ -1125,6 +1134,8 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await settingsNavigation.getByRole('button', { name: 'General', exact: true }).click();
   await page.getByRole('button', { name: '中文 (Chinese)', exact: true }).click();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/decks`);
+  await expect(deckLauncher).toBeVisible();
   await expect(navigation.getByRole('button', { name: "卡片结构", exact: true })).toBeVisible();
   await navigation.getByRole('button', { name: "卡片结构", exact: true }).click();
   await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/decks`);
@@ -1142,14 +1153,37 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(chineseEditor.getByRole('heading', { name: "卡片结构信息", exact: true })).toBeVisible();
   await expect(chineseEditor.getByLabel("卡片结构名称", { exact: true })).toHaveValue('剧本创作团队');
   await expect(chineseEditor.getByLabel('说明', { exact: true })).toHaveValue(screenplayDeck.description);
-  await chineseEditor.getByRole('button', { name: '版本记录', exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 640 });
+  const editorTitle = chineseEditor.locator('#deck-editor-title');
+  const historyAction = chineseEditor.getByRole('button', { name: '版本记录', exact: true });
+  const submitAction = chineseEditor.getByRole('button', { name: /^提交 v\d+$/ });
+  const closeAction = chineseEditor.getByRole('button', { name: '关闭', exact: true });
+  await expect(editorTitle).toHaveText('剧本创作团队');
+  for (const item of [editorTitle, historyAction, submitAction, closeAction]) {
+    await expect(item).toBeInViewport({ ratio: 1 });
+    expect(await item.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+  expect(await chineseEditor.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  const overviewTab = chineseEditor.locator('#deck-editor-tab-overview');
+  const agentsTab = chineseEditor.locator('#deck-editor-tab-agents');
+  await overviewTab.press('ArrowRight');
+  await expect(agentsTab).toBeFocused();
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(agentsTab).toHaveAttribute('aria-selected', 'true');
+  await agentsTab.press('ArrowLeft');
+  await expect(overviewTab).toBeFocused();
+  await expect(agentsTab).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Space');
+  await expect(chineseEditor.getByLabel('卡片结构名称', { exact: true })).toHaveValue('剧本创作团队');
+  await historyAction.click();
   await expect(chineseEditor.getByText("当前卡片结构内容", { exact: true })).toBeVisible();
   await expect(chineseEditor.getByLabel("卡片结构内容版本历史", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 780 });
   expect(await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
   )).toBe(true);
-  await chineseEditor.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeAction.click();
   await expect(page.getByRole('tab', { name: "卡片结构", exact: true })).toBeVisible();
   expect(await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
@@ -1167,11 +1201,30 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(page.getByRole('tab', { name: "Kastention", exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tab', { name: 'Resource links' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Plugins' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Resource links' }).click();
+  const kastentionTab = page.getByRole('tab', { name: 'Kastention', exact: true });
+  const resourcesTab = page.getByRole('tab', { name: 'Resource links', exact: true });
+  const pluginsTab = page.getByRole('tab', { name: 'Plugins', exact: true });
+  await kastentionTab.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(pluginsTab).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(kastentionTab).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(pluginsTab).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(kastentionTab).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(resourcesTab).toBeFocused();
+  await expect(kastentionTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/settings/work`);
+  await page.keyboard.press('Enter');
   await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/settings/work?tab=resources`);
   await expect(page.getByRole('tabpanel', { name: 'Resource links' })).toBeVisible();
   await expect(page.getByLabel('资源链接设置')).toBeVisible();
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await resourcesTab.press('ArrowRight');
+  await expect(pluginsTab).toBeFocused();
+  await expect(page.getByRole('tabpanel', { name: 'Resource links' })).toBeVisible();
+  await page.keyboard.press('Space');
   await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/settings/work?tab=plugins`);
   await expect(page.getByRole('tabpanel', { name: 'Plugins' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Claude Code Plugins', exact: true })).toBeVisible();
@@ -1339,7 +1392,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(detailsDialog.getByText(/Workflow|工作流/)).toHaveCount(0);
   expect(defaultReconcileCalls).toBeGreaterThanOrEqual(1);
   expect(screenplaySelectedInstallationIds).toEqual([dramaInstallation.id]);
-  await detailsDialog.getByRole('button', { name: 'Close' }).click();
+  await detailsDialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.getByRole('button', { name: /^Create$|^创建$/ }).click();
   const createMenu = page.getByRole('menu');
@@ -1422,12 +1475,49 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   });
   await firstCommitDialog.getByRole('button', { name: '取消' }).click();
   expect(contentCommitWrites).toHaveLength(0);
-  await createDialog.getByRole('button', { name: /提交 v1/ }).click();
+  const submitV1 = createDialog.getByRole('button', { name: /提交 v1/ });
+  await expect(firstCommitDialog).toHaveCount(0);
+  await expect(submitV1).toBeFocused();
+
+  const historyTrigger = createDialog.getByRole('button', { name: '版本记录', exact: true });
+  await historyTrigger.click();
+  await submitV1.click();
+  const previewClose = firstCommitDialog.getByRole('button', { name: '关闭提交版本弹窗' });
+  await expect(previewClose).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(firstCommitDialog.getByRole('button', { name: '确认提交 v1' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(previewClose).toBeFocused();
+  await firstCommitDialog.getByPlaceholder('说明这次修改的目的').fill('本次仅预览');
+  await page.keyboard.press('Escape');
+  await expect(firstCommitDialog).toHaveCount(0);
+  await expect(submitV1).toBeFocused();
+  await expect(historyTrigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(createDialog.getByLabel('Agent Name')).toHaveValue('雨夜连续性 Agent');
+  expect(contentCommitWrites).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await expect(historyTrigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(historyTrigger).toBeFocused();
+  await submitV1.click();
   const confirmedFirstCommit = page.getByRole('dialog', { name: /提交 .* 为 v1/ });
   await confirmedFirstCommit.getByPlaceholder('说明这次修改的目的').fill('首次完整配置');
-  await confirmedFirstCommit.getByRole('button', { name: '确认提交 v1' }).click();
+  let releaseCommit!: () => void;
+  holdCommit = new Promise<void>(resolve => { releaseCommit = resolve; });
+  try {
+    await confirmedFirstCommit.getByRole('button', { name: '确认提交 v1' }).click();
+    await expect.poll(() => contentCommitWrites).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await expect(confirmedFirstCommit).toBeVisible();
+    await expect(confirmedFirstCommit.getByRole('button', { name: '取消' })).toBeDisabled();
+    await expect(confirmedFirstCommit.getByPlaceholder('说明这次修改的目的')).toBeFocused();
+  } finally {
+    releaseCommit();
+    holdCommit = undefined;
+  }
+  await expect(confirmedFirstCommit).toHaveCount(0);
   await expect.poll(() => contentCommitWrites).toHaveLength(1);
   await expect(createDialog.getByText(/内容版本 v1/)).toBeVisible();
+  await expect(historyTrigger).toBeFocused();
 
   await createDialog.getByRole('button', { name: '在 Chat 中使用 →' }).click();
   await expect(page).toHaveURL(new RegExp('/story-workspace/chat\\?deck=created-screenplay-deck&agent=created-screenplay-agent'));
@@ -1464,7 +1554,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await secondCommitDialog.getByRole('button', { name: '确认提交 v2' }).click();
   await expect.poll(() => contentCommitWrites).toHaveLength(2);
   await expect(editDialog.getByText(/内容版本 v2/)).toBeVisible();
-  await editDialog.getByRole('button', { name: 'Close' }).click();
+  await editDialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   await createdCreatorCard.getByRole('switch').click();
   await expect.poll(() => createdDeckState.enabled).toBe(false);
@@ -1554,7 +1644,10 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     expected_binding_revision: 1,
     apply_to: 'next_run',
   }]);
-  expect(contentPreviewWrites).toHaveLength(3);
+  // Cancel, Escape and confirm review the same v1 draft, followed by one v2 review.
+  expect(contentPreviewWrites).toHaveLength(4);
+  expect(contentPreviewWrites[1]).toEqual(contentPreviewWrites[0]);
+  expect(contentPreviewWrites[2]).toEqual(contentPreviewWrites[0]);
   expect(contentCommitWrites).toEqual([
     expect.objectContaining({ expected_base_version: null, description: '首次完整配置' }),
     expect.objectContaining({ expected_base_version: 1, description: '调整说明' }),

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Check the published launch row and dirty-draft removal separately from management edit controls.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Production Native Deck manager/editor, original APIs/hooks and public-shape HTTP fixtures.
 // [Output] Create/blur-save/Agent/plugin/version/named-confirmation/recovery and narrow-page contracts.
@@ -161,9 +162,14 @@ test('native related-history close rejects a late response from the old Deck',as
 
 
 test('native preview remains on the selected Deck after an edit makes it a dirty draft',async({page})=>{
-  await page.getByRole('button',{name:'Edit Published Notes',exact:true}).click();await expect(page.getByTestId('native-deck-preview')).toBeVisible();
+  const launch = page.getByTestId('native-deck-card-notes');
+  await expect(launch).toHaveAccessibleName('Open Published Notes');
+  await launch.click();await expect(page.getByTestId('native-deck-preview')).toBeVisible();
   await page.getByRole('button',{name:'Edit',exact:true}).click();await expect(page.getByRole('textbox',{name:'Description',exact:true})).toHaveValue('Original notes');
   await page.getByRole('textbox',{name:'Description',exact:true}).fill('Keep this selected Deck open');await page.getByRole('heading',{name:"Kastention information",exact:true}).click();await expect(page.getByRole('button',{name:'提交 v2',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Close',exact:true}).click();await expect(page.getByTestId('native-deck-preview')).toBeVisible();await expect(page.getByText('Published Notes',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:/Back to Kastention/}).click();await expect(page.getByTestId('native-deck-home')).toBeVisible();await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:/Back to Kastention/}).click();await expect(page.getByTestId('native-deck-home')).toBeVisible();
+  await expect(launch).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Open Published Notes',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toHaveCount(0);
 });

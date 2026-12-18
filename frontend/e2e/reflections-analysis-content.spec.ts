@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover timeline keyboard return and overflow-safe report switching without extra analysis writes.
 // [Sync] 2026-11-01: verify touch-only detail resizing, snapping/cancel, scrolling and original desktop height.
 // [Sync] 2026-11-02: unknown-submission feedback names the unconfirmed outcome while preserving explicit same-key recovery.
 // [Sync] 2026-11-26: verify a process restart recovers the original active task from persisted events.
@@ -264,7 +265,9 @@ test('reconnects an existing active task after reload without creating a new tas
   // A recovered task with terminal results opens its existing report after the
   // resume stream settles; assert that visible consumer rather than the
   // dashboard heading that only exists before recovery completes.
-  await expect(page.getByRole('button', { name: '← Past Reflections' })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Past Reflections', exact: true });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText('←Past Reflections');
   await expect(page.getByText('Repeated concern', { exact: true })).toBeVisible();
   expect(fixture.createRequests).toEqual([]);
   expect(fixture.startRequests).toEqual([]);
@@ -280,7 +283,9 @@ test('restarts the original Reflections task when Dream has lost its worker', as
     }
   });
   await page.goto(`${WEB_BASE}/story-workspace/analysis`);
-  await expect(page.getByRole('button', { name: '← Past Reflections' })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Past Reflections', exact: true });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText('←Past Reflections');
   await expect(page.getByText('Repeated concern', { exact: true })).toBeVisible();
   expect(fixture.createRequests).toEqual([]);
   expect(fixture.startRequests).toEqual([TASK_ID]);
@@ -691,18 +696,41 @@ test('timeline diary and historical picture still open beside an analysis report
       first_line: 'Original diary remains visible', created_at: `${pictureDate}T07:00:00Z`, updated_at: `${pictureDate}T07:00:00Z` }] } });
   });
   await page.route('**/api/pictures/range*', route => route.fulfill({ json: { pictures: [{ date: pictureDate, base64: png, prompt: 'Historical picture' }] } }));
-  await page.route(`**/api/pictures/${pictureDate}/full`, route => route.fulfill({ json: { image_base64: png } }));
+  let releaseFull!: () => void;
+  const delayedImage = new Promise<void>(resolve => { releaseFull = resolve; });
+  let imageReads = 0;
+  await page.route(`**/api/pictures/${pictureDate}/full`, async route => {
+    if (++imageReads === 1) await delayedImage;
+    await route.fulfill({ json: { image_base64: png } });
+  });
   await page.route('**/api/sessions/batch', route => route.fulfill({ json: { sessions: [{ id: 'note_existing_qa',
     editor_state: { cells: [], commentors: [] }, created_at: `${pictureDate}T07:00:00Z`, updated_at: `${pictureDate}T07:00:00Z` }] } }));
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`${WEB_BASE}/story-workspace/timeline`);
   await expect(page.getByText('Original diary remains visible', { exact: true })).toBeVisible();
-  await page.getByRole('img', { name: 'Historical picture', exact: true }).click();
-  await expect(page.getByText('Starred Comments', { exact: true })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Generated image' })).toBeVisible();
-  await expect(page.getByText('No comments for this day', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '×', exact: true }).click();
-  await expect(page.getByText('Starred Comments', { exact: true })).toHaveCount(0);
+  const imageButton = page.getByRole('button', {name:/^View image for .*13.*2026/});
+  await imageButton.press('Enter');
+  const viewer = page.getByRole('dialog', {name:/13.*2026/});
+  const close = viewer.getByRole('button', {name:'Close', exact:true});
+  await expect(close).toBeFocused();
+  await expect(viewer.getByRole('heading', {name:'Starred comments'})).toBeVisible();
+  await expect(viewer.getByRole('img', {name:'Historical picture'})).toBeVisible();
+  await expect(viewer.getByText('No starred comments yet.', {exact:true})).toBeVisible();
+  await expect.poll(() => imageReads).toBe(1);
+  await close.press('Tab');
+  await expect(viewer.getByRole('region')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(imageButton).toBeFocused();
+  const finished = page.waitForResponse(`**/api/pictures/${pictureDate}/full`);
+  releaseFull();
+  await (await finished).finished();
+  await expect(viewer).toHaveCount(0);
+  await imageButton.press('Space');
+  await expect(close).toBeFocused();
+  await expect.poll(() => imageReads).toBe(2);
+  await close.click();
+  await expect(viewer).toHaveCount(0);
+  await expect(imageButton).toBeFocused();
   const report = page.locator(`[data-analysis-report-id="${fixture.reports[0].id}"]`);
   await report.click();
   const reader = page.getByRole('region', { name: 'Analysis report' });
@@ -748,9 +776,63 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   await handle.press('ArrowDown'); await expect(handle).toHaveAttribute('aria-valuenow', '70');
   await expect(detail.locator('h2')).toHaveText('Repeated concern');
   await page.screenshot({path: testInfo.outputPath('narrow-reflection-detail-handle.png')});
-  await detail.getByRole('button', {name: '×', exact: true}).click(); await expect(handle).toHaveCount(0);
+  await detail.getByRole('button', {name: 'Close', exact: true}).click(); await expect(handle).toHaveCount(0);
+  await expect(page.getByRole('button', {name:/Repeated concern/})).toBeFocused();
   expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
   await cdp.detach();
+});
+
+test('a long report queue keeps named, reachable controls and returns to the current result', async ({page}) => {
+  const fixture = await installReflectionFixtures(page, {seedReport:true});
+  const report = fixture.reports[0].report_data;
+  const first = report.echoes[0];
+  report.echoes = Array.from({length: 20}, (_, index) => ({...first,
+    id: `60000000-0000-4000-8000-${String(index).padStart(12, '0')}`, title:`Insight ${index + 1}`}));
+  const sources = contentSummary(true, true);
+  report.analysis_content = {...sources, agent:{...sources?.agent as Record<string,unknown>,agent_name:'Long agent name '.repeat(7)}};
+  await openAnalysis(page,{width: 320, height: 640});
+  await page.locator('[data-analysis-report-id="9001"]').click();
+  const reader = page.getByRole('region',{name:'Analysis report'});
+  const header = reader.locator('.reflection-reader__header');
+  await expect(header.getByRole('heading',{name:/Analysis report · .*2026/})).toBeVisible();
+  const back = header.getByRole('button',{name:'Past Reflections',exact:true});
+  await expect(back).toBeFocused();
+  expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(header).toHaveCSS('box-shadow','none');
+  await expect(header).toHaveCSS('backdrop-filter','none');
+  await expect(back).toHaveCSS('border-top-width','0px');
+  const context = reader.locator('.reflection-reader__context');
+  await context.locator('summary').click();
+  await context.focus();
+  await context.press('End');
+  await expect.poll(() => context.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(context.getByRole('link',{name:'Weekly notes'})).toBeInViewport();
+  await expect(back).toBeInViewport({ratio:1});
+  await expect(reader.getByRole('button',{name:'Recurring Themes (20)'})).toHaveAttribute('aria-pressed','true');
+  await reader.getByRole('button',{name:/Insight 1$/}).first().press('Enter');
+  const previous = reader.getByRole('button',{name:'Previous result'});
+  const next = reader.getByRole('button',{name:'Next result'});
+  const detail = reader.locator('[data-reflection-detail]');
+  const current = reader.getByRole('button',{name:'Go to result 20, Insight 20',exact:true});
+  await expect(previous).toBeDisabled();
+  await current.press('Enter');
+  await expect(current).toHaveAttribute('aria-current','true');
+  await expect(current).toBeInViewport({ratio: 1});
+  const hit = await current.boundingBox();
+  expect(hit!.width).toBeGreaterThanOrEqual(24);
+  expect(hit!.height).toBeGreaterThanOrEqual(24);
+  await expect(next).toBeDisabled();
+  await expect(detail.locator('h2')).toHaveText('Insight 20');
+  await previous.press('Enter');
+  await expect(detail.locator('h2')).toHaveText('Insight 19');
+  await expect(reader.getByRole('separator')).toHaveAttribute('aria-valuenow','70');
+  expect(await reader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await detail.getByRole('button',{name:'Close'}).click();
+  await expect(reader.getByRole('button',{name:/Insight 19$/})).toBeFocused();
+  await back.click();
+  await expect(page.locator('[data-analysis-report-id="9001"]')).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
 });
 
 test('desktop report detail keeps its original fixed height and has no resize handle', async ({page}) => {

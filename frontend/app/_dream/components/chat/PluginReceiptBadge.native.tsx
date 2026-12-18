@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: reflect the current appearance and expose recoverable plugin read errors in the metadata popup.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Original bound Deck, selected Agent, plugin receipt and platform HTTP/clipboard adapters.
 // [Output] Native counterpart of the original Deck metadata popup and current Agent badge.
@@ -33,7 +34,7 @@ export function ChatAgentBadge({voice}:{voice:Pick<Voice,'name'|'icon'|'color'>}
   const colors=useInkColors(),color=deckAgentColor(voice.color,colors);
   return <View style={[styles.voiceBadge,{backgroundColor:color+'14',borderColor:color+'55'}]}>
     <DeckAgentIcon name={voice.icon || 'brain'} size={13.6} color={color}/>
-    <InkLabel numberOfLines={1} style={{fontSize:13.12,fontWeight:'600',color,flexShrink:1}}>{voice.name}</InkLabel>
+    <InkLabel numberOfLines={1} style={{fontSize:13.12,fontWeight:'600',color:colors['color-text-primary'],flexShrink:1}}>{voice.name}</InkLabel>
   </View>;
 }
 export default function PluginReceiptBadge({activeVoiceId,activeVoiceName,deck,threadId,onSelectAgent,onSessionExpired,transport=clientFetch}:Props) {
@@ -42,7 +43,7 @@ export default function PluginReceiptBadge({activeVoiceId,activeVoiceName,deck,t
   const [anchor,setAnchor]=useState<Anchor|null>(null),[foreground,setForeground]=useState(AppState.currentState==='active');
   const trigger=useRef<View>(null),expired=useRef(onSessionExpired);expired.current=onSessionExpired;
   const read=useMemo<typeof fetch>(()=>async(input,init)=>{const response=await transport(input,init);if(response.status===401)expired.current?.();return response;},[transport]);
-  const {receipt,configuredPlugins}=usePluginReceiptBadgeData({threadId,deck,transport:read,enabled:foreground,abortReads:true});
+  const {receipt,configuredPlugins,readFailed,retry}=usePluginReceiptBadgeData({threadId,deck,transport:read,enabled:foreground,abortReads:true});
   useEffect(()=>{setAnchor(null);},[threadId]);
   useEffect(()=>{const listener=AppState.addEventListener('change',state=>{setForeground(state==='active');if(state!=='active')setAnchor(null);});return()=>listener.remove();},[]);
   const plugins=receipt?.receipt?.plugins ?? receipt?.launch_manifest?.plugins ?? [],hasReceiptPlugins=plugins.length>0;
@@ -58,9 +59,9 @@ export default function PluginReceiptBadge({activeVoiceId,activeVoiceName,deck,t
   const heading=(label:string)=><InkLabel accessibilityRole="header" style={[styles.sectionLabel,muted]}>{label}</InkLabel>;
   return <View ref={trigger} collapsable={false} style={styles.root}>
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.deck.metadataTitle')} accessibilityState={{expanded:anchor!==null}}
-      onPress={open} style={[styles.trigger,{backgroundColor:anchor?'#9b7ff52e':'#9b7ff518'}]}>
+      onPress={open} style={[styles.trigger,{borderColor:colors['color-border-paper'],backgroundColor:colors[anchor?'color-bg-hover':'color-bg-surface']}]}>
       <InkLabel style={{fontSize:12.48}}>🧩</InkLabel>
-      <InkLabel numberOfLines={1} style={{fontSize:12.48,fontWeight:'600',color:'#7a63d8',flexShrink:1}}>{name ?? plugins.map(plugin=>`${plugin.package_spec.split('@')[0]} v${plugin.resolved_version ?? '?'} · ${shortDigest(plugin.artifact_digest)}`).join(' ')}</InkLabel>
+      <InkLabel numberOfLines={1} style={{fontSize:12.48,fontWeight:'600',color:colors['color-action-primary'],flexShrink:1}}>{name ?? plugins.map(plugin=>`${plugin.package_spec.split('@')[0]} v${plugin.resolved_version ?? '?'} · ${shortDigest(plugin.artifact_digest)}`).join(' ')}</InkLabel>
       {frozen?<InkLabel style={{fontSize:12}}>🔒</InkLabel>:null}
     </Pressable>
     <Modal transparent visible={anchor!==null} animationType="none" onRequestClose={close} supportedOrientations={['portrait','landscape-left','landscape-right']}>
@@ -84,18 +85,24 @@ export default function PluginReceiptBadge({activeVoiceId,activeVoiceName,deck,t
                   onPress={()=>{if(canSelect){onSelectAgent?.(voice.id);close();}}}
                   style={[styles.agent,{borderColor:current?color:color+'55',backgroundColor:color+(current?'2e':'14')}]}>
                   <DeckAgentIcon name={voice.icon || 'brain'} size={11} color={color}/><InkLabel style={[text,{fontSize:11,fontWeight:current?'700':'400',flexShrink:1}]}>{label}</InkLabel>
-                  {current?<InkLabel style={[styles.current,{backgroundColor:color,color:colors['color-text-on-action']}]}>{t('chat.deck.metadataCurrentAgent')}</InkLabel>:null}
+                  {current?<InkLabel style={[styles.current,{backgroundColor:colors['color-action-primary'],color:colors['color-text-on-action']}]}>{t('chat.deck.metadataCurrentAgent')}</InkLabel>:null}
                 </Pressable>;
               })}</View>:<InkLabel style={text}>{t('chat.deck.agentCount',{count:agentCount})}</InkLabel>}
             </View>:null}
-            <View>{heading(`${t('chat.deck.metadataPlugins')}（${hasReceiptPlugins?plugins.length:(configuredPlugins?.length ?? 0)}）`)}
+            <View>{heading(`${t('chat.deck.metadataPlugins')}（${hasReceiptPlugins?plugins.length:readFailed?'—':(configuredPlugins?.length ?? '…')}）`)}
+              {readFailed?<View>
+                <InkLabel accessibilityRole="alert" style={{color:colors['color-state-error']}}>{t('chat.deck.metadataLoadFailed')}</InkLabel>
+                <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}>
+                  <InkLabel style={{color:colors['color-action-link']}}>{t('chat.activity.retry')}</InkLabel>
+                </Pressable>
+              </View>:null}
               {hasReceiptPlugins?<View style={styles.plugins}>{plugins.map(plugin=><View key={`${plugin.package_spec}-${plugin.artifact_digest}`} style={[styles.plugin,{borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-surface']}]}>
                 <View style={styles.pluginTitle}><InkLabel style={[text,{fontWeight:'600',color:colors['color-text-primary']}]}>{plugin.package_spec}</InkLabel><InkLabel style={[text,{color:colors['color-text-secondary']}]}>{`v${plugin.resolved_version ?? '?'}`}</InkLabel></View>
                 <View style={styles.digestRow}><InkLabel selectable style={[muted,{fontSize:10,flex:1}]}>{`sha256:${shortDigest(plugin.artifact_digest)}`}</InkLabel><CopyDigestButton value={plugin.artifact_digest}/></View>
-              </View>)}</View>:configuredPlugins===null?<InkLabel style={muted}>{t('chat.deck.metadataPacking')}</InkLabel>:configuredPlugins.length===0?<InkLabel style={text}>{t('chat.deck.metadataNoPlugins')}</InkLabel>:<View style={styles.plugins}>
+              </View>)}</View>:readFailed && !configuredPlugins?.length?null:configuredPlugins===null?<InkLabel style={muted}>{t('chat.deck.metadataPacking')}</InkLabel>:configuredPlugins.length===0?<InkLabel style={text}>{t('chat.deck.metadataNoPlugins')}</InkLabel>:<View style={styles.plugins}>
                 {configuredPlugins.map(installation=><View key={installation.id} style={[styles.plugin,{borderStyle:'dashed',borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-surface']}]}>
                   <View style={styles.pluginTitle}><InkLabel style={[text,{fontWeight:'600',color:colors['color-text-primary']}]}>{installation.package_name}</InkLabel><InkLabel style={[text,{color:colors['color-text-secondary']}]}>{`v${installation.resolved_version}`}</InkLabel></View>
-                </View>)}<InkLabel style={muted}>{t('chat.deck.metadataPacking')}</InkLabel>
+                </View>)}{!readFailed?<InkLabel style={muted}>{t('chat.deck.metadataPacking')}</InkLabel>:null}
               </View>}
             </View>
           </ScrollView>
@@ -106,7 +113,8 @@ export default function PluginReceiptBadge({activeVoiceId,activeVoiceName,deck,t
 }
 const styles=StyleSheet.create({
   root:{flexShrink:1,minWidth:44,maxWidth:176},voiceBadge:{flexDirection:'row',alignItems:'center',gap:4.8,paddingHorizontal:8,paddingVertical:4.8,borderWidth:1,borderRadius:8.8,maxWidth:144,minWidth:0,flexShrink:1},
-  trigger:{minHeight:44,minWidth:44,flexDirection:'row',alignItems:'center',gap:5.6,paddingHorizontal:9.6,borderWidth:1,borderColor:'#9b7ff555',borderRadius:8.8},
+  trigger:{minHeight:44,minWidth:44,flexDirection:'row',alignItems:'center',gap:5.6,paddingHorizontal:9.6,borderWidth:1,borderRadius:8.8},
+  retry:{minHeight:44,justifyContent:'center',alignItems:'flex-start'},
   overlay:{flex:1},popup:{position:'absolute',borderWidth:1,borderRadius:10,shadowOpacity:1,shadowRadius:15,shadowOffset:{width:0,height:10}},content:{paddingVertical:12,paddingHorizontal:14},
   titleRow:{gap:4,marginBottom:10},section:{marginBottom:12},sectionLabel:{marginBottom:5,fontSize:10,fontWeight:'700',letterSpacing:.6,textTransform:'uppercase'},
   agents:{flexDirection:'row',flexWrap:'wrap',gap:5},agent:{minHeight:44,maxWidth:'100%',flexDirection:'row',alignItems:'center',gap:4,paddingVertical:2,paddingHorizontal:8,borderRadius:999,borderWidth:1},

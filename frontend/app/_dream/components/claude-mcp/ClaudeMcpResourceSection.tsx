@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Let Resources restore focus only after the authenticated service list has settled.
 // [Sync] 2026-11-13: distinguish Settings connection/auth operations from Chat Thread tool choices.
 // [Sync] 2026-11-13: connected-service cards and shared revision-aware quick enable/disable.
 // [Sync] 2026-10-29: share original MCP list state with native and retain Web markup/focus.
@@ -64,11 +65,16 @@ function actionButton(primary = false): React.CSSProperties {
 
 export default function ClaudeMcpResourceSection({
   onOpenServerDetail,
+  onDirectoryReady,
 }: {
+  onDirectoryReady?: () => void;
   onOpenServerDetail?: (serverName: string) => void;
 }) {
   const {capability,servers,operations,loading,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle}=useClaudeMcpResources();
   const serverNameInputRef=useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!loading) onDirectoryReady?.();
+  }, [loading, onDirectoryReady]);
 
   return (
     <section aria-labelledby="claude-mcp-heading" style={{ display: 'grid', gap: '0.72rem' }}>
@@ -235,6 +241,7 @@ export default function ClaudeMcpResourceSection({
                 {onOpenServerDetail ? (
                   <button
                     type="button"
+                    data-mcp-trigger={server.name}
                     aria-label={`管理与工具 ${server.name}`}
                     onClick={() => onOpenServerDetail(server.name)}
                     style={{ flex: '1 1 10rem', display: 'flex', alignItems: 'center', gap: '0.68rem', minWidth: 0, border: 'none', background: 'transparent', color: 'inherit', padding: 0, textAlign: 'left', cursor: 'pointer' }}

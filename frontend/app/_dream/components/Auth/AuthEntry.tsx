@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Bound form padding and use a readable disabled foreground.
 // [Sync] 2026-11-24: show submission feedback in the iOS login sheet and restore the retained form after cancellation.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
 // [Input] Server-projected Admin form actions, selected login/register mode and public auth feedback.
@@ -118,7 +119,7 @@ export default function AuthEntry({ mode, onSwitch }: { mode: EntryMode; onSwitc
   },[error,mode,optionsFailed,returnedFailure]);
 
   const disabled = !options || pending !== null;
-  return <div className={nativeSheet ? 'ios-account-form' : undefined} style={{ width: '100%', maxWidth: '400px', margin: '0 auto', padding: '32px', backgroundColor: 'var(--color-bg-paper)', border: '2px solid var(--color-border-paper)', borderRadius: '12px', boxShadow: '0 4px 12px var(--color-shadow-soft)', fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif" }}>
+  return <div className={nativeSheet ? 'account-entry-card ios-account-form' : 'account-entry-card'} style={{ width: '100%', maxWidth: '400px', margin: '0 auto', padding: 'clamp(16px, 6vw, 32px)', backgroundColor: 'var(--color-bg-paper)', border: '2px solid var(--color-border-paper)', borderRadius: '12px', boxShadow: '0 4px 12px var(--color-shadow-soft)', fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif" }}>
     <h2 style={{ margin: '0 0 24px', fontSize: '24px', fontWeight: 600, color: 'var(--color-text-body)', textAlign: 'center' }}>{mode === 'login' ? 'Welcome Back' : 'Create Account'}</h2>
     {(navigationError || error) && <div role="alert" style={{ padding: '12px', marginBottom: '16px', backgroundColor: 'color-mix(in srgb, var(--color-state-danger) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-state-danger) 25%, transparent)', borderRadius: '6px', fontSize: '14px', color: 'var(--color-state-danger)' }}>
       {navigationError || error}
@@ -137,7 +138,7 @@ export default function AuthEntry({ mode, onSwitch }: { mode: EntryMode; onSwitc
       {mode === 'register' && <label style={labelStyle}>Display Name (Optional)<input autoComplete="name" name="name" style={inputStyle} /></label>}
       <label style={labelStyle}>Email<input autoComplete="email" name="email" required type="email" style={inputStyle} /></label>
       <label style={{ ...labelStyle, marginBottom: '24px' }}>Password<input autoComplete={mode === 'register' ? 'new-password' : 'current-password'} minLength={mode === 'register' ? 6 : undefined} name="password" required type="password" style={inputStyle} />{mode === 'register' && <span style={{ display: 'block', marginTop: '4px', fontSize: '12px', color: 'var(--color-text-muted)' }}>At least 6 characters</span>}</label>
-      <button type="submit" disabled={disabled} aria-busy={pending === mode || undefined} style={{ width: '100%', padding: '12px', border: 'none', borderRadius: '6px', backgroundColor: options ? 'var(--color-action-link)' : 'var(--color-disabled-bg)', color: 'var(--color-text-on-action)', fontSize: '16px', fontWeight: 600, cursor: disabled ? 'default' : 'pointer', fontFamily: 'inherit' }}>
+      <button type="submit" disabled={disabled} aria-busy={pending === mode || undefined} style={{ width: '100%', padding: '12px', border: 'none', borderRadius: '6px', backgroundColor: options ? 'var(--color-action-link)' : 'var(--color-disabled-bg)', color: options ? 'var(--color-text-on-action)' : 'var(--color-text-primary)', fontSize: '16px', fontWeight: 600, cursor: disabled ? 'default' : 'pointer', fontFamily: 'inherit' }}>
         {pending === mode ? pendingLabels[mode] : mode === 'login' ? 'Login' : 'Register'}
       </button>
     </form>

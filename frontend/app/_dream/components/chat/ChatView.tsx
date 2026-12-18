@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: align the landing composer and tab panels, keep short columns scrollable and restore keyboard history actions.
+// [Sync] 2026-12-18: restore explicit sidebar close focus and bound history search to the visible viewport.
 // [Sync] 2026-11-13: bind draft tool selection to the newly created Thread before its first queued send.
 // [Sync] 2026-11-13: pass isVisible to landing and existing-Thread composers for menu dismissal and model rereads.
 // [Sync] 2026-11-13: supply original current/legacy Agent projection and selection to the combined Agent/tools composer trigger.
@@ -114,7 +116,7 @@
 // [Sync] 2026-09-29: own scheduled-task marker details as a mutually exclusive right sidebar and accept Calendar task drafts.
 // [Sync] 2026-10-07: reuse the history sidebar for the priority activity bell, independent read recovery and original navigation/delete behavior.
 import { BRAND_NAME } from '../../constants/brand';
-import { Component, useMemo, useState, useEffect, useCallback, useRef, type ReactNode, type UIEvent } from 'react';
+import { Component, useMemo, useState, useEffect, useId, useLayoutEffect, useCallback, useRef, type ReactNode, type UIEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {buildDefaultLandingQuickActions} from './chatLandingActions';
 import {formatThreadDateLabel, groupChatThreadsByDate} from './chatHistoryPresentation';
@@ -144,6 +146,7 @@ import { useActivitySidebarData } from './useActivitySidebarData';
 import {isReactNativeHost} from '../../platform/mobileHost';
 import { buildActivityRows, DEFAULT_ACTIVITY_FILTERS, type ActivityFilters, type ActivityRow } from './activitySidebarModel';
 import { useMobile } from '../../utils/mobileDetect';
+import { moveTabFocus } from '../../utils/tabKeyboard';
 import type { ScheduledTaskMarkerSnapshot } from './scheduledTaskMarkerModel';
 import { hydrateThreadPlan } from '../../hooks/useThreadPlan';
 import { hydrateThreadTodos } from '../../hooks/useThreadTodos';
@@ -156,7 +159,7 @@ import { getChatExportSnapshot } from '../../lib/chat-export-registry';
 import { IconBell, IconClock, IconFolder, IconMessageCircle, IconMoreHorizontal, IconPlus, IconSearch, IconShare, IconSparkles, IconX } from './Icons';
 import { SkeletonList } from './Skeleton';
 import type { ActiveChatVoice, ChatToolDescriptor, ToolChoice } from '../../lib/chat-schema';
-import { iconMap } from '../deckVisuals';
+import { COLORS, iconMap } from '../deckVisuals';
 import { listDecksWithVoices, type Deck } from '../../api/voiceApi';
 
 import PluginReceiptBadge from './PluginReceiptBadge';
@@ -304,6 +307,22 @@ function ChatViewContent({
 }: ChatViewContentProps) {
   const { t, i18n } = useTranslation();
   const isMobile = useMobile();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const tabsId = useId();
+  const [compactWorkspace, setCompactWorkspace] = useState(false);
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    // A 20rem activity column can coexist with a 24rem Chat column.
+    const measure = () => {
+      const width = workspace.clientWidth;
+      if (width) setCompactWorkspace(width < 44 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, []);
   const { workspaceConfigLoaded, workspaceEnabled } = useWorkspaceSession();
   const [fileSidebarOpen, setFileSidebarOpen] = useState(false);
   const [subagentSidebarOpen, setSubagentSidebarOpen] = useState(false);
@@ -342,6 +361,8 @@ function ChatViewContent({
   const activity = useActivitySidebarData(threadSidebarOpen);
   const { removeChat: removeActivityChat } = activity;
   const [activityFilters, setActivityFilters] = useState<ActivityFilters>(() => ({ ...DEFAULT_ACTIVITY_FILTERS }));
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const taskOriginRef = useRef<HTMLElement | null>(null);
   const activityBellRef = useRef<HTMLButtonElement>(null);
   const [threadHistoryError, setThreadHistoryError] = useState(false);
   const [threadHistoryMoreError, setThreadHistoryMoreError] = useState(false);
@@ -400,7 +421,7 @@ function ChatViewContent({
   const [threadSearchError, setThreadSearchError] = useState(false);
   const [isSearchingThreads, setIsSearchingThreads] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+  const [deleteFailedId, setDeleteFailedId] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   // Bump to signal ChatPanel to attach GET /threads/{id}/stream when backend is still running.
   const [reconnectStreamNonce, setReconnectStreamNonce] = useState(0);
@@ -432,7 +453,17 @@ function ChatViewContent({
     setMoreMenuOpen(false);
     setThreadSidebarOpen(true);
   }, [closeActivity, closeSideTask, threadSidebarOpen]);
+  const closeTaskDetail = useCallback(() => {
+    setScheduledTaskDetail(null);
+    const target = taskOriginRef.current;
+    taskOriginRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (target?.isConnected && target.getClientRects().length && !target.closest('[inert]')) target.focus({preventScroll: true});
+      else activityBellRef.current?.focus({preventScroll: true});
+    });
+  }, []);
   const openActivityTask = useCallback((row: ActivityRow) => {
+    taskOriginRef.current = activityBellRef.current;
     setThreadSidebarOpen(false);
     setFileSidebarOpen(false);
     setSubagentSidebarOpen(false);
@@ -440,6 +471,12 @@ function ChatViewContent({
     setScheduledTaskDetail({ taskId: row.id, snapshot: row.snapshot ?? null });
   }, [closeSideTask]);
   const openScheduledTask = useCallback((task: ScheduledTaskMarkerSnapshot) => {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const panel = trigger?.closest('[role="dialog"][id]');
+    // The marker in the activity popover becomes hidden when its detail opens.
+    taskOriginRef.current = panel
+      ? panel.parentElement?.querySelector<HTMLButtonElement>('button[aria-controls="' + CSS.escape(panel.id) + '"]') ?? null
+      : trigger?.closest<HTMLButtonElement>('.scheduled-task-marker') ?? null;
     setThreadSidebarOpen(false);
     closeSideTask();
     setFileSidebarOpen(false);
@@ -1153,10 +1190,20 @@ function ChatViewContent({
   const handleDeleteThread = useCallback(async (e: React.MouseEvent, threadId: string) => {
     e.stopPropagation();
     if (deletingThreadId) return;
+    setDeleteFailedId(null);
     setDeletingThreadId(threadId);
+    const origin = e.currentTarget as HTMLButtonElement;
+    const row = origin.closest<HTMLElement>('.chat-history-row');
+    const next = row?.nextElementSibling ?? row?.previousElementSibling;
+    const fallback = next?.querySelector<HTMLButtonElement>('.chat-history-row__open')
+      ?? row?.closest('.chat-home')?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
     const ok = await deleteThread(threadId);
     setDeletingThreadId(null);
-    if (!ok) return;
+    if (!ok) {
+      setDeleteFailedId(threadId);
+      return;
+    }
+    if (fallback && (document.activeElement === origin || document.activeElement === document.body)) fallback.focus({preventScroll: true});
     historyPreview.forget(threadId);
     deletedThreadIdsRef.current.add(threadId);
     if (threadHistoryConsumedIdsRef.current.delete(threadId)) {
@@ -1233,17 +1280,15 @@ function ChatViewContent({
     : (isRequestedThreadActive ? activeVoice?.systemPrompt : undefined);
 
   return (
-      <div style={{ position: 'relative', display: 'flex', width: '100%', height: '100%', minHeight: 0, minWidth: 0, overflow: 'hidden', boxSizing: 'border-box', background: 'var(--color-bg-app)', color: 'var(--color-text-primary)', fontFamily: "'Excalifont', 'Xiaolai', Georgia, serif" }}>        <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
+      <div ref={workspaceRef} className="chat-view" style={{ position: 'relative', display: 'flex', width: '100%', height: '100%', minHeight: 0, minWidth: 0, overflow: 'hidden', boxSizing: 'border-box', background: 'var(--color-bg-app)', color: 'var(--color-text-primary)', fontFamily: "'Excalifont', 'Xiaolai', Georgia, serif" }}>
+        <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
           {/* 浮动操作按钮区 – 右上角：卡组信息 / 新建 / 更多（含下拉菜单） */}
-          <div style={{ position: 'absolute', top: '0.65rem', right: '0.75rem', zIndex: 20, display: 'flex', alignItems: 'center', gap: '0.15rem' }}>
+          <div style={{ position: 'absolute', top: '0.65rem', right: '0.75rem', maxWidth: 'calc(100% - 1.5rem)', zIndex: 20, display: 'flex', alignItems: 'center', gap: '0.15rem' }}>
             {/* 当前 Deck Voice 徽标（按当前线程推导，切换对话不残留旧值） */}
             {displayVoice && (() => {
-              const colorHex: Record<string, string> = {
-                blue: '#4da3ff', pink: '#ff66b3', green: '#52c77e',
-                purple: '#9b7ff5', orange: '#f9a875', red: '#f86e6e',
-                yellow: '#f5d76e', teal: '#5ec0c0'
-              };
-              const hex = colorHex[displayVoice.color] ?? '#4da3ff';
+              const artwork = COLORS[displayVoice.color as keyof typeof COLORS]?.hex
+                ?? ({orange: 'var(--color-accent-ochre)', red: 'var(--color-state-danger)', teal: 'var(--color-accent-sage)'} as Record<string, string>)[displayVoice.color]
+                ?? COLORS.blue.hex;
               const VoiceIcon = iconMap[displayVoice.icon as keyof typeof iconMap] || iconMap.brain;
               return (
                 <div
@@ -1255,16 +1300,16 @@ function ChatViewContent({
                     gap: '0.35rem',
                     padding: '0 0.6rem',
                     borderRadius: '0.55rem',
-                    border: `1px solid ${hex}55`,
-                    background: `${hex}18`,
-                    color: hex,
+                    border: `1px solid color-mix(in srgb, ${artwork} 33%, transparent)`,
+                    background: `color-mix(in srgb, ${artwork} 9%, transparent)`,
+                    color: 'var(--color-text-primary)',
                     fontSize: '0.82rem',
                     fontWeight: 600,
                     maxWidth: '9rem',
                     overflow: 'hidden',
                   }}
                 >
-                  <VoiceIcon style={{ width: '0.85rem', height: '0.85rem', flexShrink: 0 }} />
+                  <VoiceIcon style={{ color: artwork, width: '0.85rem', height: '0.85rem', flexShrink: 0 }} />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {displayVoice.name}
                   </span>
@@ -1278,8 +1323,8 @@ function ChatViewContent({
               deck={availableDecks.find((deck) => deck.id === badgeDeckId)}
               onSelectAgent={activeThreadId ? setSelectedAgentId : undefined}
               threadId={activeThreadId ?? null}
-                active={isVisible && !isLoadingMessages && (activeThreadId === null || threadMessages !== null)}
-                observePacking={initialRuntimeRunning}
+              active={isVisible && !isLoadingMessages && (activeThreadId === null || threadMessages !== null)}
+              observePacking={initialRuntimeRunning}
             />
             {/* 新建对话 */}
             <button
@@ -1326,6 +1371,9 @@ function ChatViewContent({
             <div style={{ position: 'relative' }}>
               <button
                 type="button"
+                ref={moreTriggerRef}
+                aria-label={t('chat.history.more')}
+                aria-expanded={moreMenuOpen}
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 style={{ width: '2rem', height: '2rem', border: '1px solid transparent', borderRadius: '0.55rem', background: moreMenuOpen ? 'var(--color-bg-surface)' : 'transparent', color: moreMenuOpen ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', cursor: 'pointer', display: 'grid', placeItems: 'center', transition: 'background 0.14s ease, color 0.14s ease' }}
                 title={t('chat.history.more')}
@@ -1471,14 +1519,12 @@ function ChatViewContent({
                   }}
                 />
               ) : (
-                <div style={{ display: 'flex', minHeight: 0, minWidth: 0, flex: 1, flexDirection: 'column', gap: '0.9rem', overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', minHeight: 0, minWidth: 0, flex: 1, flexDirection: 'column', gap: '0.75rem', overflow: 'hidden' }}>
+                <div className="chat-home">
+                  <div className="chat-home__column">
                     {draftInputError ? (
-                      <div style={{ margin: '0 auto', width: '100%', maxWidth: '52rem', borderRadius: '0.9rem', border: '1px solid color-mix(in srgb, var(--color-state-error) 24%, transparent)', background: 'color-mix(in srgb, var(--color-state-error) 8%, var(--color-bg-paper))', color: 'var(--color-state-error)', padding: '0.7rem 0.9rem', fontSize: '0.84rem' }}>
-                        {draftInputError}
-                      </div>
+                      <div role="alert" className="chat-home__error">{draftInputError}</div>
                     ) : null}
-                    <div style={{ position: 'relative', zIndex: 10, width: '100%', maxWidth: '52rem', margin: '0 auto', flexShrink: 0, paddingBottom: '0.25rem' }}>
+                    <div className="chat-home__composer">
                       <AIInputDock
                         active={isVisible}
                         deckId={selectedDeckId}
@@ -1499,7 +1545,7 @@ function ChatViewContent({
                     </div>
 
                     {showLandingQuickActions ? (
-                      <div style={{ width: '100%', maxWidth: '52rem', margin: '0 auto', flexShrink: 0 }}>
+                      <div className="chat-home__shortcuts">
                         <QuickActionStrip
                           items={landingQuickActions}
                           onSelect={(item) => {
@@ -1509,86 +1555,47 @@ function ChatViewContent({
                       </div>
                     ) : null}
 
-                    <div style={{ width: '100%', maxWidth: '52rem', margin: '0 auto', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
-                      <div
-                        role="tablist"
-                        aria-label={t('chat.tabs.switcherAria')}
-                        style={{ display: 'flex', gap: '0.5rem', flexShrink: 0 }}
-                      >
+                    <div className="chat-home__nav">
+                      <div role="tablist" aria-label={t('chat.tabs.switcherAria')} onKeyDown={moveTabFocus}>
                         <button
-                          type="button"
-                          role="tab"
-                          aria-selected={landingTab === 'history'}
+                          type="button" role="tab" id={tabsId + '-history'}
+                          aria-controls={tabsId + '-panel'} aria-selected={landingTab === 'history'}
+                          tabIndex={landingTab === 'history' ? 0 : -1}
                           onClick={() => handleSelectWorkspaceTab('history')}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.4rem',
-                            border: `1px solid ${landingTab === 'history' ? 'color-mix(in srgb, var(--color-border-paper) 72%, var(--color-text-muted))' : 'transparent'}`,
-                            borderRadius: '999px',
-                            padding: '0.55rem 0.9rem',
-                            background: landingTab === 'history' ? 'var(--color-bg-surface)' : 'color-mix(in srgb, var(--color-bg-surface) 32%, transparent)',
-                            color: 'var(--color-text-primary)',
-                            cursor: 'pointer',
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            boxShadow: landingTab === 'history' ? '0 1px 4px var(--color-shadow-soft)' : 'none',
-                          }}
                         >
-                          <IconClock style={{ width: '0.85rem', height: '0.85rem' }} />
+                          <IconClock aria-hidden="true"/>
                           {t('chat.tabs.history')}
                         </button>
                         {!isReactNativeHost() && <button
-                          type="button"
-                          role="tab"
-                          aria-selected={landingTab === 'dreams'}
+                          type="button" role="tab" id={tabsId + '-dreams'}
+                          aria-controls={tabsId + '-panel'} aria-selected={landingTab === 'dreams'}
+                          tabIndex={landingTab === 'dreams' ? 0 : -1}
                           onClick={() => handleSelectWorkspaceTab('dreams')}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.4rem',
-                            border: `1px solid ${landingTab === 'dreams' ? 'color-mix(in srgb, var(--color-border-paper) 72%, var(--color-text-muted))' : 'transparent'}`,
-                            borderRadius: '999px',
-                            padding: '0.55rem 0.9rem',
-                            background: landingTab === 'dreams' ? 'var(--color-bg-surface)' : 'color-mix(in srgb, var(--color-bg-surface) 32%, transparent)',
-                            color: 'var(--color-text-primary)',
-                            cursor: 'pointer',
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            boxShadow: landingTab === 'dreams' ? '0 1px 4px var(--color-shadow-soft)' : 'none',
-                          }}
                         >
-                          <IconSparkles style={{ width: '0.85rem', height: '0.85rem' }} />
+                          <IconSparkles aria-hidden="true"/>
                           {t('chat.tabs.activeDreams', { count: dreamReentryRuns.length })}
                         </button>}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.5rem', minWidth: 0, marginLeft: 'auto' }}>
-                        {landingTab === 'history' ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setThreadSearchQuery('');
-                              setThreadSearchResults([]);
-                              setThreadSearchOpen(true);
-                              void reloadThreads();
-                            }}
-                            style={{ border: '1px solid var(--color-border-paper)', borderRadius: '999px', padding: '0.5rem 0.75rem', background: 'var(--color-bg-surface)', color: 'var(--color-text-secondary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', fontWeight: 600, whiteSpace: 'nowrap' }}
-                          >
-                            <IconSearch style={{ width: '0.85rem', height: '0.85rem' }} />
-                            {t('chat.search.button')}
-                          </button>
-                        ) : (
-                          <button type="button" onClick={dreamRuns.refetch} style={{ border: '1px solid var(--color-border-paper)', borderRadius: '999px', padding: '0.5rem 0.75rem', background: 'var(--color-bg-surface)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>
-                            {t('chat.dream.refresh')}
-                          </button>
-                        )}
-                      </div>
+                      {landingTab === 'history' ? (
+                        <button type="button" className="chat-home__search" aria-label={t('chat.search.button')} title={t('chat.search.button')} onClick={() => {
+                          setThreadSearchQuery('');
+                          setThreadSearchResults([]);
+                          setThreadSearchError(false);
+                          setThreadSearchOpen(true);
+                          void reloadThreads();
+                        }}>
+                          <IconSearch aria-hidden="true"/>
+                          <span>{t('chat.search.button')}</span>
+                        </button>
+                      ) : (
+                        <button type="button" onClick={dreamRuns.refetch}>{t('chat.dream.refresh')}</button>
+                      )}
                     </div>
 
-                    <section style={{ width: '100%', maxWidth: '52rem', margin: '0 auto', flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                    <section className="chat-home__panel" role="tabpanel"
+                      id={tabsId + '-panel'} aria-labelledby={tabsId + '-' + landingTab}>
                       {landingTab === 'history' ? (
-                        <div style={{ display: 'flex', minHeight: 0, flex: 1, flexDirection: 'column', overflow: 'hidden' }}>
-                          <div onScroll={handleThreadListScroll} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0.55rem 0.55rem 0.75rem' }}>
+                          <div className="chat-history" onScroll={handleThreadListScroll}>
                             {isLoadingThreads && visibleThreads.length === 0 ? (
                               <div style={{ padding: '0.7rem 0.45rem' }}><SkeletonList rows={3} /></div>
                             ) : null}
@@ -1596,53 +1603,33 @@ function ChatViewContent({
                             {!isLoadingThreads && !threadHistoryError && visibleThreads.length === 0 ? (
                               <div style={{ padding: '0.7rem 0.45rem', color: 'var(--color-text-muted)', fontSize: '0.8rem' }}>{t('chat.history.empty')}</div>
                             ) : null}
-                            {defaultThreadGroups.map((group) => (
-                              <div key={group.label} style={{ paddingTop: '0.85rem' }}>
-                                <div style={{ padding: '0 0.4rem 0.45rem', color: 'var(--color-text-muted)', fontSize: '0.78rem', fontWeight: 600 }}>{group.label}</div>
-                                <div style={{ display: 'grid', gap: '0.4rem' }}>
-                                  {group.threads.map((thread) => {
-                                    const isActive = thread.id === activeThreadId;
-                                    const isHovered = thread.id === hoveredThreadId;
-                                    const isDeleting = thread.id === deletingThreadId;
-                                    const matchExcerpt = thread.match?.excerpt?.trim();
-                                    return (
-                                      <div
-                                        key={thread.id}
-                                        style={{ position: 'relative' }}
-                                        onMouseEnter={() => setHoveredThreadId(thread.id)}
-                                        onMouseLeave={() => setHoveredThreadId(null)}
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => handleSelectThread(thread.id)}
-                                          style={{ width: '100%', minHeight: matchExcerpt ? '3.1rem' : '2.4rem', border: isActive ? '1px solid var(--color-border-paper)' : '1px solid transparent', borderRadius: '0.8rem', background: isActive ? 'var(--color-bg-app)' : isHovered ? 'var(--color-bg-hover)' : 'transparent', color: 'var(--color-text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', padding: '0.45rem 1.9rem 0.45rem 0.75rem', textAlign: 'left', boxSizing: 'border-box', transition: 'background 0.12s ease' }}
-                                          title={thread.title ?? t('chat.history.fallbackTitle')}
-                                        >
-                                          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.14rem', overflow: 'hidden' }}>
-                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem', fontWeight: 600 }}>{thread.title ?? t('chat.history.fallbackTitle')}</span>
-                                            {matchExcerpt ? (
-                                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.68rem', color: 'var(--color-text-muted)', lineHeight: 1.25 }}>{matchExcerpt}</span>
-                                            ) : null}
-                                          </span>
-                                          {isActive && !isHovered ? <span style={{ width: '0.38rem', height: '0.38rem', borderRadius: '999px', background: 'var(--color-action-link)', flexShrink: 0 }} aria-hidden="true" /> : null}
-                                        </button>
-                                        {(isHovered || isDeleting) ? (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => void handleDeleteThread(e, thread.id)}
-                                            disabled={isDeleting}
-                                            title={t('chat.history.deleteThread')}
-                                            style={{ position: 'absolute', right: '0.38rem', top: '50%', transform: 'translateY(-50%)', width: '1.4rem', height: '1.4rem', border: 'none', borderRadius: '0.4rem', background: 'transparent', color: isDeleting ? 'var(--color-text-muted)' : 'var(--color-text-secondary)', cursor: isDeleting ? 'not-allowed' : 'pointer', display: 'grid', placeItems: 'center', padding: 0, transition: 'background 0.12s ease, color 0.12s ease', flexShrink: 0 }}
-                                            onMouseEnter={(e) => { if (!isDeleting) { e.currentTarget.style.background = 'color-mix(in srgb, var(--color-state-error) 12%, transparent)'; e.currentTarget.style.color = 'var(--color-state-error)'; } }}
-                                            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = isDeleting ? 'var(--color-text-muted)' : 'var(--color-text-secondary)'; }}
-                                          >
-                                            <IconX style={{ width: '0.75rem', height: '0.75rem' }} />
-                                          </button>
-                                        ) : null}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
+                            {defaultThreadGroups.map(group => (
+                              <div className="chat-history__group" key={group.label}>
+                                <h3>{group.label}</h3>
+                                {group.threads.map(thread => {
+                                  const title = thread.title ?? t('chat.history.fallbackTitle');
+                                  const excerpt = thread.match?.excerpt?.trim();
+                                  const isDeleting = thread.id === deletingThreadId;
+                                  return (
+                                    <div className="chat-history-row" key={thread.id}>
+                                      <button type="button" className="chat-history-row__open" title={title}
+                                        aria-current={thread.id === activeThreadId ? 'page' : undefined}
+                                        onClick={() => handleSelectThread(thread.id)}>
+                                        <span>{title}</span>
+                                        {excerpt ? <small>{excerpt}</small> : null}
+                                      </button>
+                                      <button type="button" className="chat-history-row__delete"
+                                        aria-label={t('chat.history.deleteThread') + ' · ' + title}
+                                        title={t('chat.history.deleteThread')} disabled={isDeleting}
+                                        onClick={event => void handleDeleteThread(event, thread.id)}>
+                                        <IconX aria-hidden="true"/>
+                                      </button>
+                                      {deleteFailedId === thread.id ? (
+                                        <div role="alert" className="chat-home__error">{t('chat.history.deleteFailed')}</div>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             ))}
                             {isLoadingMoreThreads ? (
@@ -1652,8 +1639,10 @@ function ChatViewContent({
                             {!threadHistoryError && !threadHistoryMoreError && !isLoadingThreads && !hasMoreThreads && visibleThreads.length > 0 ? (
                               <div style={{ padding: '0.55rem 0.45rem 0.2rem', color: 'var(--color-text-muted)', fontSize: '0.72rem', textAlign: 'center' }}>{t('chat.history.allShown')}</div>
                             ) : null}
+                            {hasMoreThreads && !isLoadingMoreThreads && !threadHistoryMoreError ? (
+                              <button type="button" className="chat-history__more" onClick={() => void loadMoreThreads()}>{t('chat.activity.moreHistory')}</button>
+                            ) : null}
                           </div>
-                        </div>
                       ) : dreamRuns.isLoading ? (
                         <div style={{ padding: '0.7rem 0.45rem' }}><SkeletonList rows={3} /></div>
                       ) : dreamRuns.error ? (
@@ -1722,7 +1711,8 @@ function ChatViewContent({
 
         {/* 同一右侧面板：优先级活动与日期历史 */}
         {threadSidebarOpen ? <ActivitySidebar
-          isMobile={isMobile}
+          isMobile={isMobile || compactWorkspace}
+          deleteFailedId={deleteFailedId}
           searchOpen={threadSearchOpen}
           rows={priorityRows}
           filters={activityFilters}
@@ -1768,7 +1758,7 @@ function ChatViewContent({
               role="dialog"
               aria-modal="true"
               aria-label={t('chat.search.ariaLabel')}
-              style={{ width: 'min(48rem, calc(100vw - 2rem))', height: 'min(36rem, calc(100vh - 4rem))', minHeight: '24rem', display: 'flex', flexDirection: 'column', overflow: 'hidden', border: '1px solid color-mix(in srgb, var(--color-border-paper) 84%, var(--color-text-muted))', borderRadius: '1rem', background: 'var(--color-bg-paper)', boxShadow: '0 30px 80px color-mix(in srgb, var(--color-shadow-medium) 72%, transparent)' }}
+              style={{ width: 'min(48rem, calc(100vw - 2rem))', height: 'min(36rem, 100%)', maxHeight: 'calc(100dvh - 2rem)', minHeight: 0, maxWidth: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', overflow: 'hidden', border: '1px solid color-mix(in srgb, var(--color-border-paper) 84%, var(--color-text-muted))', borderRadius: '1rem', background: 'var(--color-bg-paper)', boxShadow: '0 30px 80px color-mix(in srgb, var(--color-shadow-medium) 72%, transparent)' }}
             >
               <div style={{ height: '4.15rem', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 1.45rem', borderBottom: '1px solid var(--color-border-paper)' }}>
                 <input
@@ -1778,7 +1768,7 @@ function ChatViewContent({
                   placeholder={t('chat.search.placeholder')}
                   aria-label={t('chat.search.ariaLabel')}
                   autoComplete="off"
-                  style={{ minWidth: 0, flex: 1, height: '100%', border: 'none', background: 'transparent', color: 'var(--color-text-primary)', outline: 'none', fontSize: '1.18rem', fontWeight: 600, fontFamily: 'inherit' }}
+                  style={{ minWidth: 0, flex: 1, height: '100%', border: 'none', background: 'transparent', color: 'var(--color-text-primary)', outlineOffset: '-3px', fontSize: '1.18rem', fontWeight: 600, fontFamily: 'inherit' }}
                 />
                 <button
                   type="button"
@@ -1862,7 +1852,10 @@ function ChatViewContent({
         ) : null}
 
         {workspaceEnabled ? (
-          <FileSidebar sessionId={activeThreadId ?? ''} open={fileSidebarOpen} onClose={() => setFileSidebarOpen(false)} />
+          <FileSidebar sessionId={activeThreadId ?? ''} open={fileSidebarOpen} onClose={() => {
+            setFileSidebarOpen(false);
+            moreTriggerRef.current?.focus({preventScroll: true});
+          }} />
         ) : null}
 
         {activeThreadId ? (
@@ -1890,8 +1883,9 @@ function ChatViewContent({
         {scheduledTaskDetail ? <ScheduledTaskDetailSidebar
           taskId={scheduledTaskDetail.taskId}
           snapshot={scheduledTaskDetail.snapshot}
-          onClose={() => setScheduledTaskDetail(null)}
+          onClose={closeTaskDetail}
           onOpenThread={(threadId) => {
+            taskOriginRef.current = null;
             setScheduledTaskDetail(null);
             handleSelectThread(threadId);
           }}

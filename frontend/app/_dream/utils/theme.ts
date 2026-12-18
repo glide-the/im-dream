@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Synchronize browser controls with system changes before notifying subscribers.
 // [Input] window.matchMedia for system preference; localStorage for persisted preference.
 // [Output] Theme mode ('light' | 'dark' | 'system') persisted to localStorage; resolved theme applied as data-theme on <html>; change notifications to subscribers.
 // [Pos] single source of truth for theme state in frontend/app/_dream/utils; all theme UI (Story Workspace sidebar toggle, settings segmented control) must read/write through this module.
@@ -34,15 +35,22 @@ function prefersDark(): boolean {
  * Defaults to 'system' when no preference has been stored.
  */
 export function getThemeMode(): ThemeMode {
-  const stored = localStorage.getItem(STORAGE_KEYS.THEME);
-  if (isThemeMode(stored)) return stored;
-  const legacy = localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
-  if (isThemeMode(legacy)) {
-    localStorage.setItem(STORAGE_KEYS.THEME, legacy);
-    localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
+  try {
+    const stored = localStorage.getItem(STORAGE_KEYS.THEME);
+    if (isThemeMode(stored)) return stored;
+    const legacy = localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
+    if (!isThemeMode(legacy)) return 'system';
+    try {
+      localStorage.setItem(STORAGE_KEYS.THEME, legacy);
+      localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
+    } catch {
+      // A read-only store can still supply the original preference.
+    }
     return legacy;
+  } catch {
+    const applied = typeof document === 'undefined' ? null : document.documentElement.dataset.themeMode;
+    return applied && isThemeMode(applied) ? applied : 'system';
   }
-  return 'system';
 }
 
 /** Read the effective theme: explicit user preference or current system preference. */
@@ -118,9 +126,8 @@ export function initTheme(): void {
   if (!mediaQuery) {
     mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     mediaQuery.addEventListener('change', () => {
-      // When following the system, data-theme is absent so CSS switches by itself;
-      // we only need to notify subscribers (icons, segmented controls).
       if (!hasExplicitTheme()) {
+        applyThemeMode('system');
         notifyListeners();
       }
     });

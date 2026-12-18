@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover centered page titles and reachable mood controls at compact widths.
 // [Sync] 2026-11-25: Writing uses plain backgrounds on both screen sizes.
 // [Input] Production Writing routes/components, original session/preferences DTO fixture and installed Chrome.
 // [Output] Mobile typography, chooser scrolling/navigation/selection/cancellation, retry and desktop preservation evidence.
@@ -146,4 +147,25 @@ test('font swap recomputes original textarea height without changing text or sel
  release();await page.evaluate(()=>document.fonts.ready);
  await expect.poll(async()=>{const g=await assertGeometry(page);return g.scroll-g.height;}).toBeLessThanOrEqual(1);
  await expect(editor).toHaveValue(text);expect(await editor.evaluate(el=>[el.selectionStart,el.selectionEnd])).toEqual([12,25]);expect(f.errors).toEqual([]);
+});
+
+for (const width of [320, 390]) test('Writing header keeps the title centered through a round trip at '+width, async ({page}, info) => {
+  const {writes} = await open(page, {width, height:568});
+  const header = page.locator('.writing-page-header');
+  const title = header.getByRole('heading', {name:'写作', exact:true});
+  const back = header.getByRole('button', {name:'← 更多', exact:true});
+  const mood = header.getByRole('button', {name:'Happy', exact:true});
+  await expect(title).toBeVisible();
+  for (const control of [back, mood]) {
+    await expect(control).toBeInViewport();
+    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  const box = (await header.boundingBox())!, label = (await title.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - label.x - label.width / 2)).toBeLessThanOrEqual(1);
+  expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await info.attach('writing-header-'+width, {body:await page.screenshot(), contentType:'image/png'});
+  await back.click();
+  await page.getByRole('dialog',{name:'更多'}).getByRole('button',{name:'写作',exact:true}).click();
+  await expect(mood).toBeVisible();
+  expect(writes).toEqual([]);
 });

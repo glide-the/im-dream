@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: keep the historical thumbnail and offer localized image and comment retry actions.
 // [Sync] 2026-10-29: retain original narrow card typography, size, opacity, dots and placeholder gradient.
 // [Sync] 2026-10-29: ignore hidden/report layout events so they cannot overwrite the saved anchor or load earlier days.
 // [Input] Original Timeline state, account timezone, authenticated native HTTP and saved-report reader.
@@ -27,15 +28,13 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
  const rememberScroll=useCallback(()=>{const index=Math.max(0,Math.floor((top.current-20)/SLOT_HEIGHT)),row=rows.current[index];if(row)anchor.current={key:row.key,delta:top.current-index*SLOT_HEIGHT};},[]);
  const data=useTimeline({authenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll,transport,historyApi:api.getAnalysisHistory});
  rows.current=data.timelineRows;
- useEffect(()=>{if(!active)data.setViewingImage(null);},[active]);
+ useEffect(()=>{if(!active)data.closeImage();},[active,data.closeImage]);
  useLayoutEffect(()=>{if(!active||report){if(!anchor.current)rememberScroll();return;}if(pendingInitialScroll||!anchor.current)return;const saved=anchor.current,index=data.timelineRows.findIndex(row=>row.key===saved.key);if(index>=0){top.current=index*SLOT_HEIGHT+saved.delta;setScrollTop(top.current);scroller.current?.scrollTo({y:top.current,animated:false});}anchor.current=null;},[data.timelineRows,pendingInitialScroll,active,report]);
  const body={color:c['color-text-body']},text={color:c['color-text-primary']},muted={color:c['color-text-muted']},button=[s.button,{borderColor:c['color-border-paper']}];
  const initialBottom=(height:number)=>{if(!active||report||data.initialLoading||data.historyLoading||!pendingInitialScroll||!viewport)return;const y=Math.max(0,height-viewport);top.current=y;setScrollTop(y);scroller.current?.scrollTo({y,animated:false});setPendingInitialScroll(false);};
  useEffect(()=>{if(!active||report||data.initialLoading||data.historyLoading||!pendingInitialScroll||!viewport)return;const frame=requestAnimationFrame(()=>initialBottom(Math.max(80,(data.timelineRows.length-1)*SLOT_HEIGHT+CARD_HEIGHT+44)));return()=>cancelAnimationFrame(frame);},[active,report,data.initialLoading,data.historyLoading,pendingInitialScroll,viewport,data.timelineRows.length]);
  const first=Math.max(0,Math.floor(Math.max(0,scrollTop-20)/SLOT_HEIGHT)-5),last=viewport?Math.min(data.timelineRows.length,first+Math.ceil(viewport/SLOT_HEIGHT)+11):data.timelineRows.length;
- const image=data.viewingImage,comments=image?data.allCommentsByDate.get(image.date)??[]:[];
- const starred=comments.filter(comment=>comment.feedback==='star'),chatted=comments.filter(comment=>comment.chatHistory?.length);
- const visibleComments=starred.length?starred:[...(chatted.length?chatted:comments)].sort((a,b)=>(b.appliedAt||b.computedAt)-(a.appliedAt||a.computedAt)).slice(0,1);
+ const {viewingImage:image,comments,visibleComments}=data;
  return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
   <View style={[s.fill,report?s.hidden:undefined]} accessibilityElementsHidden={Boolean(report)} importantForAccessibility={report?'no-hide-descendants':'auto'}>
    <View style={s.header}><Pressable accessibilityRole="button" onPress={onBack} style={button}><InkLabel style={text}>{`← ${t('nav.more')}`}</InkLabel></Pressable><InkLabel accessibilityRole="header" style={[s.heading,text]}>{t('nav.timeline')}</InkLabel></View>
@@ -53,10 +52,10 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
       return <View key={row.key} style={{position:'absolute',top:index*SLOT_HEIGHT+20,left:'6%',width:'88%',height:CARD_HEIGHT,zIndex:data.timelineRows.length-index}}>
        <View pointerEvents="none" style={{position:'absolute',top:'50%',left:'50%',width:14,height:14,transform:[{translateX:-7},{translateY:-7}],borderRadius:7,borderWidth:3,borderColor:c['color-bg-app'],backgroundColor:row.report||dayData?c['color-state-success']:day.isToday?c['color-text-secondary']:c['color-border-neutral'],zIndex:10}}/>
        <Pressable accessibilityRole={row.report||picture?'button':undefined} disabled={!row.report&&!picture}
-        accessibilityLabel={row.report?t('analysis.history.open',{date:new Date(row.report.timestamp).toLocaleString(dateLocale,{timeZone:timezone})}):picture?picture.prompt||formatDate(day.date,dateLocale):undefined}
+        accessibilityLabel={row.report?t('analysis.history.open',{date:new Date(row.report.timestamp).toLocaleString(dateLocale,{timeZone:timezone})}):picture?picture.prompt||t('timeline.openImage',{date:formatDate(day.date+'T12:00:00',dateLocale)}):undefined}
         onPress={()=>{if(row.report){rememberScroll();setReport(row.report);}else if(picture)void data.handleImageClick(picture);}}
         style={[s.card,{backgroundColor:c['color-bg-app'],opacity:day.isPast&&!row.report&&!dayData?0.5:1}]}>
-        <View style={{flex:1,paddingLeft:8}}><InkLabel style={[{color:day.isToday?c['color-text-primary']:c['color-text-secondary']},s.date]}>{day.isToday?t('timeline.today'):formatDate(day.date,dateLocale)}</InkLabel><InkLabel numberOfLines={2} style={{color:c['color-text-secondary'],fontSize:12,lineHeight:16.8}}>{description}</InkLabel></View>
+        <View style={{flex:1,paddingLeft:8}}><InkLabel style={[{color:day.isToday?c['color-text-primary']:c['color-text-secondary']},s.date]}>{day.isToday?t('timeline.today'):formatDate(day.date+'T12:00:00',dateLocale)}</InkLabel><InkLabel numberOfLines={2} style={{color:c['color-text-secondary'],fontSize:12,lineHeight:16.8}}>{description}</InkLabel></View>
         {picture&&!row.report?<Image source={{uri:imageUri(picture.base64)}} accessibilityLabel={picture.prompt} style={s.thumbnail}/>:<View style={s.thumbnail}><Svg width={64} height={64} style={StyleSheet.absoluteFill}><Defs><LinearGradient id={`timeline-${row.key}`} x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor={day.isFuture?c['color-bg-app']:c['color-bg-paper']}/><Stop offset="1" stopColor={day.isFuture?c['color-bg-surface-solid']:c['color-bg-app']}/></LinearGradient></Defs><Rect x={1} y={1} width={62} height={62} rx={6} stroke={c['color-border-paper']} strokeWidth={2} strokeDasharray="6 4" fill={`url(#timeline-${row.key})`}/></Svg><View style={[StyleSheet.absoluteFill,s.placeholder]}><InkLabel style={muted}>{row.report?'📖':''}</InkLabel></View></View>}
        </Pressable>
       </View>;
@@ -65,14 +64,21 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
    </ScrollView>}
   </View>
   {report?<ReflectionBlogPage key={report.id} report={report} timezone={timezone} backLabel={t('nav.timeline')} onBack={()=>setReport(null)}/>:null}
-  <Modal visible={Boolean(image)&&active} animationType="fade" onRequestClose={()=>data.setViewingImage(null)} supportedOrientations={['portrait','landscape']}>
-   {image?<SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-app']}]}><View style={s.header}><InkLabel style={[text,{flex:1}]}>{formatDate(image.date,dateLocale)}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={()=>data.setViewingImage(null)} style={button}><InkLabel style={text}>×</InkLabel></Pressable></View>
+  <Modal visible={Boolean(image)&&active} animationType="fade" onRequestClose={data.closeImage} supportedOrientations={['portrait','landscape']}>
+   {image?<SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-app']}]}><View style={s.header}><InkLabel style={[text,{flex:1}]}>{formatDate(image.date+'T12:00:00',dateLocale)}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={data.closeImage} style={button}><InkLabel style={text}>×</InkLabel></Pressable></View>
     <Image source={{uri:imageUri(image.full_base64||image.base64)}} accessibilityLabel={image.prompt} resizeMode="contain" style={{width:'100%',height:'40%'}}/>
-    <InkLabel accessibilityRole="header" style={[s.heading,muted,{padding:16}]}>Starred Comments</InkLabel><ScrollView contentContainerStyle={s.comments}>
-     {data.loadingCommentsForDate===image.date?<InkLabel style={muted}>Loading comments...</InkLabel>:!visibleComments.length?<InkLabel style={muted}>No comments for this day</InkLabel>:visibleComments.map(comment=><View key={comment.id} style={[s.comment,{borderColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
+    <ScrollView contentContainerStyle={s.comments}>
+     {data.imageFailed && <View><InkLabel accessibilityRole="alert" style={body}>{t('timeline.imageFailed')}</InkLabel>
+      <Pressable accessibilityRole="button" onPress={data.retryImage} style={button}><InkLabel style={text}>{t('analysis.history.retry')}</InkLabel></Pressable></View>}
+     <InkLabel accessibilityRole="header" style={[s.heading,muted]}>{t('timeline.starredComments')}</InkLabel>
+     {data.loadingCommentsForDate===image.date?<InkLabel style={muted}>{t('timeline.loadingComments')}</InkLabel>
+      :data.commentsFailed?<View><InkLabel accessibilityRole="alert" style={body}>{t('timeline.commentsFailed')}</InkLabel>
+       <Pressable accessibilityRole="button" onPress={data.retryComments} style={button}><InkLabel style={text}>{t('analysis.history.retry')}</InkLabel></Pressable></View>
+      :!visibleComments.length?<InkLabel style={muted}>{t('timeline.emptyComments')}</InkLabel>:visibleComments.map(comment=><View key={comment.id} style={[s.comment,{borderColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
       <InkLabel style={body}>{`${getIconForVoice(comment.icon)} ${voiceConfigs[comment.voice]?.name||comment.voice}${comment.feedback==='star'?' ⭐':''}${comment.chatHistory?.length?' 💬':''}`}</InkLabel><InkLabel style={[muted,{fontStyle:'italic'}]}>{`“${extractCompleteSentence(comment.textSnapshot||'',comment.phrase)}”`}</InkLabel><InkLabel selectable style={body}>{comment.comment}</InkLabel>
      </View>)}
-    </ScrollView><InkLabel style={[muted,{padding:16}]}>{t('timeline.entryCount',{count:comments.length})}</InkLabel>
+     {!data.commentsFailed && !data.loadingCommentsForDate && <InkLabel style={muted}>{t('timeline.entryCount',{count:comments.length})}</InkLabel>}
+    </ScrollView>
    </SafeAreaView>:null}
   </Modal>
  </View>;

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Announce the preview action separately from editing an owned Kastention.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Sync] 2026-10-29: keep the selected preview from the full catalog after editing; home eligibility remains unchanged.
 // [Sync] 2026-10-29: restore original create/settings and user maintenance entry callbacks; keep system preview read-only.
@@ -108,7 +109,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
         [false,true].map(system=><View key={String(system)} style={styles.section}>
           {label(t(system?'deck.home.systemListTitle':'deck.home.availableListTitle'),'primary',styles.sectionTitle)}
           <View style={styles.grid}>{visible.filter(deck=>isSystemDeckDisplay(deck)===system).map(deck=><Pressable key={deck.id} testID={`native-deck-card-${deck.id}`} accessibilityRole="button"
-            accessibilityLabel={system?t('deck.home.systemDeckLabel',{deck:deck.name}):`${t('deck.actions.edit')} ${deck.name}`} onPress={()=>setPreviewId(deck.id)}
+            accessibilityLabel={system?t('deck.home.systemDeckLabel',{deck:deck.name}):t('deck.home.openDeck',{deck:deck.name})} onPress={()=>setPreviewId(deck.id)}
             style={[styles.card,{width:wide?'48%':'100%',borderColor:colors['color-border-paper']}]}>
             <View style={[styles.shortcut,{backgroundColor:colors['color-bg-paper'],borderColor:colors['color-border-paper']}]}><DeckAgentIcon name={deck.icon || 'brain'} size={24} color={deckAgentColor(deck.color || 'blue',colors)}/></View>
             <View style={styles.fill}>{label(deck.name,'primary',{fontSize:14})}{label(deck.description || t('deck.labels.noDescription'),'secondary',{fontSize:12})}

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: isolate scheduled receipts by calendar selection and forward confirmed deletions after dismissal.
+// [Sync] 2026-12-18: scope diary reads to the current account and selection, and preserve explicit model choices.
 // [Sync] 2026-11-25: send the confirmed article address and title to the open journal.
 // [Sync] 2026-11-02: include the existing diary first line and date in the original deletion confirmation.
 // [Input] Calendar storage, authenticated diary/scheduled-task APIs, locale, timezone, and shared dialog/navigation boundaries.
@@ -43,6 +45,8 @@ interface Props {
 }
 
 type CalendarListEntry = { id: string; timestamp: number; firstLine: string; state?: CalendarEntry['state'] };
+const diaryAccessDenied = (error: unknown) => error instanceof Error && 'status' in error
+  && (error.status === 401 || error.status === 403);
 type ScheduledTaskDesired = Pick<ScheduledTask, 'title' | 'prompt' | 'rule' | 'run_thread_mode'> & { model_alias: string };
 type ScheduledTaskActionResult = ScheduledTaskDefinitionResult | ScheduledTaskRunResult;
 type Weekday = Extract<ScheduledRule, { kind: 'weekly' }>['weekdays'][number];
@@ -247,7 +251,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
   active: boolean;
   task: ScheduledTask;
   triggers: ScheduledTrigger[];
-  onAction: (task: ScheduledTask, action: ScheduledTaskAction, desired?: ScheduledTaskDesired) => Promise<ScheduledTaskActionResult>;
+  onAction: (task: ScheduledTask, action: ScheduledTaskAction, desired?: ScheduledTaskDesired) => Promise<ScheduledTaskActionResult | null>;
   onOpenThread?: (threadId: string) => void;
   onOpenResult: () => void;
   onLayerChange: (key: string, closer: (() => void) | null) => void;
@@ -278,6 +282,14 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
   const [models, setModels] = useState<GatewayModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState(false);
+  const catalogRequest = useRef<AbortController | null>(null);
+  const modelMessageId = useId();
+  const modelReady = !modelsLoading && !modelsError && models.some(model => model.modelAlias === draft?.modelAlias);
+  const modelMessage = !draft || modelsLoading || modelReady ? null
+    : modelsError ? t('calendar.scheduledModelsUnavailable')
+    : !models.length ? t('calendar.scheduledNoModels')
+    : draft.modelAlias ? t('chat.modelMenu.savedUnavailable', { model: draft.modelAlias })
+    : t('calendar.scheduledChooseModel');
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
   const [scheduleEditorSnapshot, setScheduleEditorSnapshot] = useState<EditDraft | null>(null);
   const editing = draft !== null;
@@ -311,7 +323,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; historyRequestRef.current = ''; };
+    return () => { mountedRef.current = false; historyRequestRef.current = ''; catalogRequest.current?.abort(); };
   }, []);
   useEffect(() => {
     if (!active) { setMoreOpen(false); return; }
@@ -328,6 +340,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
   }, [dirty, onDraftDirtyChange, task.id]);
 
   const closeEditing = useCallback(() => {
+    catalogRequest.current?.abort();
     setDraft(null); setDefaultDraft(null); setFieldErrors({}); setConflictLatest(null); setError(null);
     setAdvancedOpen(false); setModels([]); setModelsLoading(false); setModelsError(false);
     setScheduleEditorOpen(false); setScheduleEditorSnapshot(null);
@@ -372,21 +385,26 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
     : task.next_run_at ? `${planText()} · ${t('calendar.scheduledNext')} ${formatTime(task.next_run_at)}`
       : planText();
 
+  const loadModels = (alias: string) => {
+    catalogRequest.current?.abort();
+    const request = new AbortController();
+    catalogRequest.current = request;
+    setModels([]); setModelsLoading(true); setModelsError(false);
+    fetchGatewayModels(request.signal).then((catalog) => {
+      if (request.signal.aborted) return;
+      const callable = catalog.models.filter((model) => model.callable);
+      setModels(callable);
+      // Legacy tasks keep their runtime default until an editor explicitly chooses an alias.
+      if (!callable.some(model => model.modelAlias === alias)) setAdvancedOpen(true);
+    }).catch(() => {
+      if (!request.signal.aborted) { setModelsError(true); setAdvancedOpen(true); }
+    }).finally(() => { if (!request.signal.aborted) setModelsLoading(false); });
+  };
   const openEditing = () => {
     const next = draftFromTask(task);
     setDefaultDraft(next); setDraft(next); setFieldErrors({}); setConflictLatest(null); setError(null); setMoreOpen(false);
-    setAdvancedOpen(false); setModelsLoading(true); setModelsError(false);
-    fetchGatewayModels().then((catalog) => {
-      if (!mountedRef.current) return;
-      const callable = catalog.models.filter((model) => model.callable);
-      setModels(callable);
-      setDraft((current) => current ? {
-        ...current,
-        modelAlias: callable.some((model) => model.modelAlias === current.modelAlias)
-          ? current.modelAlias : (catalog.defaultModelAlias ?? ''),
-      } : current);
-    }).catch(() => { if (mountedRef.current) { setModelsError(true); setAdvancedOpen(true); } })
-      .finally(() => { if (mountedRef.current) setModelsLoading(false); });
+    setAdvancedOpen(false);
+    loadModels(next.modelAlias);
   };
   const toggleMore = () => setMoreOpen((current) => {
     const next = !current;
@@ -408,6 +426,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
     let desired: ScheduledTaskDesired | undefined;
     if (action === 'edit') {
       if (!draft) return;
+      if (!modelReady) { setAdvancedOpen(true); return; }
       const validation = validateDraft(draft); setFieldErrors(validation);
       if (validation.modelAlias) setAdvancedOpen(true);
       if (Object.keys(validation).some((field) => SCHEDULE_FIELDS.has(field as EditField))) {
@@ -419,6 +438,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
     setBusyAction(action); setError(null);
     try {
       const result = await onAction(action === 'edit' && conflictLatest ? conflictLatest : task, action, desired);
+      if (!result || !mountedRef.current) return;
       if ('trigger' in result) setHistory((items) => [result.trigger, ...(items ?? []).filter((item) => item.id !== result.trigger.id)]);
       if (action === 'edit') closeEditing();
       if (action === 'run') setRunOutcomeUnknown(false);
@@ -560,13 +580,20 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
               checked={draft.runThreadMode === 'new_thread_each_run'}
               onChange={(event) => updateDraft({ runThreadMode: event.target.checked ? 'new_thread_each_run' : 'source_thread' })} /></label>
           <label className="calendar-popup__setting-row"><span>{t('calendar.scheduledModel')}</span><select
-            value={draft.modelAlias} disabled={modelsLoading || modelsError} aria-invalid={Boolean(fieldErrors.modelAlias)}
+            value={draft.modelAlias} disabled={modelsLoading || modelsError || !models.length}
+            aria-invalid={Boolean(modelMessage)} aria-describedby={modelMessage ? modelMessageId : undefined}
             onChange={(event) => updateDraft({ modelAlias: event.target.value })}>
-            <option value="">{modelsLoading ? t('calendar.scheduledModelsLoading') : t('calendar.scheduledChooseModel')}</option>
+            <option disabled value="">{modelsLoading ? t('calendar.scheduledModelsLoading') : t('calendar.scheduledChooseModel')}</option>
+            {draft.modelAlias && !modelReady && <option disabled value={draft.modelAlias}>{draft.modelAlias}</option>}
             {models.map((model) => <option key={model.modelAlias} value={model.modelAlias}>{model.displayName}</option>)}
-          </select>{fieldErrors.modelAlias ? <small role="alert">{t('calendar.scheduledChooseModel')}</small> : null}</label>
-          {modelsError ? <div className="calendar-popup__alert" role="alert">{t('calendar.scheduledModelsUnavailable')}</div> : null}
+          </select></label>
         </section> : null}
+        {modelsLoading && <small role="status">{t('calendar.scheduledModelsLoading')}</small>}
+        {modelMessage && <div className="calendar-popup__alert" role="alert">
+          <span id={modelMessageId}>{modelMessage}</span>
+          {(modelsError || !models.length || draft.modelAlias) &&
+            <button type="button" onClick={() => loadModels(draft.modelAlias)}>{t('calendar.scheduledRetry')}</button>}
+        </div>}
         {conflictLatest ? <div className="calendar-popup__conflict" role="alert"><strong>{t('calendar.scheduledLatestEffective')}</strong>
           <p>{conflictLatest.title} · {planText(conflictLatest)}</p><p>{t('calendar.scheduledConflictFields', { fields: conflictFields.join(', ') || t('calendar.scheduledConflictNoFields') })}</p></div> : null}
         {error ? <div className="calendar-popup__alert" role="alert">{error}</div> : null}
@@ -574,7 +601,7 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
           {task.status === 'active' ? <button type="button" className="calendar-popup__button calendar-popup__button--secondary" disabled={busyAction !== null} onClick={() => void perform('pause')}>{t('calendar.scheduledPause')}</button> : null}
           {task.status === 'paused' ? <button type="button" className="calendar-popup__button calendar-popup__button--secondary" disabled={busyAction !== null} onClick={() => void perform('resume')}>{t('calendar.scheduledResume')}</button> : null}
           <button type="submit" className="calendar-popup__button calendar-popup__button--primary"
-            disabled={busyAction !== null || modelsLoading || modelsError}>{busyAction === 'edit' ? t('calendar.scheduledSaving') : t('calendar.scheduledSave')}</button>
+            disabled={busyAction !== null || !modelReady}>{busyAction === 'edit' ? t('calendar.scheduledSaving') : t('calendar.scheduledSave')}</button>
         </div>
       </form> : null}
     </Modal>
@@ -625,7 +652,11 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
         {historyError ? <div className="calendar-popup__alert" role="alert">{t('calendar.scheduledHistoryUnavailable')}<button type="button" onClick={() => void loadHistory()}>{t('calendar.scheduledRetry')}</button></div>
           : history === null ? <p>{t('calendar.scheduledLoadingHistory')}</p>
             : historyRows.length === 0 ? <p>{t('calendar.scheduledNoHistory')}</p>
-              : <ol>{historyRows.map((trigger) => <li key={trigger.id}><div><strong>{trigger.kind === 'manual' ? t('calendar.scheduledManual') : t('calendar.scheduledPlanned')}</strong><span>{statusLabel(trigger.status)}</span></div><time>{new Date(trigger.scheduled_at ?? trigger.created_at).toLocaleString(dateLocale)}</time>{trigger.target_thread_id && onOpenThread ? <button type="button" onClick={() => onOpenThread(trigger.target_thread_id!)}>{t('calendar.scheduledOpenThread')}</button> : null}</li>)}</ol>}
+              : <ol>{historyRows.map((trigger) => <li key={trigger.id}><div><strong>{trigger.kind === 'manual' ? t('calendar.scheduledManual') : t('calendar.scheduledPlanned')}</strong><span>{statusLabel(trigger.status)}</span></div>
+                <time dateTime={trigger.scheduled_at ?? trigger.created_at}>
+                  {new Date(trigger.scheduled_at ?? trigger.created_at).toLocaleString(dateLocale, { timeZone: task.rule.time_zone })}
+                </time>
+                {trigger.target_thread_id && onOpenThread ? <button type="button" onClick={() => onOpenThread(trigger.target_thread_id!)}>{t('calendar.scheduledOpenThread')}</button> : null}</li>)}</ol>}
         {!historyError && history !== null && historyHasMore ? <button type="button" disabled={historyLoadingMore} onClick={() => void loadOlderHistory()}>{historyLoadingMore ? t('calendar.scheduledLoadingOlder') : t('calendar.scheduledLoadOlder')}</button> : null}
         {historyLoadMoreError ? <div role="alert">{t('calendar.scheduledOlderHistoryUnavailable')}</div> : null}
       </section>
@@ -645,6 +676,14 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
   const [selectedDate, setSelectedDate] = useState<string | null>(initialSelectedDate);
   const [calendarFocusKey, setCalendarFocusKey] = useState(initialSelectedDate);
   const [calendarData, setCalendarData] = useState<Record<string, CalendarListEntry[]>>({});
+  const [diaryStatus, setDiaryStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [openingEntry, setOpeningEntry] = useState<string | null>(null);
+  const [failedEntry, setFailedEntry] = useState<string | null>(null);
+  const [deletingEntries, setDeletingEntries] = useState<Set<string>>(new Set());
+  const diaryOwner = useRef(0);
+  const diaryListRead = useRef(0);
+  const diaryEntryRead = useRef(0);
+  const deletedEntries = useRef(new Set<string>());
   const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
   const [scheduledTriggers, setScheduledTriggers] = useState<ScheduledTrigger[]>([]);
   const [selectedResultTaskId, setSelectedResultTaskId] = useState<string | null>(null);
@@ -678,16 +717,12 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
     return () => { window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
   }, [activeTab, tooltipTab]);
   const tasksActive = activeTab === 'tasks' && isAuthenticated;
-  const requestContext = JSON.stringify([isAuthenticated, user?.id, selectedDate, timezone]);
-  const requestContextRef = useRef(requestContext);
-  requestContextRef.current = requestContext;
+  // A fresh identity distinguishes returning to the same date from the original selection.
+  const requestContext = useMemo(() => ({ isAuthenticated, userId: user?.id, selectedDate, timezone }),
+    [isAuthenticated, user?.id, selectedDate, timezone]);
+  const requestContextRef = useRef<typeof requestContext | null>(requestContext);
   const scheduledRequestRef = useRef('');
   const scheduledGenerationRef = useRef(0);
-  const scheduledMountedRef = useRef(true);
-  useEffect(() => {
-    scheduledMountedRef.current = true;
-    return () => { scheduledMountedRef.current = false; scheduledRequestRef.current = ''; };
-  }, []);
   useEffect(() => {
     if (isAuthenticated) return;
     const restoreFocus = activeTab === 'tasks' || tabFocusRef.current === 'tasks';
@@ -719,24 +754,33 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
   const manualRequestKeys = useRef(new Map<string, string>());
   const activeRefreshCountRef = useRef(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // A pending manual run can be retried on another date, only by its original account.
+    manualRequestKeys.current = new Map();
+    setArrangePrompt('');
+  }, [isAuthenticated, user?.id]);
+
+  useLayoutEffect(() => {
+    requestContextRef.current = requestContext;
     scheduledRequestRef.current = ''; scheduledGenerationRef.current += 1;
     setScheduledTasks([]); setScheduledTriggers([]); setScheduledError(false); setScheduledLoading(false);
     setSelectedResultTaskId(null);
     panelRefs.current.forEach((panel) => { panel.scrollTop = 0; });
     mobileScrollRef.current.clear();
-  }, [isAuthenticated, user?.id, selectedDate, timezone]);
+    return () => { requestContextRef.current = null; };
+  }, [requestContext]);
 
   useEffect(() => {
     if (!isAuthenticated || !selectedDate || !tasksActive) return;
-    const requestKey = `${requestContext}:${scheduledRefresh}`;
+    const requestKey = String(scheduledRefresh);
     if (scheduledRequestRef.current === requestKey) return;
     scheduledRequestRef.current = requestKey;
     const generation = ++scheduledGenerationRef.current;
-    const accepts = () => scheduledMountedRef.current && scheduledGenerationRef.current === generation && requestContextRef.current === requestContext
+    const accepts = () => scheduledGenerationRef.current === generation && requestContextRef.current === requestContext
       && scheduledRequestRef.current === requestKey;
     setScheduledError(false); setScheduledLoading(true);
     getScheduledDay(selectedDate, timezone).then(async (result) => {
+      if (!accepts()) return;
       const known = new Set(result.tasks.map((task) => task.id));
       const historicalIds = [...new Set(result.triggers.map((trigger) => trigger.task_id))].filter((id) => !known.has(id));
       const historical = await Promise.all(historicalIds.map((id) => getScheduledTask(id).catch(() => null)));
@@ -773,32 +817,37 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
     return () => window.clearTimeout(timer);
   }, [activeTriggerKey, documentVisible, isAuthenticated, refreshScheduled, scheduledLoading, selectedDate, timezone, tasksActive]);
   const actOnTask = useCallback(async (task: ScheduledTask, action: ScheduledTaskAction,
-    desired?: ScheduledTaskDesired): Promise<ScheduledTaskActionResult> => {
-    const manualRequestKey = action === 'run' ? (manualRequestKeys.current.get(task.id) ?? crypto.randomUUID()) : null;
-    if (manualRequestKey) manualRequestKeys.current.set(task.id, manualRequestKey);
+    desired?: ScheduledTaskDesired): Promise<ScheduledTaskActionResult | null> => {
+    const accepts = () => requestContextRef.current === requestContext;
+    if (!accepts()) return null;
+    const keys = manualRequestKeys.current;
+    const manualRequestKey = action === 'run' ? (keys.get(task.id) ?? crypto.randomUUID()) : null;
+    if (manualRequestKey) keys.set(task.id, manualRequestKey);
+    const finishManualRequest = () => {
+      if (manualRequestKey && keys.get(task.id) === manualRequestKey) keys.delete(task.id);
+    };
     try {
-      let result: ScheduledTaskActionResult;
       if (action === 'run') {
         const runResult = await updateScheduledTask(task.id, 'run', { manual_request_key: manualRequestKey! });
-        manualRequestKeys.current.delete(task.id);
+        finishManualRequest();
+        if (!accepts()) return null;
         setScheduledTriggers((items) => [runResult.trigger, ...items.filter((item) => item.id !== runResult.trigger.id)]);
-        result = runResult;
-      } else if (action === 'edit') {
-        const definitionResult = await updateScheduledTask(task.id, 'edit', { expected_revision: task.revision, ...desired! });
-        setScheduledTasks((items) => items.map((item) => item.id === task.id ? definitionResult.task : item));
-        result = definitionResult;
-      } else {
-        const definitionResult = await updateScheduledTask(task.id, action, { expected_revision: task.revision });
-        setScheduledTasks((items) => items.map((item) => item.id === task.id ? definitionResult.task : item));
-        result = definitionResult;
+        return runResult;
       }
+      const result = action === 'edit'
+        ? await updateScheduledTask(task.id, 'edit', { expected_revision: task.revision, ...desired! })
+        : await updateScheduledTask(task.id, action, { expected_revision: task.revision });
+      if (!accepts()) return null;
+      setScheduledTasks(items => items.map(item => item.id === task.id ? result.task : item));
       return result;
     } catch (error) {
       if (action === 'run' && error instanceof ScheduledTaskApiError) {
-        manualRequestKeys.current.delete(task.id);
+        finishManualRequest();
       }
+      if (!accepts()) return null;
       if (error instanceof ScheduledTaskApiError && error.code === 'SCHEDULE_REVISION_CONFLICT') {
         const latest = await getScheduledTask(task.id).catch(() => null);
+        if (!accepts()) return null;
         if (latest?.task) {
           setScheduledTasks((items) => items.map((item) => item.id === task.id ? latest.task! : item));
           throw new ScheduledTaskConflictError(latest.task);
@@ -806,7 +855,7 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
       }
       throw error;
     }
-  }, []);
+  }, [requestContext]);
 
   useEffect(() => {
     if (!initialDateKey) return;
@@ -815,13 +864,40 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
     setCurrentMonth(new Date(initial.getFullYear(), initial.getMonth(), 1));
   }, [initialDateKey]);
 
+  // Identity changes invalidate reads even if a later selection returns to the same date or account.
+  useLayoutEffect(() => {
+    setCalendarData({});
+    setDiaryStatus('loading');
+    setDeletingEntries(new Set());
+    deletedEntries.current.clear();
+    return () => { diaryOwner.current++; diaryListRead.current++; };
+  }, [isAuthenticated, user?.id, timezone]);
+  useLayoutEffect(() => {
+    setOpeningEntry(null);
+    setFailedEntry(null);
+    return () => { diaryEntryRead.current++; };
+  }, [requestContext, activeTab]);
+
+  const clearDeniedDiary = useCallback(() => {
+    diaryListRead.current++;
+    diaryEntryRead.current++;
+    setOpeningEntry(null);
+    setFailedEntry(null);
+    setCalendarData({});
+    setDiaryStatus('failed');
+  }, []);
   const refreshCalendarData = useCallback(async () => {
+    const request = ++diaryListRead.current;
+    setDiaryStatus('loading');
     if (isAuthenticated) {
       try {
         const { listSessions } = await import('../api/voiceApi');
+        if (request !== diaryListRead.current) return;
         const sessions = await listSessions(timezone);
+        if (request !== diaryListRead.current) return;
         const grouped: Record<string, CalendarListEntry[]> = {};
         sessions.forEach((session: UserSession) => {
+          if (deletedEntries.current.has(session.id)) return;
           const dateKey = session.date_key || getLocalDayKey(session.created_at || session.updated_at, timezone);
           if (!dateKey) return;
           const timestamp = parseFlexibleTimestamp(session.updated_at || session.created_at)?.getTime() ?? Date.now();
@@ -829,13 +905,20 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
           grouped[dateKey].push({ id: session.id, timestamp,
             firstLine: session.first_line || session.name || t('calendar.untitled') });
         });
-        setCalendarData(grouped); return;
-      } catch (error) { console.error('Failed to load calendar from database:', error); }
+        setCalendarData(grouped);
+        setDiaryStatus('ready');
+      } catch (error) {
+        if (request !== diaryListRead.current) return;
+        if (diaryAccessDenied(error)) clearDeniedDiary();
+        else setDiaryStatus('failed');
+      }
+      return;
     }
     const localData = getCalendarData();
     setCalendarData(Object.fromEntries(Object.entries(localData).map(([dateKey, entries]) => [dateKey,
       entries.map((entry) => ({ id: entry.id, timestamp: entry.timestamp, firstLine: entry.firstLine, state: entry.state }))])));
-  }, [isAuthenticated, t, timezone]);
+    setDiaryStatus('ready');
+  }, [isAuthenticated, user?.id, clearDeniedDiary, t, timezone]);
   useEffect(() => { void refreshCalendarData(); }, [refreshCalendarData]);
 
   const today = getTodayKeyInTimeZone(timezone);
@@ -877,24 +960,65 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
 
   const handleDeleteEntry = async (dateKey: string, entryId: string) => {
     const entry = calendarData[dateKey]?.find(item => item.id === entryId);
+    if (!entry || deletingEntries.has(entryId)) return;
     const target = entry?.firstLine?.trim();
     if (!window.confirm([target, dateKey, t('calendar.deleteConfirm')].filter(Boolean).join('\n\n'))) return;
     if (isAuthenticated) {
+      const owner = diaryOwner.current;
+      setDeletingEntries(current => new Set(current).add(entryId));
+      if (openingEntry === entryId) {
+        diaryEntryRead.current++;
+        setOpeningEntry(null);
+      }
       try {
-        const { deleteSession } = await import('../api/voiceApi'); await deleteSession(entryId);
-        await refreshCalendarData(); onEntryDeleted?.(entryId);
-      } catch (error) { console.error('Failed to delete from database:', error); window.alert(t('calendar.deleteError')); }
+        const { deleteSession } = await import('../api/voiceApi');
+        if (owner !== diaryOwner.current) return;
+        await deleteSession(entryId);
+        // The editor owns account and active-entry checks even when Calendar has already closed.
+        onEntryDeleted?.(entryId);
+        if (owner !== diaryOwner.current) return;
+        deletedEntries.current.add(entryId);
+        setCalendarData(current => {
+          const next = { ...current };
+          const remaining = current[dateKey]?.filter(item => item.id !== entryId);
+          if (remaining?.length) next[dateKey] = remaining;
+          else delete next[dateKey];
+          return next;
+        });
+        void refreshCalendarData();
+      } catch (error) {
+        if (owner !== diaryOwner.current) return;
+        if (diaryAccessDenied(error)) clearDeniedDiary();
+        else window.alert(t('calendar.deleteError'));
+      } finally {
+        if (owner === diaryOwner.current) setDeletingEntries(current => {
+          const next = new Set(current); next.delete(entryId); return next;
+        });
+      }
     } else { deleteEntry(dateKey, entryId); setCalendarData(getCalendarData()); onEntryDeleted?.(entryId); }
   };
 
   const selectedEntries = selectedDate ? calendarData[selectedDate] ?? [] : [];
   const handleOpenEntry = async (entry: CalendarListEntry) => {
+    if (openingEntry === entry.id || deletingEntries.has(entry.id) || deletedEntries.current.has(entry.id)) return;
     if (isAuthenticated) {
+      const request = ++diaryEntryRead.current;
+      setOpeningEntry(entry.id);
+      setFailedEntry(null);
       try {
-        const { getSession } = await import('../api/voiceApi'); const full = await getSession(entry.id);
-        if (!full?.editor_state) { window.alert(t('calendar.loadError')); return; }
+        const { getSession } = await import('../api/voiceApi');
+        if (request !== diaryEntryRead.current) return;
+        const full = await getSession(entry.id);
+        if (request !== diaryEntryRead.current || deletedEntries.current.has(entry.id)) return;
+        if (!full?.editor_state || full.id !== entry.id) { setFailedEntry(entry.id); return; }
         onLoadEntry({ id: entry.id, timestamp: entry.timestamp, state: full.editor_state, firstLine: entry.firstLine }); onClose();
-      } catch (error) { console.error('Failed to load session:', error); window.alert(t('calendar.loadError')); }
+      } catch (error) {
+        if (request !== diaryEntryRead.current) return;
+        if (diaryAccessDenied(error)) clearDeniedDiary();
+        else setFailedEntry(entry.id);
+      } finally {
+        if (request === diaryEntryRead.current) setOpeningEntry(null);
+      }
     } else if (entry.state) { onLoadEntry(entry as CalendarEntry); onClose(); }
   };
 
@@ -905,7 +1029,7 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
   const onDraftDirtyChange = useCallback((taskId: string, dirty: boolean) => {
     if (dirty) dirtyDraftsRef.current.set(taskId, true); else dirtyDraftsRef.current.delete(taskId);
   }, []);
-  const closeDialog = useCallback(() => onClose(), [onClose]);
+  const closeDialog = useCallback(() => { diaryEntryRead.current++; onClose(); }, [onClose]);
 
   useEffect(() => {
     const closeTopSubpanel = (event: KeyboardEvent) => {
@@ -1053,23 +1177,35 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
             ref={(element) => { if (element) panelRefs.current.set('diary', element); }}>
             <header className="calendar-popup__section-heading calendar-popup__card-header">
               <h3 id="calendar-popup-diary-title">{t('calendar.diarySectionTitleForDate', { date: selectedDateLabel })}</h3>
-              <span className="calendar-popup__card-count" aria-live="polite">{t('calendar.entriesLabel', { count: selectedEntries.length })}</span>
+              {diaryStatus === 'ready' && <span className="calendar-popup__card-count" aria-live="polite">{t('calendar.entriesLabel', { count: selectedEntries.length })}</span>}
             </header>
             <div className="calendar-popup__card-body">
-              {selectedEntries.length === 0 ? <p className="calendar-popup__empty">{t('calendar.noEntriesForDate')}</p>
-                : <div className="calendar-popup__diary-list">{selectedEntries.map((entry) => {
+              {diaryStatus === 'loading' && <div className="calendar-popup__loading" role="status">{t('calendar.diaryLoading')}</div>}
+              {diaryStatus === 'failed' && <div className="calendar-popup__alert" role="alert">
+                <span>{t('calendar.diaryLoadFailed')}</span>
+                <button type="button" onClick={() => void refreshCalendarData()}>{t('calendar.scheduledRetry')}</button>
+              </div>}
+              {diaryStatus === 'ready' && !selectedEntries.length && <p className="calendar-popup__empty">{t('calendar.noEntriesForDate')}</p>}
+              {selectedEntries.length > 0 && <div className="calendar-popup__diary-list">{selectedEntries.map((entry) => {
                   const isCurrentEntry = currentEntryId === entry.id;
-                  const time = new Date(entry.timestamp).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' });
+                  const time = new Date(entry.timestamp).toLocaleTimeString(dateLocale, { timeZone: timezone, hour: '2-digit', minute: '2-digit' });
                   return <article key={entry.id}
                     className={['calendar-popup__diary', isCurrentEntry ? 'calendar-popup__diary--current' : ''].filter(Boolean).join(' ')}>
                     <button type="button" className="calendar-popup__diary-open"
+                      aria-busy={openingEntry === entry.id} disabled={deletingEntries.has(entry.id)}
+                      aria-disabled={openingEntry === entry.id}
                       aria-label={t('calendar.openButton') + ': ' + entry.firstLine} onClick={() => void handleOpenEntry(entry)}>
                       <span>{time}</span>{isCurrentEntry ? <em>{t('calendar.currentEntryLabel')}</em> : null}
                       <strong>{entry.firstLine}</strong>
+                      {openingEntry === entry.id && <small role="status">{t('calendar.diaryLoading')}</small>}
                     </button>
-                    <button type="button" className="calendar-popup__diary-delete"
+                    <button type="button" className="calendar-popup__diary-delete" disabled={deletingEntries.has(entry.id)}
                       aria-label={t('calendar.deleteButton') + ': ' + entry.firstLine}
                       onClick={() => void handleDeleteEntry(selectedDate, entry.id)}>{t('calendar.deleteButton')}</button>
+                    {failedEntry === entry.id && <div className="calendar-popup__alert" role="alert">
+                      <span>{t('calendar.loadError')}</span>
+                      <button type="button" disabled={deletingEntries.has(entry.id)} onClick={() => void handleOpenEntry(entry)}>{t('calendar.scheduledRetry')}</button>
+                    </div>}
                   </article>;
                 })}</div>}
             </div>

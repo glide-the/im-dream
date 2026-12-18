@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: record-specific unknown state survives other writes, filtering and translation changes.
 // [Input] Actual Settings presenters, shared hook/API, synthetic HTTP and installed Chrome.
 // [Output] Menu/dialog, revocation/recovery, theme/locale/responsive and native-boundary evidence.
 // [Pos] Technical isolation: UI changes; API/ownership/CSRF contract retained; Project/Episode/Artifact/.dream/Run/Hook/DB/model out of scope.
@@ -87,6 +88,12 @@ for(const width of [1200,390])for(const theme of ['Light','Dark'])test(`settings
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(scenarios.get(page)!.writes).toHaveLength(0);
   await page.screenshot({path:testInfo.outputPath('share-settings.png')});
   await dialog.getByRole('button',{name:'查看链接信息'}).click();await expect(dialog.getByRole('textbox',{name:'分享链接'})).toHaveValue('https://public.example/share/'+'a'.repeat(43));
+  const address = dialog.getByRole('textbox', {name: '分享链接'});
+  await address.focus();
+  expect(await address.evaluate(node => {
+    const field = node as HTMLTextAreaElement;
+    return field.selectionStart === 0 && field.selectionEnd === field.value.length && field.scrollWidth <= field.clientWidth;
+  })).toBe(true);
   await dialog.getByRole('button',{name:'网络上拥有该链接的任何人',exact:true}).click();await page.keyboard.press('Escape');await expect(dialog).toBeVisible();await expect(dialog.getByRole('menu')).toHaveCount(0);
   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(more(page)).toBeFocused();
 });
@@ -132,7 +139,55 @@ test('deleted original retains sharing access and disables only source navigatio
 });
 
 test('native presenter uses the same three actions, access settings and platform copy owner',async({page})=>{
-  await openList(page,true);await page.getByRole('button',{name:'⋯',exact:true}).first().click();await page.getByRole('button',{name:'拷贝链接',exact:true}).click();await expect.poll(async()=>(await facts(page)).copied).toHaveLength(1);
-  await page.getByRole('button',{name:'⋯',exact:true}).first().click();await page.getByRole('button',{name:'查看',exact:true}).click();await expect.poll(async()=>(await facts(page)).opened).toEqual(['https://public.example/share/'+'a'.repeat(43)]);
-  await page.getByRole('button',{name:'⋯',exact:true}).first().click();await page.getByRole('button',{name:'设置',exact:true}).click();await expect(page.getByRole('heading',{name:'共享设置'})).toBeVisible();await page.getByRole('button',{name:/网络上拥有该链接的任何人/}).click();await page.getByRole('button',{name:'使链接失效',exact:true}).click();await expect(page.getByRole('heading',{name:'共享设置'})).toHaveCount(0);await expect(page.getByText('保留的另一份对话',{exact:true})).toBeVisible();expect(scenarios.get(page)!.writes).toHaveLength(1);
+  await openList(page,true);await more(page).click();await page.getByRole('button',{name:'拷贝链接',exact:true}).click();await expect.poll(async()=>(await facts(page)).copied).toHaveLength(1);
+  await more(page).click();await page.getByRole('button',{name:'查看',exact:true}).click();await expect.poll(async()=>(await facts(page)).opened).toEqual(['https://public.example/share/'+'a'.repeat(43)]);
+  await more(page).click();await page.getByRole('button',{name:'设置',exact:true}).click();await expect(page.getByRole('heading',{name:'共享设置'})).toBeVisible();await page.getByRole('button',{name:/网络上拥有该链接的任何人/}).click();await page.getByRole('button',{name:'使链接失效',exact:true}).click();await expect(page.getByRole('heading',{name:'共享设置'})).toHaveCount(0);await expect(page.getByText('保留的另一份对话',{exact:true})).toBeVisible();expect(scenarios.get(page)!.writes).toHaveLength(1);
+});
+
+for (const committed of [true, false]) test('only a single-record read resolves a pending result after another revoke, committed=' + committed, async ({page}) => {
+  const state = scenarios.get(page)!;
+  state.fault = 500;
+  state.commitOnError = committed;
+  await openList(page);
+  const dialog = await openSettings(page);
+  await revoke(page);
+  await expect(dialog.getByRole('status')).toContainText('结果待确认');
+  await dialog.getByRole('button', {name: '关闭', exact: true}).click();
+  await expect(more(page)).toBeDisabled();
+  state.fault = 0;
+  await page.getByRole('button', {name: '保留的另一份对话的操作'}).click();
+  await page.getByRole('menuitem', {name: '设置', exact: true}).click();
+  await revoke(page);
+  await expect(dialog).toHaveCount(0);
+  await expect(more(page)).toBeDisabled();
+  await page.getByRole('button', {name: '已失效', exact: true}).click();
+  await expect(page.getByRole('button', {name: '保留的另一份对话的操作'})).toBeEnabled();
+  await page.getByRole('button', {name: 'English', exact: true}).click();
+  await page.getByRole('button', {name: 'Active', exact: true}).click();
+  const locked = page.getByRole('button', {name: 'Actions for ' + title});
+  await expect(locked).toBeDisabled();
+  const row = page.getByRole('status').filter({hasText: 'The result is not confirmed'});
+  await expect(row).toBeVisible();
+  expect(state.reads.filter(path => path.endsWith(first))).toHaveLength(0);
+  await row.getByRole('button', {name: 'Refresh status'}).click();
+  if (committed) await expect(locked).toHaveCount(0);
+  else await expect(locked).toBeEnabled();
+  expect(state.reads.filter(path => path.endsWith(first))).toHaveLength(1);
+  expect(state.writes.map(write => write.id)).toEqual([first, second]);
+});
+
+test('switching owners clears an unresolved revoke and keeps account views separate', async ({page}) => {
+  const state = scenarios.get(page)!;
+  state.fault = 500;
+  await openList(page);
+  const dialog = await openSettings(page);
+  await revoke(page);
+  await expect(dialog.getByRole('status')).toContainText('结果待确认');
+  state.owner = '84';
+  state.records = [];
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:replace-account')));
+  await page.getByRole('button', {name: /AI对话/}).click();
+  await expect(page.getByText(title, {exact: true})).toHaveCount(0);
+  await expect(page.getByText(/结果待确认/)).toHaveCount(0);
+  expect(state.writes).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: allow selection of the complete wrapped share address in compact layouts.
 // [Input] The selected owned share, confirmed status, pending operation and original actions.
 // [Output] Shared-access settings, single-link revocation and recoverable status feedback.
 // [Pos] Accessible settings dialog; publication, permissions and state remain server-owned.
@@ -68,7 +69,7 @@ export default function ExternalShareSettingsDialog({share, address, pending, er
       <button type="button" aria-expanded={details} onClick={() => setDetails(!details)}>{t('externalShare.details')}</button>
     </div>
     {details ? <div className="external-links__detail">
-      <label>{t('externalShare.link')}<input aria-label={t('externalShare.link')} readOnly value={address} onFocus={event => event.target.select()}/></label>
+      <label>{t('externalShare.link')}<textarea rows={3} wrap="soft" aria-label={t('externalShare.link')} readOnly value={address} onFocus={event => event.target.select()}/></label>
       <p>{t('externalShare.published')}: {new Date(share.created_at).toLocaleString(i18n.language)}</p>
       {share.revoked_at ? <><p>{t('externalShare.revokedAt')}: {new Date(share.revoked_at).toLocaleString(i18n.language)}</p><p>{t('externalShare.revokedReason')}</p></> : null}
     </div> : null}

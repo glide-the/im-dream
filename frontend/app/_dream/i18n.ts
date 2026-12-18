@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Name controls and recovery feedback across the UI v3.1 surfaces.
 // [Sync] 2026-11-27: 移除已中断输入要求返回原设备的提示。
 // [Sync] 2026-11-26: explain pending turn reconciliation without suggesting another send.
 // [Sync] 2026-11-26: localize Reflections progress, stop, settlement, and retry feedback.
@@ -99,6 +100,36 @@ const LANGUAGE_STORAGE_KEY = 'ink-language';
 const resources = {
   en: {
     translation: {
+      writingComments: {
+        star: "Star comment",
+        negative: "Mark as unhelpful and collapse",
+        collapse: "Collapse comment",
+        choose: "View comment {{index}} of {{count}}",
+        reply: "Reply to {{name}}",
+        you: "You",
+        send: "Send",
+        thinking: "Thinking…",
+      },
+      entryPrompt: {
+        finishFailed: "Data imported. We couldn’t finish setup. Try again to finish without importing twice.",
+        finish: "Retry setup",
+        skipHint: "Skipping removes the local import data from this browser.",
+        skipError: "Could not skip the import. Try again.",
+        importError: "Import failed. Your local data is still available. Please try again.",
+        tooLarge: "This data is too large for one import. Keep your local data and try again later.",
+        imported: "Imported {{sessions}} sessions, {{pictures}} pictures, {{preferences}} preferences and {{reports}} reports.",
+        loading: "Loading…",
+        migrateTitle: "Migrate Your Data?",
+        migrateDescription: "We found data in your browser. Would you like to move your sessions, pictures, and preferences to your account?",
+        migrate: "Migrate Data",
+        working: "Migrating…",
+        skip: "Skip",
+        skipping: "Skipping…",
+        fresh: "Start Fresh?",
+        freshDescription: "This will delete all your current writing and comments. This action cannot be undone.",
+        deleteAll: "Delete All",
+        cancel: "Cancel",
+      },
       externalShare: {copy:'Copy link', view:'View', settings:'Settings', shareSettings:'Share settings', close:'Close', generalAccess:'General access', anyone:'Anyone on the web with this link', canView:'Can view', cannotView:'No access', accessRevoked:'Link access revoked', accessHint:'Anyone who knows this link can view this shared content.', revokeHint:'The current URL will stop working.', revokedHint:'This URL no longer allows access. Share the original content again to create a new link.', title:'External links', description:'Manage shared AI conversations and notes', publishFailed:'The conversation could not be shared. Please retry.', changed:'The conversation has changed. Close sharing and open it again.', linkHint:'Anyone with this link can read the text snapshot. You can revoke it in Settings → External links.', chat:'AI conversations', note:'Notes', active:'Active', revoked:'Revoked', status:'Status', activeCount:'Active links', content:'Content', link:'Share link', published:'Published', revokedAt:'Revoked at', revokedReason:'Revoked by the owner.', more:'Actions for {{title}}', open:'Open public page', source:'View original', revoke:'Revoke link', details:'Link details', refresh:'Refresh status', loading:'Loading links…', loadMore:'Load more', emptyActive:'No active links', emptyRevoked:'No revoked links', sourceDeleted:'Original content deleted', loadFailed:'Links could not be refreshed. Your last confirmed records are retained.', revokeFailed:'The link could not be revoked. Please retry.', unknown:'The result is not confirmed. Refresh the status.', revoking:'Revoking this link…', revokeSucceeded:'Link revoked.', noLongerActive:'This link has been revoked.', revokedCopy:'This link has been revoked. Click again to create a new link.', openFailed:'The content could not be opened. Refresh and retry.'},
       noteArticle: {
         read: 'Preview {{name}}', original: 'Open original', continueWriting: 'Write on a new line', line: 'Journal line {{number}}',
@@ -129,6 +160,7 @@ const resources = {
         resources: 'Remote resources'
       },
       morePage: {
+        logout: "Logout",
         intro: 'Write today. Look back when you need to.',
         journal: 'Your journal',
         preferences: 'App preferences',
@@ -200,7 +232,7 @@ const resources = {
             model: 'AI models',
             about: 'About'
           },
-          preferences: { back: 'Back', saveUnconfirmed: 'Appearance is applied on this device. The account save could not be confirmed.', localSaveFailed: 'Display preference could not be saved. Please try again.' },
+          preferences: { back: 'Back', retry: 'Retry', saveUnconfirmed: 'Appearance is applied on this device. The account save could not be confirmed.', localSaveFailed: 'Display preference could not be saved. Please try again.' },
           general: {
             description: 'Adjust the interface language and workspace display preferences.'
           },
@@ -244,6 +276,10 @@ const resources = {
         }
       },
       analysis: {
+        configurePrompts: "Configure prompts for {{title}}",
+        previousResult: "Previous result",
+        nextResult: "Next result",
+        goToResult: "Go to result {{index}}, {{title}}",
         title: 'Reflections',
         detailResize: {label: 'Resize reflection details', hint: 'Drag up or down to resize. Release to snap.'},
         subtitle: 'Patterns and insights woven through your words',
@@ -485,6 +521,12 @@ const resources = {
         }
       },
       timeline: {
+        openImage: "View image for {{date}}",
+        starredComments: "Starred comments",
+        loadingComments: "Loading comments…",
+        emptyComments: "No starred comments yet.",
+        commentsFailed: "Comments could not be loaded.",
+        imageFailed: "The full image could not be loaded.",
         today: 'Today',
         entryCount_one: '{{count}} entry',
         entryCount_other: '{{count}} entries',
@@ -517,6 +559,9 @@ const resources = {
         }
       },
       calendar: {
+        diaryLoadFailed: "Could not load journal entries.",
+        diaryLoading: "Loading journal entries…",
+        scheduledNoModels: "No models are available.",
         title: 'Calendar',
         tabsLabel: "Calendar sections",
         notion: {"title": "Notion documents", "settings": "Manage connector", "refresh": "Refresh", "login": "Sign in to connect Notion and view documents.", "unconnected": "Connect Notion to view documents.", "pending": "The Notion connection is not complete.", "expired": "Notion authorization expired. Reconnect in settings.", "ambiguous": "Choose the current Notion connection in settings.", "loading": "Loading documents…", "refreshing": "Refreshing documents…", "count": "{{count}} documents", "knownCount": "{{count}} known documents", "syncIncomplete": "Connector sync has not completed.", "syncError": "Connector sync failed.", "syncDisabled": "Automatic sync is off.", "observed": "Last synced: {{time}}", "coverage": "Documents come from the selected connector snapshot. New pages and unrecorded changes require connector sync.", "partial": "Some documents are unavailable. Refresh to try again.", "noCandidates": "The connector index contains no documents. Select resources and sync in settings.", "noToday": "No documents created or edited today were found.", "failed": "Unable to read Notion documents. Try again.", "adminPermission": "You no longer have access to this connection. Check connection settings.", "permission": "This connection cannot read these documents. Check Notion sharing permissions.", "resourceUnavailable": "This document is unavailable or its access changed.", "rateLimited": "Notion has received too many requests. Please retry later.", "upstream": "Notion is temporarily unavailable. Please retry later.", "timezone": "Unable to read date settings. Please retry.", "settingsUnavailable": "Unable to read connection or date settings. Please retry.", "contextChanged": "The connection changed. Refresh to read the current documents.", "stale": "Refresh failed. The last read documents are still shown.", "created": "Created on this date", "edited": "Edited today", "createdMark": "Created", "editedMark": "Edited", "open": "Open in Notion", "openAria": "Open {{title}} in Notion in a new tab", "urlUnavailable": "Unable to open this document. Refresh and retry.", "untitled": "Untitled document", "verifying": "Verifying documents updated today…", "noDate": "No documents created on this date were found.", "needsSync": "The snapshot is missing or lacks upstream timestamps. Sync the connector in settings."},
@@ -698,6 +743,7 @@ const resources = {
           noConversations: 'No conversations are available yet.',
         },
         deck: {
+          metadataLoadFailed: "Could not load plugin details.",
           none: 'No Kastention',
           noneAgent: 'No Agent',
           loading: 'Loading…',
@@ -760,6 +806,7 @@ const resources = {
           earlier: 'Earlier'
         },
         history: {
+          deleteFailed: "Could not delete this conversation. Try again.",
           newChat: 'New chat',
           newShort: 'New',
           creating: 'Creating',
@@ -1240,6 +1287,25 @@ const resources = {
           zoomIn: 'Zoom in'
         },
         workspaceFile: {
+          sidebarTitle: "Files",
+          refresh: "Refresh files",
+          uploadFiles: "Upload files",
+          uploadFolder: "Upload folder",
+          closeSidebar: "Close files",
+          openFolder: "Open {{name}}",
+          empty: "No files yet.",
+          readFailed: "Could not load files.",
+          downloadNamed: "Download {{name}}",
+          downloadZip: "Download {{name}} as ZIP",
+          deleteNamed: "Delete {{name}}",
+          dropHint: "Drop files here or use the upload buttons.",
+          uploadFailed: "Upload failed.",
+          deleteFailed: "Delete failed.",
+          downloadFailed: "Download failed.",
+          uploaded: "Uploaded {{count}} items.",
+          uploading: "Uploading…",
+          queued: "Queued",
+          uploadedItem: "Uploaded",
           confirmDeleteFile: 'Delete “{{path}}”? This permanently removes the file.',
           confirmDeleteFolder: 'Delete “{{path}}”? This permanently removes the folder and its contents.',
           checking: 'Checking Workspace…',
@@ -1327,6 +1393,36 @@ const resources = {
   },
   zh: {
     translation: {
+      writingComments: {
+        star: "星标评论",
+        negative: "标记为没有帮助并收起",
+        collapse: "收起评论",
+        choose: "查看第 {{index}} 条评论，共 {{count}} 条",
+        reply: "回复 {{name}}",
+        you: "你",
+        send: "发送",
+        thinking: "正在思考…",
+      },
+      entryPrompt: {
+        finishFailed: "数据已导入，完成状态保存失败。重试只保存状态，不会重复导入。",
+        finish: "重试保存状态",
+        skipHint: "跳过将清除此浏览器中待导入的本地数据。",
+        skipError: "跳过导入失败，请重试。",
+        importError: "导入失败，本地数据仍保留，请重试。",
+        tooLarge: "数据量超过单次导入上限。请保留本地数据，稍后重试。",
+        imported: "已导入 {{sessions}} 个会话、{{pictures}} 张图片、{{preferences}} 项偏好和 {{reports}} 份报告。",
+        loading: "正在加载…",
+        migrateTitle: "导入本机数据？",
+        migrateDescription: "此浏览器中有本地数据。要将会话、图片和偏好设置导入当前账户吗？",
+        migrate: "导入数据",
+        working: "正在导入…",
+        skip: "跳过",
+        skipping: "正在跳过…",
+        fresh: "清空当前写作？",
+        freshDescription: "当前写作内容和评论将被永久删除。此操作无法撤销。",
+        deleteAll: "全部删除",
+        cancel: "取消",
+      },
       externalShare: {copy:'拷贝链接', view:'查看', settings:'设置', shareSettings:'共享设置', close:'关闭', generalAccess:'通用访问权限', anyone:'网络上拥有该链接的任何人', canView:'可以查看', cannotView:'无法访问', accessRevoked:'链接访问已关闭', accessHint:'知道链接的任何人都可以查看这份分享内容。', revokeHint:'操作后，原地址将停止访问。', revokedHint:'此地址已停止访问。你可以从原内容重新分享，创建新的链接。', title:'外部链接', description:'管理已分享的AI对话和笔记', publishFailed:'对话分享失败，请重试。', changed:'对话已有更新，请关闭后重新打开分享。', linkHint:'持有链接的人可以阅读这份文字快照。你可以在设置的外部链接中使链接失效。', chat:'AI对话', note:'笔记', active:'有效', revoked:'已失效', status:'状态', activeCount:'有效链接', content:'内容', link:'分享链接', published:'发布时间', revokedAt:'失效时间', revokedReason:'失效原因：用户主动使链接失效。', more:'{{title}}的操作', open:'打开公开页面', source:'查看原内容', revoke:'使链接失效', details:'查看链接信息', refresh:'刷新状态', loading:'正在读取链接…', loadMore:'加载更多', emptyActive:'暂无有效链接', emptyRevoked:'暂无已失效链接', sourceDeleted:'原内容已删除', loadFailed:'链接更新失败，已保留上次确认的记录。', revokeFailed:'链接失效操作失败，请重试。', unknown:'操作结果待确认，请刷新状态。', revoking:'正在使此链接失效…', revokeSucceeded:'链接已失效。', noLongerActive:'此链接已失效。', revokedCopy:'此链接已失效，再次点击可创建新链接。', openFailed:'内容暂时无法打开，请刷新后重试。'},
       noteArticle: {
         read: '预览{{name}}', original: '打开原文', continueWriting: '另起一行', line: '日记第 {{number}} 行',
@@ -1357,6 +1453,7 @@ const resources = {
         resources: '远程资源链接'
       },
       morePage: {
+        logout: "退出登录",
         intro: '记录此刻，也回看走过的日子。',
         journal: '记录与回顾',
         preferences: '应用偏好',
@@ -1428,7 +1525,7 @@ const resources = {
             model: 'AI 模型',
             about: '关于'
           },
-          preferences: { back: '返回', saveUnconfirmed: '当前设备已应用外观，账户保存结果待确认。', localSaveFailed: '显示偏好保存失败，请重试。' },
+          preferences: { back: '返回', retry: '重试', saveUnconfirmed: '当前设备已应用外观，账户保存结果待确认。', localSaveFailed: '显示偏好保存失败，请重试。' },
           general: {
             description: '调整界面语言和工作区显示偏好。'
           },
@@ -1472,6 +1569,10 @@ const resources = {
         }
       },
       analysis: {
+        configurePrompts: "配置{{title}}提示词",
+        previousResult: "上一条",
+        nextResult: "下一条",
+        goToResult: "查看第 {{index}} 条，{{title}}",
         title: '回顾',
         detailResize: {label: '调整回顾详情高度', hint: '上下拖动调整高度，松手后自动吸附。'},
         subtitle: '读出文字里编织的脉络与启示',
@@ -1713,6 +1814,12 @@ const resources = {
         }
       },
       timeline: {
+        openImage: "查看 {{date}} 的图片",
+        starredComments: "星标评论",
+        loadingComments: "正在读取评论…",
+        emptyComments: "暂无星标评论。",
+        commentsFailed: "评论读取失败。",
+        imageFailed: "原图读取失败。",
         today: '今天',
         entryCount_one: '{{count}} 条记录',
         entryCount_other: '{{count}} 条记录',
@@ -1745,6 +1852,9 @@ const resources = {
         }
       },
       calendar: {
+        diaryLoadFailed: "日记列表读取失败。",
+        diaryLoading: "正在读取日记…",
+        scheduledNoModels: "当前没有可用模型。",
         title: '日历',
         tabsLabel: "日历栏目",
         notion: {"title": "Notion 文档", "settings": "管理连接器", "refresh": "刷新", "login": "登录后可连接 Notion 并查看文档。", "unconnected": "连接 Notion 后可查看文档。", "pending": "Notion 连接尚未完成。", "expired": "Notion 授权已失效，请重新连接。", "ambiguous": "请在设置中确认当前 Notion 连接。", "loading": "正在读取文档…", "refreshing": "正在刷新文档…", "count": "{{count}} 篇", "knownCount": "已知 {{count}} 篇", "syncIncomplete": "连接器同步尚未完成。", "syncError": "连接器同步失败。", "syncDisabled": "自动同步已关闭。", "observed": "最近同步：{{time}}", "coverage": "列表来自当前连接器的已选资源快照；新文档和未记录的变化需连接器同步。", "partial": "部分文档未能读取，请稍后刷新。", "noCandidates": "当前连接器索引没有文档，可前往设置选择资源并同步。", "noToday": "今天暂未发现新建或编辑的文档。", "failed": "暂时无法读取 Notion 文档，请重试。", "adminPermission": "当前账户已无权访问此连接，请检查连接设置。", "permission": "当前连接没有权限读取这些文档，请检查 Notion 分享权限。", "resourceUnavailable": "此文档当前不可用，可能已移除或访问权限已变化。", "rateLimited": "Notion 请求较多，请稍后重试。", "upstream": "Notion 暂时无法响应，请稍后重试。", "timezone": "无法读取日期设置，请重试。", "settingsUnavailable": "暂时无法读取连接或日期设置，请重试。", "contextChanged": "连接已变化，请刷新读取当前文档。", "stale": "刷新失败，仍显示上次读取的文档。", "created": "当日创建", "edited": "今天编辑", "createdMark": "创建", "editedMark": "编辑", "open": "在 Notion 中打开", "openAria": "在新标签中打开 Notion 文档：{{title}}", "urlUnavailable": "暂时无法打开，可刷新重试。", "untitled": "未命名文档", "verifying": "正在校验今天更新的文档…", "noDate": "该日没有创建的文档。", "needsSync": "快照尚未同步或缺少上游时间，请前往连接器同步以更新索引。"},
@@ -1926,6 +2036,7 @@ const resources = {
           noConversations: '暂无可打开的会话。',
         },
         deck: {
+          metadataLoadFailed: "插件信息加载失败。",
           none: '不使用卡片结构',
           noneAgent: '不使用 Agent',
           loading: '加载中…',
@@ -1987,6 +2098,7 @@ const resources = {
           earlier: '更早'
         },
         history: {
+          deleteFailed: "对话删除失败，请重试。",
           newChat: '新建对话',
           newShort: '新建',
           creating: '创建中',
@@ -2464,6 +2576,25 @@ const resources = {
           zoomIn: '放大'
         },
         workspaceFile: {
+          sidebarTitle: "文件",
+          refresh: "刷新文件",
+          uploadFiles: "上传文件",
+          uploadFolder: "上传文件夹",
+          closeSidebar: "关闭文件侧栏",
+          openFolder: "打开文件夹 {{name}}",
+          empty: "暂无文件。",
+          readFailed: "文件加载失败。",
+          downloadNamed: "下载 {{name}}",
+          downloadZip: "下载 {{name}} 的 ZIP 压缩包",
+          deleteNamed: "删除 {{name}}",
+          dropHint: "拖拽文件到这里，或使用上方按钮上传。",
+          uploadFailed: "上传失败。",
+          deleteFailed: "删除失败。",
+          downloadFailed: "下载失败。",
+          uploaded: "已上传 {{count}} 项。",
+          uploading: "正在上传…",
+          queued: "等待上传",
+          uploadedItem: "已上传",
           confirmDeleteFile: '确定删除“{{path}}”吗？此文件将被永久删除。',
           confirmDeleteFolder: '确定删除“{{path}}”吗？此文件夹及其中内容将被永久删除。',
           checking: '正在检查工作空间…',

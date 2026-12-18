@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Serialize General theme saves per session and retry the failed selection in place.
 // [Input] Original General settings fields, theme preference and authenticated HTTP.
 // [Output] Native language, appearance and Energy Bar controls with the original persistence scopes.
 // [Pos] Native General settings content; caller retains navigation, runtime and conversation ownership.
@@ -8,25 +9,15 @@ import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {getShowEnergyBar,INTERFACE_LANGUAGE_CODES,setInterfaceLanguage,setShowEnergyBar} from '../../../../src/platform/interfacePreferences.native';
 import {clientFetch} from '../../../../src/platform/transport';
-import {browserRequestHeaders} from '../../lib/browserSession';
-import {API_BASE} from '../../lib/apiBase';
-import {setThemeMode,type ThemeMode} from '../../utils/theme.native';
+import {useAppearancePreference} from './useAppearancePreference';
+import {setThemeMode} from '../../utils/theme.native';
 const THEME_OPTIONS=['light','system','dark'] as const;
 export default function GeneralSettings({onBack,transport=clientFetch,onSessionExpired}:{onBack:()=>void;transport?:typeof fetch;onSessionExpired?:()=>void}) {
   const {t,i18n}=useTranslation(),colors=useInkColors(),theme=useNativeThemeMode();
   const [showEnergy,setEnergy]=useState(getShowEnergyBar),[error,setError]=useState('');
   const text={color:colors['color-text-primary']},secondary={color:colors['color-text-secondary']};
   const language=(i18n.resolvedLanguage??i18n.language??'en').split('-')[0];
-  async function selectTheme(mode:ThemeMode) {
-    setError('');
-    try{setThemeMode(mode);}catch{setError(t('settings.workspace.preferences.localSaveFailed'));return;}
-    try {
-      // The existing General action applies locally before its original config PUT.
-      const response=await transport(`${API_BASE}/api/system-config`,{method:'PUT',headers:{'Content-Type':'application/json',...browserRequestHeaders()},body:JSON.stringify({theme:mode})});
-      if(response.status===401)onSessionExpired?.();
-      if(!response.ok)setError(t('settings.workspace.preferences.saveUnconfirmed'));
-    }catch{setError(t('settings.workspace.preferences.saveUnconfirmed'));}
-  }
+  const {failure,selectTheme}=useAppearancePreference(setThemeMode,transport,onSessionExpired);
   async function selectLanguage(code:string) {
     setError('');try{await setInterfaceLanguage(code);}catch{setError(t('settings.workspace.preferences.localSaveFailed'));}
   }
@@ -45,7 +36,13 @@ export default function GeneralSettings({onBack,transport=clientFetch,onSessionE
       </View>
       <View style={[styles.card,{backgroundColor:colors['color-bg-paper'],borderColor:colors['color-border-paper']}]}>
         <InkLabel style={[text,styles.label]}>{t('settings.workspace.theme.label')}</InkLabel><InkLabel style={secondary}>{t('settings.workspace.theme.description')}</InkLabel>
-        <View accessibilityRole="radiogroup" accessibilityLabel={t('settings.workspace.theme.label')} style={styles.options}>{THEME_OPTIONS.map(mode=><Pressable key={mode} accessibilityRole="radio" accessibilityState={{checked:theme===mode}} aria-checked={theme===mode} onPress={()=>void selectTheme(mode)} style={[styles.button,theme===mode?{backgroundColor:colors['color-bg-hover']}:undefined]}><InkLabel style={text}>{t(`settings.workspace.theme.options.${mode}`)}</InkLabel></Pressable>)}</View>
+        <View accessibilityRole="radiogroup" accessibilityLabel={t('settings.workspace.theme.label')} style={styles.options}>{THEME_OPTIONS.map(mode=><Pressable key={mode} accessibilityRole="radio" accessibilityState={{checked:theme===mode}} aria-checked={theme===mode} onPress={()=>selectTheme(mode)} style={[styles.button,theme===mode?{backgroundColor:colors['color-bg-hover']}:undefined]}><InkLabel style={text}>{t(`settings.workspace.theme.options.${mode}`)}</InkLabel></Pressable>)}</View>
+        {failure?<View style={styles.options}>
+          <InkLabel accessibilityRole="alert" style={{color:colors['color-state-error']}}>{t(`settings.workspace.preferences.${failure.message}`)}</InkLabel>
+          <Pressable accessibilityRole="button" style={styles.button} onPress={()=>selectTheme(failure.mode)}>
+            <InkLabel style={{color:colors['color-action-link']}}>{t('settings.workspace.preferences.retry')}</InkLabel>
+          </Pressable>
+        </View>:null}
       </View>
       <View style={[styles.card,{backgroundColor:colors['color-bg-paper'],borderColor:colors['color-border-paper']}]}>
         <InkLabel style={[text,styles.label]}>{t('settings.workspace.energy.label')}</InkLabel><InkLabel style={secondary}>{t('settings.workspace.energy.description')}</InkLabel>

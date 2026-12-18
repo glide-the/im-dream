@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: retain unknown run identities across dates, and isolate delayed mutations and conflict reads.
+// [Sync] 2026-12-18: require explicit model recovery without changing the user's task draft.
 // [Sync] 2026-10-07: edit v3 repeat presets, custom cadence, Chat mode and model through the production task DTO.
 // [Sync] 2026-10-07: make the canonical Chat Thread handoff phase explicit before checking its scoped navigation cancellation.
 // [Input] Production Calendar and shared API-boundary fixture.
@@ -6,7 +8,7 @@
 // [Sync] 2026-10-05: preserve task journeys while checking one visible paper, original diary access and scroll ownership.
 // [Sync] 2026-10-06: distinguish the unchanged month border/shadow from the borderless active right paper and RESULT spacing.
 import { expect, test } from '@playwright/test';
-import { installFixtures, openCalendar, openMore, readFloatingPaperSafety, expectFloatingPaperSafety, TARGET_THREAD_ID, TASK_ID } from './fixtures/calendarHarness';
+import { installWebCalendarFixtures as installFixtures, calendarTaskFixture, openCalendar, openMore, readFloatingPaperSafety, expectFloatingPaperSafety, TARGET_THREAD_ID, TASK_ID } from './fixtures/calendarHarness';
 import type { TaskRule } from './fixtures/calendarHarness';
 test.use({ channel: 'chrome' });
 test.describe.configure({ mode: 'serial' });
@@ -288,6 +290,69 @@ test('unknown manual-run response reuses one request key before creating a secon
   expect(fixture.getUnexpected()).toEqual([]);
 });
 
+test('the same account can reconcile an uncertain manual run after a date change', async ({page}) => {
+  const fixture = await installFixtures(page,{firstRunOutcome:'network_unknown'});
+  const {dialog} = await openCalendar(page);
+  const card = dialog.locator('.calendar-popup__task');
+  const run = async () => {
+    await openMore(card);
+    await card.getByRole('menuitem',{name:'立即运行',exact:true}).click();
+  };
+  await run();
+  await expect(card.getByRole('alert')).toContainText('正在确认是否已创建本次执行');
+  await dialog.getByRole('gridcell',{name:/2026.*9.*29/}).click();
+  await expect.poll(() => fixture.getDayReadCount()).toBeGreaterThanOrEqual(2);
+  await run();
+  await expect(card).toHaveClass(/calendar-popup__task--succeeded/);
+  const keys = fixture.getManualRequestKeys();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(fixture.getUnexpected()).toEqual([]);
+});
+
+for (const phase of ['save','conflict','reread'] as const) {
+  test(`a delayed edit ${phase} cannot overwrite a newly loaded day`,async ({page}) => {
+    const fixture = await installFixtures(page);
+    const {dialog} = await openCalendar(page);
+    const card = dialog.locator('.calendar-popup__task');
+    const endpoint = `**/api/claude-agent/scheduled-tasks/${TASK_ID}`;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    let rereads = 0;
+    await page.route(endpoint+'/edit',async route => {
+      if (phase !== 'reread') { held = true; await pending; }
+      if (phase === 'save') return route.fulfill({json:{task:{...calendarTaskFixture(),title:'旧日期写入',revision:2}}});
+      await route.fulfill({status:409,json:{detail:{error_code:'SCHEDULE_REVISION_CONFLICT'}}});
+    });
+    await page.route(endpoint,async route => {
+      rereads++;
+      if (phase === 'reread') { held = true; await pending; }
+      await route.fulfill({json:{task:{...calendarTaskFixture(),title:'旧日期重读',revision:3}}});
+    });
+    await card.getByRole('button',{name:/编辑/}).click();
+    const editor = page.getByRole('dialog',{name:/编辑“/});
+    await editor.getByLabel('标题').fill('旧日期写入');
+    await editor.getByRole('button',{name:'保存'}).click();
+    await expect.poll(() => held).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    await dialog.getByRole('gridcell',{name:/2026.*9.*29/}).click();
+    await expect(card).toContainText('晨间复盘');
+    await dialog.getByRole('gridcell',{name:/2026.*9.*28/}).click();
+    await expect(card).toContainText('晨间复盘');
+    const receipt = page.waitForResponse(phase === 'reread' ? endpoint : endpoint+'/edit');
+    release();
+    await (await receipt).finished();
+    await card.getByRole('button',{name:/编辑/}).click();
+    await expect(editor.getByLabel('标题')).toHaveValue('晨间复盘');
+    await expect(card).toContainText('晨间复盘');
+    expect(rereads).toBe(phase === 'reread' ? 1 : 0);
+    expect(fixture.getUnexpected()).toEqual([]);
+  });
+}
+
 test('task-free date keeps an independent empty task card beside diary content', async ({ page }) => {
   const fixture = await installFixtures(page, { empty: true, firstRunOutcome: 'success' });
   const { dialog } = await openCalendar(page);
@@ -435,6 +500,50 @@ test('edit changes a task to every ten minutes through the production DTO', asyn
   });
   expect(fixture.getUnexpected()).toEqual([]);
 });
+
+for (const alias of [null, 'retired-model']) {
+  test(`scheduled editor preserves ${alias ?? 'legacy null'} during catalog failures until an explicit model choice`, async ({page}) => {
+    const fixture = await installFixtures(page, {savedModelAlias: alias, firstEditConflict:false});
+    const {dialog} = await openCalendar(page);
+    let catalog: 'offline' | 'empty' | 'ready' = 'offline';
+    await page.route('**/api/gateway/models', route => {
+      if (catalog === 'offline') return route.fulfill({status:503,json:{detail:'unavailable'}});
+      if (catalog === 'empty') return route.fulfill({json:{data:[],defaultModelAlias:null}});
+      return route.fallback();
+    });
+    const edit = dialog.locator('.calendar-popup__task').first().getByRole('button', {name:/编辑/});
+    await edit.click();
+    const editor = page.getByRole('dialog', {name:/编辑/});
+    const model = editor.getByLabel('模型', {exact:true});
+    const save = editor.getByRole('button', {name:'保存',exact:true});
+    await expect(editor.getByRole('alert')).toContainText('模型目录暂不可用');
+    await expect(save).toBeDisabled();
+    await expect(model).toHaveValue(alias ?? '');
+    await editor.getByLabel('重复').selectOption('workdays');
+    catalog = 'empty';
+    await editor.getByRole('button',{name:'重试',exact:true}).click();
+    await expect(editor.getByRole('alert')).toContainText('当前没有可用模型。');
+    await expect(save).toBeDisabled();
+    catalog = 'ready';
+    await editor.getByRole('button',{name:'重试',exact:true}).click();
+    await expect(model).toBeEnabled();
+    await expect(editor.getByRole('alert')).toContainText(alias ?? '选择模型');
+    await expect(model).toHaveValue(alias ?? '');
+    await expect(save).toBeDisabled();
+    expect(fixture.getEditBodies()).toEqual([]);
+    await model.selectOption('dream-fast');
+    await save.click();
+    await expect(editor).toBeHidden();
+    expect(fixture.getEditBodies()).toHaveLength(1);
+    expect(fixture.getEditBodies()[0]).toMatchObject({model_alias:'dream-fast',expected_revision:1,
+      rule:{kind:'weekly',weekdays:['MO','TU','WE','TH','FR']}});
+    await edit.click();
+    await editor.getByRole('button',{name:'高级',exact:true}).click();
+    await expect(model).toHaveValue('dream-fast');
+    await expect(save).toBeEnabled();
+    expect(fixture.getUnexpected()).toEqual([]);
+  });
+}
 
 test('repeat presets and advanced Chat/model choices submit the v3 production DTO', async ({ page }) => {
   const fixture = await installFixtures(page, { firstEditConflict: false, firstRunOutcome: 'success' });

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: use effective next-run nullability and the timezone captured for each trigger.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Original scheduled-task identity/snapshot, authenticated read APIs and exact Thread navigation.
 // [Output] Native read-only task information, source/execution conversations, cadence and retry feedback.
@@ -9,7 +10,7 @@ import {getScheduledHistory,getScheduledTask,type ScheduledTask,type ScheduledTr
 import {clientFetch} from '../../../../src/platform/transport.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
-import {scheduledTaskConversations,scheduledTaskRuleText} from './scheduledTaskDetailPresentation';
+import {scheduledTaskConversations,scheduledTaskRuleText,scheduledTaskTime} from './scheduledTaskDetailPresentation';
 import type {ScheduledTaskMarkerSnapshot} from './scheduledTaskMarkerModel';
 import {IconClock,IconX} from './Icons';
 export default function ScheduledTaskDetailSidebar({taskId,snapshot,onClose,onOpenThread,onSessionExpired,transport=clientFetch}:{taskId:string;snapshot?:ScheduledTaskMarkerSnapshot|null;onClose:()=>void;onOpenThread:(id:string)=>void;onSessionExpired?:()=>void;transport?:typeof fetch}) {
@@ -30,7 +31,6 @@ export default function ScheduledTaskDetailSidebar({taskId,snapshot,onClose,onOp
   const currentTask=task?.id===taskId?task:null;
   const conversations=useMemo(()=>scheduledTaskConversations(currentTask?.source_thread_id,currentTask?triggers:[]),[currentTask,triggers]);
   const title=currentTask?.title??snapshot?.title??t('chat.scheduledTask.detailTitle'),ruleText=scheduledTaskRuleText(currentTask?.rule??snapshot?.rule,t),status=currentTask?.status??snapshot?.status;
-  const formatDate=(value:string|null|undefined)=>value?new Date(value).toLocaleString(i18n.language):'—';
   const text={color:colors['color-text-primary']},muted={color:colors['color-text-secondary']};
   const field=(label:string,value:string)=><View key={label} style={styles.field}><InkLabel style={[styles.label,muted]}>{label}</InkLabel><InkLabel style={[styles.value,text]}>{value}</InkLabel></View>;
   const conversation=(id:string,label:string,detail:string)=><Pressable key={id} accessibilityRole="button" accessibilityLabel={label} onPress={()=>onOpenThread(id)} style={[styles.conversation,{borderColor:colors['color-border-paper']}]}><View style={styles.fill}><InkLabel style={text}>{label}</InkLabel><InkLabel style={[styles.label,muted]}>{detail}</InkLabel></View><InkLabel style={muted}>›</InkLabel></Pressable>;
@@ -48,10 +48,10 @@ export default function ScheduledTaskDetailSidebar({taskId,snapshot,onClose,onOp
         </View>
         <View style={styles.section}><InkLabel accessibilityRole="header" style={[styles.title,text]}>{t('chat.scheduledTask.conversations')}</InkLabel>
           {currentTask.source_thread_id?conversation(currentTask.source_thread_id,t('chat.scheduledTask.sourceConversation'),title):null}
-          {conversations.map(trigger=>conversation(trigger.target_thread_id!,t('chat.scheduledTask.runConversation'),`${formatDate(trigger.scheduled_at??trigger.created_at)} · ${t(`calendar.scheduledStatus.${trigger.status}`,{defaultValue:trigger.status})}`))}
+          {conversations.map(trigger=>conversation(trigger.target_thread_id!,t('chat.scheduledTask.runConversation'),`${scheduledTaskTime(trigger.scheduled_at??trigger.created_at,trigger.time_zone,i18n.language)} · ${t(`calendar.scheduledStatus.${trigger.status}`,{defaultValue:trigger.status})}`))}
           {!currentTask.source_thread_id&&!conversations.length?<InkLabel style={muted}>{t('chat.scheduledTask.noConversations')}</InkLabel>:null}
         </View>
-        <View style={styles.section}><InkLabel accessibilityRole="header" style={[styles.title,text]}>{t('chat.scheduledTask.taskCycle')}</InkLabel>{field(t('calendar.scheduledRule'),ruleText)}{field(t('calendar.scheduledNext'),formatDate(currentTask.next_run_at??snapshot?.nextRunAt))}</View>
+        <View style={styles.section}><InkLabel accessibilityRole="header" style={[styles.title,text]}>{t('chat.scheduledTask.taskCycle')}</InkLabel>{field(t('calendar.scheduledRule'),ruleText)}{field(t('calendar.scheduledNext'),scheduledTaskTime(currentTask.next_run_at,currentTask.rule.time_zone,i18n.language))}</View>
       </>:null}
     </ScrollView>
   </View>;

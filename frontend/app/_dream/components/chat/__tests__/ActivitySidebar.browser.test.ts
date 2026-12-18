@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover compact Chat columns, short-screen tab navigation, history focus and activity menu reach.
 // [Input] Production ChatView/ActivitySidebar, public DTO fixtures, controllable clock and the installed local Chrome.
 // [Output] Isolated interface evidence for display, paging/recovery, original navigation/delete, drawer focus and read-only automatic activity.
 // [Pos] Technical UI validation only; shared Thread is navigation. Dream Project/Episode/canonical publication/Hook/DB remain outside scope.
@@ -42,6 +43,7 @@ interface Fixture {
   dreams: StoryWorkspaceDreamReentryItem[];
   failChatOffset?: number;
   failHistoryOffset?: number;
+  failDelete?: boolean;
   failDream?: boolean;
   failTasks?: boolean;
   delayChat?: Promise<void>;
@@ -79,6 +81,7 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
     if (request.method() !== 'GET') {
       mutations.push(`${request.method()} ${path}`);
       if (request.method() === 'DELETE' && /^\/api\/claude-agent\/threads\/[^/]+$/.test(path)) {
+        if (fixture.failDelete) {await reply({detail: 'Fixture delete unavailable'}, 503); return;}
         const id = decodeURIComponent(path.split('/').at(-1)!);
         fixture.threads = fixture.threads.filter((row) => row.id !== id);
         await reply({}); return;
@@ -141,6 +144,11 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
         import React from 'react'; import { createRoot } from 'react-dom/client';
         import i18n from '/app/_dream/i18n.ts'; import ChatView from '/app/_dream/components/chat/ChatView.tsx';
         import '/app/_dream/styles/tokens.css'; import '/app/_dream/styles/markdown.css';
+        import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';
+        await loadBrowserSession(async () => Response.json({
+          user: {id: '1', email: 'chat@example.invalid', display_name: null, avatar_url: null, role: 'user', created_at: null},
+          csrf_token: 't'.repeat(43)
+        }));
         void i18n.changeLanguage('zh');
         window.__priorityRoot = createRoot(document.querySelector('#root'));
         window.__priorityRoot.render(React.createElement(ChatView, ${JSON.stringify(initialThread ? { threadId: initialThread } : {})}));
@@ -348,4 +356,97 @@ test('a delayed previous-day response cannot replace today while the recent wind
     await expect(sidebar.locator('[data-activity-key^="dream:"]')).toHaveCount(1);
     expect(harness.mutations).toEqual([]); expect(harness.pageErrors).toEqual([]);
   } finally { release(); await harness.close(); }
+});
+
+
+test('compact landing keeps the composer, explicit tab activation and paged history reachable', async ({page}, info) => {
+  await page.setViewportSize({width: 320, height: 340});
+  const fixture: Fixture = {
+    threads: Array.from({length: 25}, (_, index) => chatRow('column-' + index, NOW - index * 1000)),
+    tasks: [], triggers: [], dreams: [dreamRow()], failDelete: true,
+  };
+  const harness = await mountChat(page, info, fixture);
+  try {
+    const home = page.locator('.chat-home');
+    const editor = home.getByRole('textbox', {name: '聊天输入'});
+    await editor.fill('保留这段草稿');
+    const historyTab = home.getByRole('tab', {name: '聊天历史'});
+    const dreamTab = home.getByRole('tab', {name: /Dream/});
+    await historyTab.focus();
+    await page.keyboard.press('End');
+    await expect(dreamTab).toBeFocused();
+    await expect(historyTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(home.getByRole('tabpanel', {name: /Dream/}).getByRole('link', {name: /Dream 工作/})).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
+    await expect(historyTab).toBeFocused();
+    await expect(dreamTab).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Space');
+    const panel = home.getByRole('tabpanel', {name: '聊天历史'});
+    const list = panel.locator('.chat-history');
+    await expect(list.locator('.chat-history-row')).toHaveCount(20);
+    expect(await list.evaluate(node => node.clientHeight > 0 && node.scrollHeight > node.clientHeight)).toBe(true);
+    expect(await home.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth <= node.clientWidth)).toBe(true);
+    const dock = home.locator('.ai-input-dock[data-mode="full"]');
+    const dockBox = await dock.boundingBox(), panelBox = await panel.boundingBox();
+    expect(dockBox!.x).toBeCloseTo(panelBox!.x, 0);
+    expect(dockBox!.width).toBeCloseTo(panelBox!.width, 0);
+    await list.locator('.chat-history-row__open').first().focus();
+    await page.keyboard.press('Tab');
+    const remove = list.getByRole('button', {name: '删除对话 · 对话 column-0', exact: true});
+    await expect(remove).toBeFocused();
+    await expect(remove).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Enter');
+    await expect(list.getByRole('alert')).toContainText('对话删除失败');
+    await expect(remove).toBeEnabled();
+    fixture.failDelete = false;
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect(list.locator('.chat-history-row__open').first()).toBeFocused();
+    await list.evaluate(node => {node.scrollTop = node.scrollHeight;});
+    await expect(list.locator('.chat-history-row')).toHaveCount(24);
+    await expect(list.getByRole('button', {name: '对话 column-24', exact: true})).toBeVisible();
+    await expect(editor).toHaveText('保留这段草稿');
+    expect(harness.mutations).toEqual(['DELETE /api/claude-agent/threads/column-0', 'DELETE /api/claude-agent/threads/column-0']);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('activity follows workspace width and the last menu item remains reachable on short screens', async ({page}, info) => {
+  await page.setViewportSize({width: 1120, height: 210});
+  const harness = await mountChat(page, info, {
+    threads: Array.from({length: 12}, (_, index) => chatRow('activity-' + index)),
+    tasks: [taskRow('today')], triggers: [], dreams: [],
+  });
+  try {
+    const workspace = page.locator('.chat-view');
+    await workspace.evaluate(node => {node.style.width = '520px';});
+    const trigger = page.getByRole('button', {name: '活动视图', exact: true});
+    await trigger.click();
+    const drawer = page.locator('#chat-activity-sidebar');
+    await expect(drawer).toHaveAttribute('aria-modal', 'true');
+    const body = drawer.locator('.activity-sidebar__body');
+    await expect(drawer.locator('[data-activity-key="chat:activity-0"]')).toBeVisible();
+    expect(await body.evaluate(node => node.clientHeight > 0 && node.scrollHeight > node.clientHeight)).toBe(true);
+    const filters = drawer.getByRole('button', {name: '显示活动'});
+    await filters.click();
+    const choices = drawer.getByRole('menuitemcheckbox');
+    await expect(choices.first()).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(choices.last()).toBeFocused();
+    await expect(choices.last()).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(filters).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await workspace.evaluate(node => {node.style.width = '100%';});
+    await trigger.click();
+    await expect(drawer).not.toHaveAttribute('aria-modal', 'true');
+    await drawer.locator('[data-activity-key="scheduled:today"] button').click();
+    await expect(page.locator('.scheduled-task-detail')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    expect(harness.mutations).toEqual([]);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
 });

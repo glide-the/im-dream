@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 定时任务详情的时区与关闭，补充桌面与窄屏操作。 -->
 <!-- [Input] 用户要求在创建对话与定时任务执行会话的任务与进度中显示可点击记录。 -->
 <!-- [Output] 定时任务活动记录的产品规则、桌面与窄屏骨架和验收矩阵。 -->
 <!-- [Pos] Scheduled tasks 业务 PRD；业务时序由正式交互设计稿所有。 -->
@@ -92,3 +93,14 @@ Admin 拥有 PostgreSQL 定义和 trigger；Dream 只提供同源认证读入口
 | 桌面和窄屏可用 | 既有卡片布局 | CSS + i18n | Chrome、键盘、无溢出 |
 
 正式交互设计：[conversation-activity.md](../../design/scheduled-tasks/conversation-activity.md)。实施前独立评审：[conversation-activity-review.md](../../design/scheduled-tasks/conversation-activity-review.md)。
+
+## 定时任务详情的时区与关闭（v3.1）
+
+```text
+桌面　活动记录 → 对话 ｜ 当前任务标题、关闭 → 规则时区、最新计划与状态
+窄屏　活动页 → 任务标题与返回 → 详情纵滚 → 原入口或指定对话
+```
+
+详情只展示当前任务。最新计划明确为空时保留空结果。关闭恢复原触发点，已卸载的弹层回到对应打开按钮，进入对话时焦点留在目标。列表读取和重试仅查询原任务。
+
+[交互关系与验收条件](../../design/multi-platform/ui-guidelines-interaction.md)
