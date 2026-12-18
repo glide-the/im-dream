@@ -1,31 +1,14 @@
+// [Sync] 2026-12-19: Use one shared Creator & Developer credit for glide-the.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Input] Existing About page content and repository destination.
-// [Output] Original team, release timeline and project copy shared by Web/native.
+// [Output] Shared creator credit, release timeline and project copy for Web and native.
 // [Pos] Static presentation data; no network request or release status is inferred.
 import { BRAND_NAME } from '../constants/brand';
-type TeamMember = {
-  name: string;
-  role: string;
-  description: string;
-};
 
-export const teamMembers: TeamMember[] = [
-  {
-    name: 'F2J',
-    role: 'Creator & Developer',
-    description: 'A solo developer exploring the intersection of AI, writing tools, and reflective thinking.'
-  },
-  {
-    name: 'Sage',
-    role: 'Creator & Designer',
-    description: 'A designer with a keen eye for aesthetics and user experience, bringing thoughtful design to the intersection of AI and reflective writing.'
-  },
-  {
-    name: 'glide-the',
-    role: 'Contributor',
-    description: `Contributes to ${BRAND_NAME}'s development and product iteration.`
-  }
-];
+export const ABOUT_CREATOR = {
+  name: 'glide-the',
+  role: 'Creator & Developer',
+} as const;
 
 export const developmentTimeline=[
               {

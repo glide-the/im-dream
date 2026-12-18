@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Require one exact About credit on Web and native, retaining the original link recovery checks.
 // [Input] Original Web/native Memory responses, strict Product API and About production pages.
 // [Output] Save/receipt/CAS/owner/abort recovery and read-only subscription/link parity evidence.
 // [Pos] Explicit HTTP/platform fixture; no real account, database, model or App runtime acceptance.
@@ -111,6 +112,40 @@ test('native subscription schema failure shows no fabricated data; empty context
 test('native subscription 401 calls original session refresh once per failed read batch',async({page})=>{
  await open(page);await page.evaluate(()=>(window as any).__settingsFixture.subscriptionStatus=401);await page.getByRole('button',{name:'Open subscription',exact:true}).click();await expect(page.getByRole('alert')).toBeVisible();await expect.poll(()=>page.evaluate(()=>(window as any).__settingsFixture.expirations)).toBe(1);expect((await calls(page)).every(c=>c.method==='GET')).toBe(true);
 });
-test('native About retains static content and opens only the original repository, with link retry feedback',async({page})=>{
- await open(page);await page.getByRole('button',{name:'Open about',exact:true}).click();for(const name of ['About the Project','The Team','Development Timeline','Links'])await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();for(const name of ['F2J','Sage','glide-the'])await expect(page.getByText(name,{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=true);await page.getByRole('link',{name:'GitHub Repository',exact:true}).click();await expect(page.getByRole('alert')).toContainText('链接暂时无法打开');await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=false);await page.getByRole('link',{name:'GitHub Repository',exact:true}).click();await expect(page.getByRole('alert')).toHaveCount(0);expect(await page.evaluate(()=>(window as any).__settingsFixture.links)).toEqual(Array(2).fill('https://github.com/shuxueshuxue/ink-and-memory'));expect((await calls(page)).filter(c=>!c.path.includes('/memory/behavior'))).toEqual([]);await page.screenshot({path:'/tmp/ink-native-settings-categories-20261029/native-about.png'});
+async function openAbout(page:Page,query='') {
+  await open(page,query);
+  await page.getByRole('button',{name:'Open about',exact:true}).click();
+  for(const name of ['About the Project','The Team','Development Timeline','Links']) {
+    await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  }
+  const credits=page.getByRole('heading',{name:'The Team',exact:true}).locator('..');
+  await expect(credits).toHaveText(/^The Team\s*glide-the\s*Creator & Developer$/);
+  for(const value of ['glide-the','Creator & Developer']) {
+    await expect(credits.getByText(value,{exact:true})).toBeVisible();
+    await expect(page.getByText(value,{exact:true})).toHaveCount(1);
+  }
+  for(const previous of ['F2J','Sage','Creator & Designer','Contributor']) {
+    await expect(page.getByText(previous,{exact:true})).toHaveCount(0);
+  }
+}
+
+test('Web About shows the sole creator credit and retains the repository link',async({page})=>{
+  await openAbout(page,'?web=1');
+  await expect(page.getByRole('link',{name:'GitHub Repository',exact:true}))
+    .toHaveAttribute('href','https://github.com/shuxueshuxue/ink-and-memory');
+});
+
+test('native About shows the sole creator credit and retries the original repository link',async({page})=>{
+  await openAbout(page);
+  await expect(page.getByRole('button',{name:'开发者控制页',exact:true})).toBeVisible();
+  const link=page.getByRole('link',{name:'GitHub Repository',exact:true});
+  await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=true);
+  await link.click();
+  await expect(page.getByRole('alert')).toContainText('链接暂时无法打开');
+  await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=false);
+  await link.click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).__settingsFixture.links)).toEqual(Array(2).fill('https://github.com/shuxueshuxue/ink-and-memory'));
+  expect((await calls(page)).filter(c=>!c.path.includes('/memory/behavior'))).toEqual([]);
+  await page.screenshot({path:'/tmp/ink-native-settings-categories-20261029/native-about.png'});
 });

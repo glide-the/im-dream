@@ -1,12 +1,13 @@
+// [Sync] 2026-12-19: Render only the shared creator name and role in The Team.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Sync] 2026-10-29: share static About content with Native; existing Web layout/hover behavior remains.
 // [Input] frontend/app/_dream/components/.folder.md (about-view node)
-// [Output] Static About page with project summary, team members, timeline, and repository links.
+// [Output] Static About page with project summary, one creator credit, timeline, and repository links.
 // [Pos] about-view node
 // [Sync] 2026-06-13: add structured team member data and include glide-the as a contributor.
 
 import { BRAND_NAME } from '../constants/brand';
-import {teamMembers,developmentTimeline,ABOUT_REPOSITORY_URL,ABOUT_SUMMARY,ABOUT_DESCRIPTION} from './aboutPresentation';
+import {ABOUT_CREATOR,developmentTimeline,ABOUT_REPOSITORY_URL,ABOUT_SUMMARY,ABOUT_DESCRIPTION} from './aboutPresentation';
 
 export default function AboutView() {
   return (
@@ -88,46 +89,20 @@ export default function AboutView() {
             The Team
           </h2>
 
-          {teamMembers.map((member, index) => (
-            <div
-              key={member.name}
-              style={{
-                background: 'rgba(255, 255, 255, 0.5)',
-                border: '1px solid var(--color-border-paper)',
-                borderRadius: 8,
-                padding: 24,
-                marginBottom: index === teamMembers.length - 1 ? 0 : 16
-              }}
-            >
-              <div style={{ marginBottom: 12 }}>
-                <div style={{
-                  fontSize: 18,
-                  fontWeight: 600,
-                  color: 'var(--color-text-primary)',
-                  marginBottom: 4,
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                }}>
-                  {member.name}
-                </div>
-                <div style={{
-                  fontSize: 14,
-                  color: 'var(--color-text-secondary)',
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                }}>
-                  {member.role}
-                </div>
-              </div>
-              <p style={{
-                fontSize: 15,
-                color: '#555',
-                lineHeight: 1.6,
-                margin: 0,
-                fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-              }}>
-                {member.description}
-              </p>
+          <div style={{
+            background: 'var(--color-bg-paper)',
+            border: '1px solid var(--color-border-paper)',
+            borderRadius: 8,
+            padding: 24,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+          }}>
+            <div style={{fontSize: 18, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4}}>
+              {ABOUT_CREATOR.name}
             </div>
-          ))}
+            <div style={{fontSize: 14, color: 'var(--color-text-secondary)'}}>
+              {ABOUT_CREATOR.role}
+            </div>
+          </div>
         </section>
 
         {/* Timeline Section */}

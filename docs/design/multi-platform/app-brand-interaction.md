@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 关于页两端共用一份创作者与开发者署名。 -->
 <!-- [Sync] 2026-11-03: Kastention产品需求目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
 <!-- [Sync] 2026-11-03: Deck功能展示名统一为Kastention与卡片结构；原概念、接口、数据及历史定义保持。 -->
 <!-- [Input] 应用名称PRD、现有i18next、SessionGate和Web/Native展示模块。 -->
@@ -35,6 +36,7 @@
 | --- | --- | --- |
 | StartupScreen、SessionGate、Native App页头 | Ink & Memory | 使用共享英文名称，原等待、错误和登录按钮保持 |
 | StoryWorkspaceSidebar、AboutView两端 | 原字标与拆分字母标题 | 完整英文名称；沿原字号、字体、滚动和链接 |
+| [关于页署名](../../prd/Settings.md#45-aboutsection) | 三位成员与个人简介 | 两端从 aboutPresentation 读取同一份署名。The Team 下第一行显示 glide-the，第二行显示 Creator & Developer。署名随正文滚动，无点击动作。 |
 | i18next设置、系统开发者、分享、权限文案 | Ink & Memory / I&M | 英文Kastention，中文卡片结构；原翻译键与工具参数保持 |
 | AIInputDock、ChatView、通用技能来源 | Ask Ink & Memory / Ink & Memory | 默认提示与来源替换名称，输入和发送规则保持 |
 | ThreadImageCard、exportThreadImage | 分享页脚与ink-memory文件前缀 | 新图片使用Kastention及kastention前缀；原内容与导出路径保持 |
@@ -66,7 +68,7 @@ sequenceDiagram
         SG->>APP: 原用户及业务入口
         APP-->>U: 原导航与页面，新品牌字标
         U->>AV: 设置内打开关于
-        AV-->>U: Kastention与原介绍、链接
+        AV-->>U: Kastention、项目介绍、glide-the 署名、时间线与链接
         U->>I: 通过原设置切换语言
         I-->>U: 对应语言应用称谓与原页面文案
     else 需要登录

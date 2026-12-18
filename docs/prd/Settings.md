@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 统一关于页的创作者和开发者署名。 -->
 <!-- [Sync] 2026-12-18: 设置来源与显示偏好，补充桌面与窄屏操作。 -->
 <!-- [Sync] 2026-11-12: 设置新增统一AI/笔记外部链接入口。 -->
 <!-- [Input] 现行Settings业务、资源连接管理与Chat工具选择归属。 -->
@@ -311,6 +312,13 @@ SettingsView（position: fixed，overflow: auto）
 ### 4.5 AboutSection
 
 - 复用 `AboutView` 组件，不做额外样式包裹。
+- [关于页](../design/multi-platform/app-brand-interaction.md)的署名区仅显示 `glide-the` 和 `Creator & Developer` 两行。各语言、桌面和移动端沿用相同拼写。
+
+```text
+桌面　设置侧栏 → 关于 ｜ 项目介绍 → 署名 → 版本时间线 → 仓库链接（正文纵滚）
+窄屏　返回 ｜ 关于    ｜ 项目介绍 → 署名 → 版本时间线 → 仓库链接（正文纵滚）
+                       原生页可从项目简介下方进入开发者控制页并返回
+```
 
 ## 5. 色彩与视觉规范
 
