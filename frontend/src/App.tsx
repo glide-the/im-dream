@@ -1,3 +1,4 @@
+// [Sync] 2026-11-27: dismiss history search when an authenticated task card opens its conversation.
 // [Sync] 2026-11-27: 对话被其他端占用时显示运行提示并停用发送。
 // [Sync] 2026-11-26: show verified Chat recovery outcomes and disable expired operations.
 // [Sync] 2026-11-13: pass native composer tool selection to the existing session send/queue path.
@@ -33,6 +34,7 @@ import {clientFetch as shareSourceFetch} from './platform/transport';
 // [Sync] 2026-10-28: replace the temporary text-only FlatList with native Markdown, historical process and original bottom-follow presentation.
 // [Sync] 2026-10-28: allow composer slot wrappers to shrink with the keyboard-adjusted native viewport.
 // [Input] Original BFF session, Thread/message DTOs, SSE projection and Stop ownership.
+// [Sync] 2026-11-27: route authenticated Live Activity taps to the original conversation through its read-only selection.
 // [Output] App-level real Chat context, queue, confirmation and recovery wiring; visual parity remains unaccepted.
 // [Pos] RN business composition with original Chat landing order; full application parity remains unaccepted.
 // [Sync] 2026-10-28: wire original queue editing/recovery and independent side-chat composition; keep the source conversation mounted.
@@ -93,7 +95,7 @@ import type {WritingThreadContext} from '../app/_dream/components/Editor/Writing
 import useIdleScreenSaver from './components/useIdleScreenSaver.native';
 import IdleScreenSaver from './components/IdleScreenSaver.native';
 
-function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initialNotice,documentOwner,writingContext,onReturnToWriting,onRecoveryDeparture}: {documentOwner?:object;writingContext?:WritingThreadContext;ownerId:string;logout: () => Promise<void>;refreshSession:()=>Promise<void>;initialThreadId?:string;onClose?:()=>void;initialNotice?:string;onReturnToWriting?:()=>Promise<void>;onRecoveryDeparture?:()=>void}) {
+function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initialNotice,documentOwner,writingContext,onReturnToWriting,onRecoveryDeparture,taskCard}: {documentOwner?:object;writingContext?:WritingThreadContext;ownerId:string;logout: () => Promise<void>;refreshSession:()=>Promise<void>;initialThreadId?:string;onClose?:()=>void;initialNotice?:string;onReturnToWriting?:()=>Promise<void>;onRecoveryDeparture?:()=>void;taskCard?:{threadId:string;consume:()=>void}}) {
   const {t}=useTranslation();
   const recovery=useMemo(()=>createNativeChatRecovery(ownerId,initialThreadId),[ownerId,initialThreadId]);
   const composer=useRef<NativeAIInputDockHandle>(null),share=useRef<NativeChatShareHandle>(null);
@@ -170,7 +172,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     setBoundDeck(undefined);let active=true;void getDeck(record.deck_id,clientFetch).then(deck=>{if(active)setBoundDeck(deck);}).catch(()=>{if(active)setContextReadError('Agent上下文暂时无法读取，请重试读取对话。');});
     return()=>{active=false;};
   },[session.thread?.id,session.thread?.deck_id,setup.revision]);
-  const selectThread=async(id:string)=>{if(id===session.threadId){setActivityOpen(false);setScheduledDetail(null);if(session.unknown)session.retry();return;}await closeToolResultDocuments(toolDocumentOwner);setWorkspaceUri(null);setFileSidebarOpen(false);setActivityOpen(false);setScheduledDetail(null);setSketchOpen(false);setComposerKey(value=>value+1);return session.openThread(id);};
+  const selectThread=async(id:string,stillCurrent?:()=>boolean)=>{if(id===session.threadId){setActivityOpen(false);setScheduledDetail(null);if(session.unknown)session.retry();return;}await closeToolResultDocuments(toolDocumentOwner);if(stillCurrent && !stillCurrent())return;setWorkspaceUri(null);setFileSidebarOpen(false);setActivityOpen(false);setScheduledDetail(null);setSketchOpen(false);setComposerKey(value=>value+1);return session.openThread(id);};
   const deleteThread=(id:string,displayTitle?:string)=>{
     if(deleteRequest.current)return;
     const row=history.threads.find(item=>item.id===id)??activity.chat.data.find(item=>item.id===id);
@@ -219,6 +221,22 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   const closeBusiness=async()=>{await closeToolResultDocuments(toolDocumentOwner);onClose?.();};
   const [writingIdleBlocked,setWritingIdleBlocked]=useState(false);
   const idle=useIdleScreenSaver(writingIdleBlocked||activityOpen||fileSidebarOpen||sketchOpen||scheduledDetail!==null||workspaceUri!==null||sideChat!==null||session.confirmation!==null,Boolean(onClose),setSaverVisible);
+  const cardNavigation=useRef(0);
+  useEffect(()=>()=>{cardNavigation.current++;},[]);
+  useEffect(()=>{
+    if(!taskCard)return;
+    const request=++cardNavigation.current;
+    const current=()=>cardNavigation.current===request;
+    taskCard.consume();
+    void (async()=>{
+      if(currentSideChat.current && !await closeSideChat())return;
+      if(!current())return;
+      if(history.searchOpen)history.closeSearch();
+      idle.dismiss();
+      openSection('chat');
+      await selectThread(taskCard.threadId,current);
+    })().catch(()=>{if(current())setError(t('chat.activity.historyFailed'));});
+  },[taskCard]);
   const showSaver=saverVisible&&!idle.blocked;
   return <SafeAreaView style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}><KeyboardAvoidingView pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
     <View style={[styles.header,section==='more'?styles.hidden:undefined]}>{section!=='chat'?<InkLabel style={[styles.title,{color:foreground}]}>{BRAND_NAME}</InkLabel>:null}<View style={styles.fill}/>
@@ -298,7 +316,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     </Modal>
   {showSaver?<IdleScreenSaver onClose={idle.dismiss}/>:null}</SafeAreaView>;
 }
-export default function App() { return <ScreenFrame><SessionGate beforeRelease={()=>closeToolResultDocuments()}>{(logout,refreshSession,user) => <Business key={user.id} ownerId={user.id} logout={logout} refreshSession={refreshSession} />}</SessionGate></ScreenFrame>; }
+export default function App() { return <ScreenFrame><SessionGate beforeRelease={()=>closeToolResultDocuments()}>{(logout,refreshSession,user,taskCard) => <Business key={user.id} ownerId={user.id} logout={logout} refreshSession={refreshSession} taskCard={taskCard} />}</SessionGate></ScreenFrame>; }
 const styles = StyleSheet.create({
   hidden:{display:'none'},
   overlay:{...StyleSheet.absoluteFillObject,zIndex:10},toolbarAction:{width:44,height:44,alignItems:'center',justifyContent:'center'},newAction:{minHeight:44,flexDirection:'row',alignItems:'center',gap:5.6,paddingHorizontal:8.8},shrink:{flexShrink:1,minHeight:0},fill:{flex:1},queue:{maxHeight:192,flexShrink:1},queueNotice:{padding:8,gap:4,borderWidth:StyleSheet.hairlineWidth,borderRadius:12},header:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',padding:12},title:{fontSize:22},action:{padding:16,minHeight:48},message:{padding:16,gap:8},error:{padding:12},composer:{flexDirection:'row',alignItems:'flex-end',padding:10,borderTopWidth:StyleSheet.hairlineWidth,borderColor:'#9c8e7c'},input:{flex:1,minHeight:48,maxHeight:180,padding:12,fontSize:16},tabs:{flexDirection:'row',justifyContent:'space-around'}});

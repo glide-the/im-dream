@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # [Input] User-owned v4.2 prototype, original shared SVG paths and the existing fontTools 4.60.1 build tool.
-# [Output] Predeclared vector commands and animation keyframes for the unified native artwork.
+# [Output] Predeclared vector commands, animation keyframes and the Live Activity's static face and hour marks.
 # [Pos] Asset generation only; no runtime SVG parser, geometry sampling or application dependency.
 import argparse
 import hashlib
@@ -67,10 +67,37 @@ result = {
     'hands': [{'key':'hour','duration':.355,'step':30,'fromY':674,'toY':493,'width':19}, {'key':'minute','duration':.300,'step':6,'fromY':685,'toY':401,'width':13}, {'key':'second','duration':.240,'step':6,'fromY':720,'toY':359,'width':6}],
 }
 content = json.dumps(result, ensure_ascii=False, separators=(',', ':')) + '\n'
+def lock_screen_face(ink):
+    # WidgetKit composites the observation's hands over this small, transparent vector.
+    picture = ET.Element('svg', xmlns='http://www.w3.org/2000/svg', width='84', height='84',
+                         viewBox='100 100 1054 1054')
+    group = ET.SubElement(picture, 'g', {'stroke-linejoin': 'round', 'stroke-linecap': 'round'})
+    for index, path in enumerate(paths):
+        attrs = {key: path[key].replace('currentColor', ink) for key in ('fill', 'stroke')}
+        if index >= 4:
+            attrs['opacity'] = '0.11'
+        ET.SubElement(group, 'path', d=path['d'], **attrs, **{'stroke-width': str(path['strokeWidth'])})
+    for mark, (_, markup) in zip(marks, re.findall(r"(\w+):'([^']+)'", icons)):
+        x, y = mark['center']
+        icon = ET.SubElement(group, 'g', transform=f'translate({x-24:g} {y-24:g}) scale(2)',
+                             stroke=ink, fill='none', **{'stroke-width':'1.55'})
+        for shape in ET.fromstring('<svg>' + markup.replace('currentColor', ink) + '</svg>'):
+            icon.append(shape)
+    ET.indent(picture, space='  ')
+    return ET.tostring(picture, encoding='unicode') + '\n'
+
+widget_set = ROOT / 'frontend/ios/InkMemory/Assets.xcassets/ActivityClockFace.imageset'
+outputs = {
+    TARGET: content,
+    widget_set / 'clock-face.svg': lock_screen_face('#3f3429'),
+    widget_set / 'clock-face-dark.svg': lock_screen_face('#f3e8d8'),
+}
 parser = argparse.ArgumentParser(); parser.add_argument('--check', action='store_true'); args = parser.parse_args()
 if args.check:
-    assert TARGET.read_text() == content, 'Clock asset differs from v4.2 source'
+    for path, expected in outputs.items():
+        assert path.read_text() == expected, f'{path.name} differs from v4.2 source'
     print('Unified v4.2 artwork verified: 7 original paths, 3 hair curves, 12 original marks, discrete hand policy')
 else:
-    TARGET.write_text(content)
-    print('Generated ' + str(TARGET.relative_to(ROOT)))
+    for path, expected in outputs.items():
+        path.write_text(expected)
+        print('Generated ' + str(path.relative_to(ROOT)))

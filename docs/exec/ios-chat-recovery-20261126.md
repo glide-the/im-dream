@@ -1,19 +1,12 @@
 <!-- [Sync] 2026-12-18: 登记普通应用恢复、测试包安装隔离和复验范围。 -->
 <!-- [Sync] 2026-12-18: 新增中断后原对话继续发送复验，保留 11 月的历史观察。 -->
+<!-- [Sync] 2026-11-27: 记录普通安装包重开后配置读取超时的定位、修复和模拟器回归。 -->
 <!-- [Input] 原生 Chat 第一阶段恢复设计、当前工作区代码和模拟器回执。 -->
 <!-- [Output] 分支改动、执行命令、场景结果与设备边界。 -->
 <!-- [Pos] 交付记录。产品规则和技术合同由对应设计稿维护。 -->
+<!-- [Sync] 2026-11-27: 补充当前分支的锁屏任务卡、点卡回到原对话和模拟器截图回执。 -->
 
 # iOS Chat 前后台与进程重开验证
-
-原工作分支为 `codex/ios-process-recovery`，独立交付分支为 `codex/ios-chat-recovery-delivery`。目标设备为独立创建的 iPhone 16 Pro 模拟器，运行 iOS 18.6（22G86）。原始应用构建与隔离副本分别打包。隔离副本沿用应用入口、输入框、聊天界面、原生请求所有者、Python Chat 路由与 ThreadFactory。该副本以固定数据和执行回执替换认证与供应方，回执保存在独立模拟器容器中。
-
-- [iOS 架构决策](../design/multi-platform/ios-app-architecture-decision.md)
-- [恢复交互](../design/multi-platform/mobile-recovery-interaction.md#2026-11-15-ios第一阶段任务交互)
-- [宿主与恢复合同](../design/multi-platform/mobile-background-execution-technical.md#2026-11-15-ios第一阶段宿主与恢复合同)
-- [原生请求与后台许可](../../frontend/ios/InkMemory/InkReactNative.swift)
-- [运行所有权](../../backend/claude_agent/thread_factory.py) · [提交关联](../../backend/mobile_runtime/ios_chat_submission.py)
-- [对话恢复](../../frontend/app/_dream/components/chat/useNativeChatThread.native.ts) · [界面验证](../../frontend/e2e/ios/ChatRecoveryUITests.swift)
 
 ## 模拟器安装隔离
 
@@ -23,7 +16,40 @@
 
 本次证据在下方复验基准目录的 `clean/`。iPhone 16 Pro、iOS 18.6 临时设备同时安装普通包与测试包。两次 `xcrun simctl install` 均退出 0。普通包脚本和原构建一致，两个应用的容器与扩展标识各自独立，见 `package.log` 和 `isolation.log`。
 
-`xcodebuild build-for-testing`、`xcodebuild test-without-building` 和 `python3 "$R/clean/check.py" clean` 均退出 0。对话界面测试 1 项通过，0 项失败。回主屏后返回仍能看到原回复进度。离开页面再返回后可主动停止。第三轮派发后向已核对的测试进程发送 SIGKILL，重开原对话显示“任务已中断”。发送恢复的草稿后收到完整回复，再次重开保留新回复，未出现重试入口。同一对话共四条输入、四次执行、一次主动停止、零次工具确认提交。结果见 `ui.xcresult`、`run.log` 和 `summary.json`。本次使用隔离数据，未模拟系统回收。主工作区共享该副本的锁屏任务卡测试通过编译，未复跑锁屏交互。锁屏任务卡改动由对应任务交付。
+`xcodebuild build-for-testing`、`xcodebuild test-without-building` 和 `python3 "$R/clean/check.py" clean` 均退出 0。对话界面测试 1 项通过，0 项失败。回主屏后返回仍能看到原回复进度。离开页面再返回后可主动停止。第三轮派发后向已核对的测试进程发送 SIGKILL，重开原对话显示“任务已中断”。发送恢复的草稿后收到完整回复，再次重开保留新回复，未出现重试入口。同一对话共四条输入、四次执行、一次主动停止、零次工具确认提交。结果见 `ui.xcresult`、`run.log` 和 `summary.json`。本次使用隔离数据，未模拟系统回收。共享该副本的锁屏任务卡测试通过编译，未复跑锁屏交互。
+
+## 重开后提示配置读取失败和 Reload models
+
+在原 iPhone 16 Pro 模拟器 `InkDream-Recovery-20261126` 的已登录 Chat 复现。两次 `/auth/session` 均为 200，模型目录也返回 200。两个 `/api/system-config` GET 收到 200 响应头后分别耗时 61.8 和 61.9 秒，以 `NSURLErrorTimedOut` 结束。同一会话直接访问 App 的本机 HTTP 入口可以在约 0.8 秒内读完配置正文。
+
+iOS 原生传输收到首段正文时，若 JS 尚未请求下一段，旧实现会立即暂停 URLSession 任务。短响应的结束标记也可能被挂起。修复后短响应可完整到达缓冲区，积压到 64 KiB 后使用原有流量控制。会话继续由系统 Cookie 和原认证入口管理。
+
+- 普通 Release 包覆盖安装到原模拟器。`xcodebuild test-without-building` 验证已选模型在应用退到后台 65 秒后返回及结束进程重开后均可用，错误提示消失。两次启动的配置读取为 1.31–1.44 秒。原图与测试包分别在本机 `frontend/output/ios-chat-reopen-20261127/` 和 `frontend/ios/build/reopen-20261127/`。
+- 从已有历史打开报告问题的那段对话，再次执行后台 65 秒往返与进程重开。原消息、原回复和已选模型均可见。此次界面测试 1 项通过，用时 89.964 秒，回执为 `existing-thread.xcresult`，原图为 `existing-thread.png`。普通包回归使用原账号，全程零消息发送。
+- 独立模拟器上用真实分块 HTTP 连接延迟首读，旧实现未在期限内完成短响应的网络读取。修复版收全短响应，也能在延迟读取时完整解码 196 KiB 中文响应，2 项测试通过。底层回归使用隔离数据。
+
+## 11 月 27 日锁屏任务卡
+
+在主仓库的 `codex/ios-process-recovery` 分支构建 Release 模拟器应用。原恢复模拟器覆盖安装常规包。另一个 iPhone 16 Pro 模拟器“Kastention 锁屏任务卡”运行 iOS 18.6，用隔离账号和受控模型响应发起任务。WidgetKit、系统锁屏、Chat 输入与点击路由均使用应用实际实现。
+
+| 操作 | 观察结果 |
+| --- | --- |
+| 发送“Prepare my morning notes”，收到进行中的回复，进入新的空对话 | 原对话继续处理。退出到主屏并拉下系统通知中心，锁屏布局展示 v4.2 脸型时钟、“正在处理”和最近更新时间。 |
+| 在系统首次询问时允许实时活动，点任务卡 | 应用打开原对话，能看到原消息和进行中的回复。再次拉下通知中心可见同一任务卡。 |
+| 保持在系统界面，任务退出运行 | 同一张卡更新为“任务已结束”，仍保留原对话入口。 |
+
+`xcodebuild test-without-building` 退出 0，本次 1 项 UI 测试通过，用时 27.962 秒。结果包为 `frontend/ios/build/lock-card-20261127/lock-ui-r2.xcresult`。本机 `frontend/output/ios-lock-card-20261127/` 保留三张 1206 × 2622 原图。XCTest 附件 `lock-screen.png` 和 `returned-chat.png` 记录进行中卡片与点击结果，随后通过 `simctl io screenshot` 取得的 `ended.png` 记录结束状态。等待回答与正在停止的投影由 Factory 测试覆盖。真机锁定、解锁和模型推理仍需独立验收。
+
+## 11 月 26 日前后台与重开
+
+分支为 `codex/ios-process-recovery`。目标设备为独立创建的 iPhone 16 Pro 模拟器，运行 iOS 18.6（22G86）。原始应用构建和隔离验证副本分别保留。隔离副本沿用应用入口、输入框、聊天界面、原生请求所有者、Python Chat 路由与 ThreadFactory。该副本以固定数据和执行回执替换认证与供应方，回执保存在独立模拟器容器中。
+
+- [iOS 架构决策](../design/multi-platform/ios-app-architecture-decision.md)
+- [恢复交互](../design/multi-platform/mobile-recovery-interaction.md#2026-11-15-ios第一阶段任务交互)
+- [宿主与恢复合同](../design/multi-platform/mobile-background-execution-technical.md#2026-11-15-ios第一阶段宿主与恢复合同)
+- [原生请求与后台许可](../../frontend/ios/InkMemory/InkReactNative.swift)
+- [运行所有权](../../backend/claude_agent/thread_factory.py) · [提交关联](../../backend/mobile_runtime/ios_chat_submission.py)
+- [对话恢复](../../frontend/app/_dream/components/chat/useNativeChatThread.native.ts) · [界面验证](../../frontend/e2e/ios/ChatRecoveryUITests.swift)
 
 ## 进程结束后续聊复验
 
@@ -39,7 +65,7 @@
 
 ### 复验记录
 
-本次证据基准目录在独立工作区 `frontend/ios/build/ios-process-recovery/reopen-20261218`。隔离设备为 iPhone 16 Pro，iOS 18.6（22G86），名称 InkDream-Reopen-20261218。上轮登录设备与本次隔离设备分开。构建复用本机已准备的运行时和锁定依赖。首次打包缺少本机插件目录，设置 INK_CLAUDE_PLUGIN_RUNTIME_ROOT 后原构建脚本完成摘要校验。
+本次证据基准目录在独立工作区 `/Users/dmeck/project/.codex-worktrees/ink-dream-ios-process-recovery/frontend/ios/build/ios-process-recovery/reopen-20261218`。隔离设备为 iPhone 16 Pro，iOS 18.6（22G86），名称 InkDream-Reopen-20261218。上轮登录设备与本次隔离设备分开。构建复用本机已准备的运行时和锁定依赖。首次打包缺少本机插件目录，设置 INK_CLAUDE_PLUGIN_RUNTIME_ROOT 后原构建脚本完成摘要校验。
 
 | 验证步骤 | 结果和文件 |
 | --- | --- |
@@ -78,7 +104,7 @@
 
 定向 Python 回归命令同时运行所有权、ThreadFactory、分页和 Admin 写入回执测试，共 171 项通过。Markdown 验证核对 24 个变更文档、57 个相对链接和第一阶段的 6 张 Mermaid 图。
 
-## 11 月 26 日模拟器界面复验（历史记录）
+## 模拟器界面复验
 
 `xcodebuild -xctestrun "$TEST_RUN" -destination "id=$SIMULATOR" -parallel-testing-enabled NO -collect-test-diagnostics never -resultBundlePath "$RESULT" test-without-building` 退出 0，执行 1 项界面测试，0 项失败，用时 65.763 秒。结果包为 `recovery-ui-r2.xcresult`。
 

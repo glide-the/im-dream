@@ -6,6 +6,7 @@
 // [Sync] 2026-10-28: export the existing message Copy action to the system clipboard.
 // [Sync] 2026-11-03: export native presence and the idle overlay's material view without task control.
 // [Input] RN promise call metadata.
+// [Sync] 2026-11-27: expose one-shot system task-card navigation to the authenticated root.
 // [Sync] 2026-11-03: register one-shot own-process CPU sampling; the diagnostics view owns scheduling.
 // [Sync] 2026-11-02: expose scene-local diagnostics visibility and dismissal; runtime and authentication methods retain their owners.
 // [Output] Swift InkRuntime registration without importing its generated class interface twice.
@@ -16,6 +17,7 @@
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 @interface RCT_EXTERN_MODULE(InkRuntime, RCTEventEmitter)
+RCT_EXTERN_METHOD(takeThreadActivityRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(configureThreadPresence:(NSString * _Nullable)ownerId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(canShowIdleOverlay:(BOOL)inModal resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(readPerformanceSample:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)

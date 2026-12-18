@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- [Input] Xcode application identity and shared version/build configuration. -->
-<!-- [Output] WidgetKit extension registration for binary Thread presence. -->
+<!-- [Output] WidgetKit registration for the clock and conversation task Live Activity. -->
 <!-- [Pos] Display extension metadata; task execution and authentication remain in the App. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>

@@ -1,4 +1,5 @@
 # [Sync] 2026-12-18: Provide the private previous-process dispatch lookup to embedded Chat reads.
+# [Sync] 2026-11-27: publish account-bound task identity and phase to the system card without message content.
 # [Sync] 2026-11-26: own one native lease registration per original Chat POST and expire its exact accepted turn.
 # [Sync] 2026-11-03: bind one native-verified account to event-driven local Thread presence without HTTP or polling.
 # [Sync] 2026-10-31: bind configured Admin JSON HTTP to the existing native URLSession transport.
@@ -85,20 +86,24 @@ def thread_presence(payload: str) -> str:
             _presence_subscription()
         _presence_generation = generation
         sequence = 0
-        previous = None
+        previous = object()
         from _dream_native import thread_presence as publish
 
-        def changed(active):
+        def changed(task):
             nonlocal sequence, previous
-            if _presence_generation != generation or active is previous:
+            if _presence_generation != generation or task == previous:
                 return
-            previous = active
+            previous = task
             sequence += 1
-            publish(json.dumps({"ownerId": actor, "generation": generation,
-                "sequence": sequence, "hasActiveThread": active,
-                "observedAt": time.time() * 1000}))
+            publish(json.dumps({
+                "ownerId": actor, "generation": generation, "sequence": sequence,
+                "hasActiveThread": task is not None,
+                "threadId": task.thread_id if task else None,
+                "phase": task.phase if task else None,
+                "observedAt": time.time() * 1000,
+            }))
 
-        _presence_subscription = _factory_owner.factory.observe_thread_presence(actor, changed)
+        _presence_subscription = _factory_owner.factory.observe_thread_task(actor, changed)
         return "{}"
 
     return _submit(configure())

@@ -1,3 +1,4 @@
+# [Sync] 2026-11-27: project an account-scoped current task and phase for the native lock screen.
 # [Sync] 2026-11-27: 按输入端限制并发提交，授权到期时结束本地执行。
 # [Sync] 2026-11-26: bind native acceptance to the owned producer and scope expiry and reconnect to its turn.
 # [Sync] 2026-11-13: queued inputs replace MCP names with their own submission selection, including empty.
@@ -257,6 +258,14 @@ class _QueuedThreadInput:
     mcp_server_names: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ObservedThreadTask:
+    """Private display identity for the most recently active local thread."""
+
+    thread_id: str
+    phase: str
+
+
 class ClaudeAgentThreadFactory:
     """Entry point for all Claude Agent streaming requests."""
 
@@ -272,9 +281,10 @@ class ClaudeAgentThreadFactory:
     ) -> None:
         self._runner_factory = runner_factory
         self._pool = AgentRunStatePool()
-        self._presence_observers: dict[object, tuple[str, Callable[[bool], None]]] = {}
+        self._presence_observers: dict[object, tuple[str, Callable[[ObservedThreadTask | None], None]]] = {}
         self._observers = SessionObserverRegistry()
         self._service = ClaudeAgentService(
+            on_confirmation_change=self._notify_thread_presence,
             claude_code_runtime_env_provider=claude_code_runtime_env_provider,
         )
         self._sweeper = AgentRunStateSweeper(
@@ -848,6 +858,8 @@ class ClaudeAgentThreadFactory:
                 )
                 state.current_message_id = current_request.message_id
                 state.current_user_id = str(current_request.user_id)
+                if not first_execution:
+                    self._notify_thread_presence()
                 execution = await self._service.assemble_context(
                     current_request,
                     state=state,
@@ -1193,6 +1205,7 @@ class ClaudeAgentThreadFactory:
 
         if not bg_task.cancelling():
             bg_task.cancel()
+            self._notify_thread_presence()
         if _STOP_WAIT_SECONDS > 0:
             try:
                 await asyncio.wait_for(asyncio.shield(bg_task), timeout=_STOP_WAIT_SECONDS)
@@ -1310,6 +1323,10 @@ class ClaudeAgentThreadFactory:
         Internal composition only. No public diagnostic DTO includes turn identity.
         Register and deliver the initial value without yielding between them.
         """
+        return self.observe_thread_task(actor_id, lambda task: callback(task is not None))
+
+    def observe_thread_task(self, actor_id: str, callback: Callable[[ObservedThreadTask | None], None]) -> Callable[[], None]:
+        """Bind one local task display to its authenticated account."""
         key = object()
         self._presence_observers[key] = (actor_id, callback)
         self._notify_thread_presence(key)
@@ -1318,18 +1335,26 @@ class ClaudeAgentThreadFactory:
     def _notify_thread_presence(self, only: object | None = None) -> None:
         if not self._presence_observers:
             return
-        active = {
-            state.current_user_id
-            for session_id in self._pool.list_session_ids()
+        running = [
+            state for session_id in self._pool.list_session_ids()
             if (state := self._pool.get(session_id)) is not None
             and state.lifecycle == AgentRunLifecycle.RUNNING
-            and state.current_user_id is not None
-        }
+        ]
         for key, (actor_id, callback) in tuple(self._presence_observers.items()):
             if only is not None and key is not only:
                 continue
             try:
-                callback(actor_id in active)
+                selected = min((state for state in running if state.current_user_id == actor_id),
+                               key=lambda state: state.idle_seconds, default=None)
+                if selected is None:
+                    callback(None)
+                    continue
+                phase = "running"
+                if selected.bg_task is not None and selected.bg_task.cancelling():
+                    phase = "stopping"
+                elif self.tool_confirmation_snapshot(selected.session_id)["pending_tool_call_ids"]:
+                    phase = "waiting"
+                callback(ObservedThreadTask(selected.session_id, phase))
             except Exception:
                 # A display observer must never change admission, task or Stop outcomes.
                 logger.warning("Local Thread presence observer failed")

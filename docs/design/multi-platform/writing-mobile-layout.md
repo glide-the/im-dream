@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-11-28: 同步原生日记认证的宿主握手、保存请求和登录失效路径。 -->
 <!-- [Sync] 2026-11-01: 移动应用PRD迁至docs/prd/mobile-app/mobile-app.md，更新现行引用，保留历史回执。 -->
 <!-- [Input] 原App写作画布、StateChooser/StateCube、WritingView.native、会话生命周期与已通过设计。 -->
 <!-- [Sync] 2026-11-01: 写作关联对话修复已接入移动入口及按请求保存上下文；实施前原文归历史快照，源码与设备采用分别验收。 -->
@@ -54,11 +55,13 @@
 
 | 消息 | 字段与校验 | 执行模块 |
 | --- | --- | --- |
-| 原`state` | 原documentId/revision/active/显示偏好；可选正安全整数`openChooserNonce` | WritingView仅在ready、active且loading结束时发送；WritingDocument校验身份及递增revision后透传，StateChooser按nonce消费一次 |
+| 原`state` | 原documentId/revision/active/显示偏好；可选正安全整数`openChooserNonce` | WritingView 收到匹配地址的 `ready` 后发送状态，显示变化继续同步。WritingDocument 核对 documentId 和递增 revision，StateChooser 按 nonce 消费打开意图。 |
 | `chooser-view` | documentId、正安全整数revision、loading、nullable selectedStateId、name及expanded；所有字段均检查类型 | 文档内展示revision独立递增；WritingView校验来源URL、documentId及更高展示revision后更新页头 |
 | 原事件 | ready、session-expired、resources、open-thread、prepare-chat及editor-jump-dispatched保持原合同 | 继续原导航与会话所有者 |
 
 文档重载清空宿主页头值及打开nonce，禁用入口，ready后等待新展示消息。旧文档或乱序快照保持当前页头；nonce不会因主题更新、切页或返回而重放。`WritingView`中的`ChooserIcon`沿原`getMiniStateIcon`几何，使用已安装`react-native-svg`；宿主不保存心情，不传全文、标签或StateConfig。
+
+`WritingView` 在匹配本机 `/native/writing` 完整地址的文档中，先设置只读宿主标记 `__INK_NATIVE_HOST__`，再分发 `state`。`WritingDocument` 收到有效状态后挂载 `AuthProvider`，由 `cookieSession` 携带平台会话 Cookie 查询 `/auth/session`。服务端验证会话后返回账户信息与 CSRF 令牌。日记读取和自动保存使用原有接口，保存提交服务端签发的 CSRF 请求头。宿主状态消息只包含现有显示与操作字段，会话 Cookie 由平台持有。浏览器入口继续由 [Web Bearer 认证](../web-bearer-auth.md)管理。
 
 源码范围：[WritingDocument](../../../frontend/app/_dream/components/Editor/WritingDocument.tsx)、[协议](../../../frontend/app/_dream/components/Editor/WritingDocument.protocol.ts)。
 
@@ -82,6 +85,7 @@ sequenceDiagram
   participant More as MoreNavigator
   participant View as WritingView
   participant Doc as WritingDocument
+  participant Session as cookieSession
   participant App as App
   participant Life as useSessionLifecycle
   participant Chooser as StateChooser
@@ -89,8 +93,11 @@ sequenceDiagram
   participant API as voiceApi
   User->>More: 更多中选择写作
   More->>View: active=true，保留实例
-  View->>Doc: 原state(documentId, revision, active)
-  Doc->>App: 原认证后挂载写作画布
+  Doc-->>View: ready(documentId)
+  View->>Doc: 核对本机地址，设置原生宿主标记并分发state
+  Doc->>Session: 使用已有Cookie查询 /auth/session
+  Session-->>Doc: 账户信息与CSRF
+  Doc->>App: 挂载写作画布
   App->>Life: 原会话与偏好恢复
   Life->>API: listSessions / getSession / getPreferences
   API-->>Life: 原DTO与日期、心情
@@ -125,6 +132,8 @@ sequenceDiagram
   participant More as MoreNavigator
   participant View as WritingView
   participant Doc as WritingDocument
+  participant Session as cookieSession
+  participant Gate as SessionGate
   participant App as App
   participant Chooser as StateChooser
   participant API as voiceApi
@@ -150,6 +159,12 @@ sequenceDiagram
     View->>Doc: 原reload，新documentId
     Doc->>App: 原认证与会话恢复
     App-->>User: 按恢复结果显示正文及心情
+  else 会话过期
+    Doc->>Session: 使用已有Cookie查询 /auth/session
+    Session-->>Doc: 会话无效
+    Doc-->>View: session-expired(documentId)
+    View->>Gate: 刷新原生会话
+    Gate-->>User: 会话确认失效后显示应用登录入口
   end
   Note over App,More: Web窄屏返回由原Router/Sidebar打开同一更多菜单，并将打开状态反馈Chooser的active
 ```
@@ -158,12 +173,18 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
+  state "读取原生会话" as CheckingSession
+  state "等待重新登录" as SignIn
   state "原selectedStateLoading" as Loading
   state "原写作与已选值" as Writing
   state "原isExpanded" as Expanded
   state "原isFadingOut" as Fading
   state "原active=false" as Hidden
-  [*] --> Loading
+  [*] --> CheckingSession: 原生文档收到宿主标记与状态
+  [*] --> Loading: Web登录完成
+  CheckingSession --> Loading: 读到有效会话
+  CheckingSession --> SignIn: 会话确认失效
+  SignIn --> CheckingSession: 登录后重新进入写作
   Loading --> Expanded: 原恢复为空
   Loading --> Writing: 原恢复有值
   Writing --> Expanded: 页头点击或一次nonce

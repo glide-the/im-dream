@@ -1,3 +1,4 @@
+// [Sync] 2026-11-28: install the native session mode in the exact local document before delivering its host state.
 // [Sync] 2026-11-03: carry the original note date in the read-only chooser projection.
 // [Input] Native display state, original editor navigation intents and Writing chooser presentation.
 // [Output] Fixed local document URL and validated identity/revision messages.
@@ -24,6 +25,17 @@ export type WritingDocumentEvent=
  | (WritingContextResult & {documentId:string});
 function isContextRequest(value:unknown):value is WritingContextRequest {return Boolean(value&&typeof value==='object'&&'requestId' in value&&typeof value.requestId==='string'&&value.requestId&&'sessionId' in value&&typeof value.sessionId==='string'&&value.sessionId);}
 export function writingDocumentUrl(origin:string):string {const match=/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::([0-9]+))?\/?$/.exec(origin);if(!match||(match[2]&&(Number(match[2])<1||Number(match[2])>65535)))throw Error('WRITING_ORIGIN_INVALID');return origin.replace(/\/$/,'')+WRITING_DOCUMENT_PATH;}
+export function writingDocumentStateScript(url: string, state: WritingDocumentState): string {
+  return `(() => {
+    if (window.location.href !== ${JSON.stringify(url)}) return;
+    if (!window.__INK_NATIVE_HOST__) {
+      Object.defineProperty(window, '__INK_NATIVE_HOST__', {
+        value: Object.freeze({framework: 'react-native'}), writable: false,
+      });
+    }
+    window.dispatchEvent(new MessageEvent('message', {data:${JSON.stringify(JSON.stringify(state))}}));
+  })(); true;`;
+}
 export function readWritingState(raw:unknown):WritingDocumentState|null {
  if(!raw||typeof raw!=='object')return null;
  const r=raw as Record<string,unknown>;

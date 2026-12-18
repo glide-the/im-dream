@@ -6,6 +6,7 @@
 // [Sync] 2026-10-29: pass the validated public user to account-scoped native navigation; authentication and session refresh retain their owners.
 // [Sync] 2026-11-03: scope native Thread presence to the original authenticated account and defer idle presentation while covered.
 // [Input] Application-owned backend readiness and normal Web login completion.
+// [Sync] 2026-11-27: deliver a tapped task card and dismiss session diagnostics once the session confirms its owner.
 // [Sync] 2026-10-29: follow the native local appearance while retaining original session/refresh ownership.
 // [Output] Native application session using original BFF Cookie/CSRF semantics.
 // [Pos] Native session boundary; the Web view is limited to the existing authentication flow.
@@ -25,8 +26,10 @@ import {isBrowserSessionCurrent,loadBrowserSession,revokeBrowserSession,type Bro
 import {BackendRuntimeManager} from '../runtime/BackendRuntimeManager';
 import {IdlePresentationBlocked} from '../components/useIdleScreenSaver.native';
 import {clientFetch} from './transport';
-export default function SessionGate({children,beforeRelease}: {beforeRelease?:()=>Promise<void>;children: (logout: () => Promise<void>,refresh:()=>Promise<void>,user:BrowserUser) => ReactNode}) {
+type TaskCardRoute = {ownerId:string; threadId:string; consume:()=>void};
+export default function SessionGate({children,beforeRelease}: {beforeRelease?:()=>Promise<void>;children: (logout: () => Promise<void>,refresh:()=>Promise<void>,user:BrowserUser,taskCard?:TaskCardRoute) => ReactNode}) {
   const [session, setSession] = useState<BrowserSession | null>(null);
+  const [taskCard,setTaskCard]=useState<TaskCardRoute>();
   const currentSession=useRef(session),release=useRef(beforeRelease);currentSession.current=session;release.current=beforeRelease;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -73,6 +76,29 @@ export default function SessionGate({children,beforeRelease}: {beforeRelease?:()
   }
   useEffect(()=>{mounted.current=true;void refresh();const listener=AppState.addEventListener('change',next=>{presentation.onAppState(next);if(next==='active')void refresh();});return()=>{mounted.current=false;listener.remove();};},[]);
   useEffect(()=>{
+    const native=NativeModules.InkRuntime;
+    if(typeof native?.takeThreadActivityRoute!=='function')return;
+    let subscribed=true;
+    const receive=async()=>{
+      const value=await native.takeThreadActivityRoute();
+      if(!subscribed || !value || typeof value.ownerId!=='string' || typeof value.threadId!=='string')return;
+      const route:TaskCardRoute={ownerId:value.ownerId,threadId:value.threadId,
+        consume:()=>setTaskCard(current=>current===route?undefined:current)};
+      // Keep cold-start taps through sign-in. Every warm tap joins the same session refresh as foreground entry.
+      void refresh();
+      setTaskCard(route);
+    };
+    const listener=new NativeEventEmitter(native).addListener('InkThreadActivityRoute',receive);
+    void receive();
+    return ()=>{subscribed=false;listener.remove();};
+  },[]);
+  const validated = !loading && !error && !loggingIn && session && isBrowserSessionCurrent(session);
+  useEffect(()=>{
+    if(!validated || !taskCard)return;
+    if(taskCard.ownerId!==session?.user.id)taskCard.consume();
+    else setDiagnostics(false);
+  },[validated,taskCard,session]);
+  useEffect(()=>{
     if(typeof NativeModules.InkRuntime?.addListener!=='function'||typeof NativeModules.InkRuntime?.removeListeners!=='function')return;
     const listener=new NativeEventEmitter(NativeModules.InkRuntime).addListener('InkAccountError',(value:unknown)=>{
       if(!value||typeof value!=='object'||!('source' in value)||!('error' in value))return;
@@ -94,9 +120,9 @@ export default function SessionGate({children,beforeRelease}: {beforeRelease?:()
     }
     finally {loginPending.current=false;if(mounted.current)setLoggingIn(false);}
   }
-  async function logout() { await release.current?.().catch(()=>undefined); await revokeBrowserSession(clientFetch); setSession(null); }
+  async function logout() { await release.current?.().catch(()=>undefined); await revokeBrowserSession(clientFetch); setTaskCard(undefined); setSession(null); }
   const openDiagnostics=()=>{Keyboard.dismiss();setDiagnostics(true);};
-  const content=session?children(logout,refresh,session.user):loading?null:<View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 20}}>
+  const content=session?children(logout,refresh,session.user,validated && taskCard?.ownerId===session.user.id?taskCard:undefined):loading?null:<View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 20}}>
     <Text style={{fontSize: 24, color:foreground}}>{BRAND_NAME}</Text>
     {loading||loggingIn ? <><ActivityIndicator color={foreground} /><Text style={{color:foreground}}>{loggingIn?'正在登录':checkingSession?'正在检查登录状态':'正在准备本地服务'}</Text></> : !runtimeFailed?<Pressable accessibilityRole="button" onPress={() => void (error ? refresh() : login())} style={{padding: 16}}><Text style={{color:foreground}}>{error ? '重试' : '登录'}</Text></Pressable>:null}
     {error ? <Text accessibilityRole="alert" style={{color:foreground}}>{error}</Text> : null}

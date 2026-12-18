@@ -1,4 +1,5 @@
 # [Sync] 2026-12-18: Checkpoint the native ordinary turn identity before claim and arm, clearing only after settlement.
+# [Sync] 2026-11-27: notify the local display when the pending confirmation set changes.
 # [Sync] 2026-11-27: 绑定可续期执行授权并依据已中断输入恢复原会话。
 # [Sync] 2026-11-26: save iOS confirmation checkpoints through the original message authority and signal compute ownership.
 # [Sync] 2026-11-26: verify unanswered history against existing Admin input receipts before transcript initialization.
@@ -1696,9 +1697,11 @@ class ClaudeAgentService:
         dream_workbench_context: DreamWorkbenchContext | None = None,
         managed_mcp_runtime_snapshot_loader: Any | None = None,
         continuation_storage_factory: Callable[..., Any] | None = None,
+        on_confirmation_change: Callable[[], None] | None = None,
     ) -> None:
         from libs.claude_agent_kit.server.resume_transcript import ResumeTranscriptLease
         self._continuation_storage_factory = continuation_storage_factory or ResumeTranscriptLease
+        self._on_confirmation_change = on_confirmation_change
         self._context_builder = context_builder or ClaudeAgentContextBuilder()
         self._platform_model_resolver = (
             platform_model_resolver or resolve_platform_model
@@ -2765,6 +2768,7 @@ class ClaudeAgentService:
             ),
             on_tool_confirmation_request=self._make_tool_confirm_cb(
                 queue, store, execution.turn_context,
+                on_change=self._on_confirmation_change,
                 on_wait=partial(self._native_confirmation_checkpoint, execution)
                 if execution.request.native_submission is not None else None,
                 on_resume=execution.request.native_submission.resumed
@@ -3957,6 +3961,7 @@ class ClaudeAgentService:
         turn_ctx: _TurnContext,
         on_wait=None,
         on_resume=None,
+        on_change=None,
     ):
         async def on_tool_confirmation_request(payload: dict[str, Any]) -> Optional[dict[str, Any]]:
             tool_call_id: str = payload.get("tool_call_id", "") or payload.get("toolCallId", "")
@@ -4026,6 +4031,8 @@ class ClaudeAgentService:
 
             # Step 3 & 4: block until user responds.
             try:
+                if on_change is not None:
+                    on_change()
                 if on_wait is not None:
                     await on_wait(approval_event)
                 result = await store.await_pending(tool_call_id, tool_name=tool_name)
@@ -4045,6 +4052,8 @@ class ClaudeAgentService:
             finally:
                 if on_resume is not None:
                     on_resume(tool_call_id)
+                if on_change is not None:
+                    on_change()
 
         return on_tool_confirmation_request
 

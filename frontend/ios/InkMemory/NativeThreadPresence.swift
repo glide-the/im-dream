@@ -1,5 +1,6 @@
 // [Input] Original authenticated session read and Factory observations from the embedded interpreter.
-// [Output] One account-scoped binary snapshot for React Native and ActivityKit.
+// [Output] An aggregate React Native snapshot and an account-bound, thread-addressed system activity.
+// [Sync] 2026-11-27: project observed task phases and retain the matching conversation on the final card.
 // [Pos] Native display adapter; no task control, background execution grant, polling or second runtime.
 import Foundation
 import ActivityKit
@@ -12,6 +13,7 @@ final class NativeThreadPresence {
     private var generation = UUID().uuidString
     private var sequence = 0
     private var observation: NSObjectProtocol?
+    private var foregroundObservation: NSObjectProtocol?
     private var verification: URLSessionDataTask?
     private var session: URLSession?
     private let redirects = PresenceRedirectPolicy()
@@ -19,7 +21,9 @@ final class NativeThreadPresence {
     private var revision = 0
     private var known = false
     private var subscribed = false
-    private var activityRequested = false
+    private var requestedThread: String?
+    private var threadId: String?
+    private var phase: String?
     private var active = false
     private var observedAt: Double?
     var changed: (([String: Any]) -> Void)?
@@ -29,8 +33,12 @@ final class NativeThreadPresence {
             guard let value = event.userInfo as? [String: Any] else { return }
             MainActor.assumeIsolated { self?.receive(value) }
         }
-        // Previous process observations belong to that process; opening never replays work.
-        Task { for activity in Activity<ThreadActivityAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) } }
+        foregroundObservation = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcile() }
+        }
+        reconcile()
     }
 
     var snapshot: [String: Any] {
@@ -79,8 +87,15 @@ final class NativeThreadPresence {
               let incoming = value["sequence"] as? Int, incoming > sequence,
               let active = value["hasActiveThread"] as? Bool,
               let time = value["observedAt"] as? Double, time.isFinite else { return }
+        let thread = value["threadId"] as? String
+        let phase = value["phase"] as? String
+        if active {
+            guard let thread, !thread.isEmpty, let phase, ["running", "waiting", "stopping"].contains(phase) else { return }
+        }
         sequence = incoming; known = true; self.active = active; observedAt = time
-        if !active { activityRequested = false }
+        threadId = thread
+        self.phase = phase
+        if !active { requestedThread = nil }
         changed?(snapshot)
         reconcile()
     }
@@ -88,7 +103,8 @@ final class NativeThreadPresence {
     func clear() {
         let old = generation
         generation = UUID().uuidString; owner = nil; expectedOwner = nil
-        known = false; subscribed = false; activityRequested = false; sequence = 0; active = false; observedAt = nil; revision += 1
+        known = false; subscribed = false; requestedThread = nil; sequence = 0; active = false
+        observedAt = nil; threadId = nil; phase = nil; revision += 1
         verification?.cancel(); verification = nil; session?.invalidateAndCancel(); session = nil
         EmbeddedDreamBackend.shared.configureThreadPresence(["generation": old, "release": true]) { _ in }
         changed?(snapshot)
@@ -103,28 +119,41 @@ final class NativeThreadPresence {
             var applied = -1
             while applied != self.revision {
                 applied = self.revision
-                let binding = self.generation
-                var activities = Activity<ThreadActivityAttributes>.activities
-                if !self.known || self.owner == nil {
-                    for item in activities { await item.end(nil, dismissalPolicy: .immediate) }
+                let activities = Activity<ThreadActivityAttributes>.activities
+                guard self.known, let account = self.owner else {
+                    for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) }
                     continue
                 }
-                // The widget is a last observation; a suspended app cannot publish live values.
-                let content = ActivityContent(state: ThreadActivityAttributes.ContentState(hasActiveThread: self.active), staleDate: Date(timeIntervalSince1970: (self.observedAt ?? 0) / 1000))
-                if !self.active {
-                    for item in activities { await item.end(content, dismissalPolicy: .default) }
-                    continue
+                let current = activities.first {
+                    $0.attributes.ownerId == account && ($0.activityState == .active || $0.activityState == .stale)
                 }
-                let current = activities.first(where: { $0.activityState == .active || $0.activityState == .stale })
-                for item in activities where item.id != current?.id { await item.end(nil, dismissalPolicy: .immediate) }
-                guard binding == self.generation else { continue }
-                if let current { self.activityRequested = true; await current.update(content) }
-                else if !self.activityRequested && UIApplication.shared.applicationState == .active && ActivityAuthorizationInfo().areActivitiesEnabled {
-                    do {
-                        activities = [try Activity.request(attributes: ThreadActivityAttributes(), content: content, pushType: nil)]
-                        self.activityRequested = true
+                for activity in activities where activity.id != current?.id {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+                guard applied == self.revision else { continue }
+                let observed = self.observedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+                guard self.active, let thread = self.threadId, let phase = self.phase else {
+                    if let current {
+                        var state = current.content.state
+                        state.hasActiveThread = false
+                        state.phase = "ended"
+                        state.observedAt = observed
+                        await current.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .default)
                     }
-                    catch { NSLog("Thread presence system display unavailable") }
+                    continue
+                }
+                let state = ThreadActivityAttributes.ContentState(
+                    hasActiveThread: true, threadId: thread, phase: phase, observedAt: observed)
+                let content = ActivityContent(state: state, staleDate: nil)
+                if let current {
+                    self.requestedThread = thread
+                    await current.update(content)
+                } else if self.requestedThread != thread, UIApplication.shared.applicationState == .active,
+                          ActivityAuthorizationInfo().areActivitiesEnabled {
+                    do {
+                        _ = try Activity.request(attributes: ThreadActivityAttributes(ownerId: account), content: content, pushType: nil)
+                        self.requestedThread = thread
+                    } catch { NSLog("Thread presence system display unavailable: %@", error.localizedDescription) }
                 }
             }
             self.task = nil
@@ -133,6 +162,7 @@ final class NativeThreadPresence {
 
     deinit {
         if let observation { NotificationCenter.default.removeObserver(observation) }
+        if let foregroundObservation { NotificationCenter.default.removeObserver(foregroundObservation) }
         verification?.cancel(); session?.invalidateAndCancel()
     }
 }

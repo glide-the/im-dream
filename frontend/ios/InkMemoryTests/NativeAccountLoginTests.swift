@@ -6,6 +6,7 @@
 // [Sync] 2026-11-08: qualify empty-authority system callbacks without changing registered redirects, PKCE or cookies.
 // [Sync] 2026-11-08: qualify the empty fragment delimiter and reject fragment data while preserving query bytes.
 // [Sync] 2026-11-02: preserve original OAuth values while carrying the explicit Google choice once.
+// [Sync] 2026-11-27: exercise delayed native readers over a real chunked loopback connection after an authenticated return.
 import XCTest
 import WebKit
 import Network
@@ -60,6 +61,20 @@ private final class AccountHTTPFixture {
             let lines = text.components(separatedBy: "\r\n")
             let path = lines[0].components(separatedBy: " ").dropFirst().first ?? ""
             self.requests.append(path)
+            if path == "/api/system-config" || path == "/large-response" {
+                // Send a complete JSON value, then a second chunk of JSON whitespace.
+                // Keeping the socket open makes completion depend on the HTTP terminator.
+                let json = Data((path == "/large-response" ? Self.largeJSON : Self.configJSON).utf8)
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n"
+                let first = Data((headers + String(json.count, radix: 16) + "\r\n").utf8) + json + Data("\r\n".utf8)
+                connection.send(content: first, completion: .contentProcessed { error in
+                    guard error == nil else { return }
+                    self.queue.asyncAfter(deadline: .now() + .milliseconds(75)) {
+                        connection.send(content: Data("1\r\n \r\n0\r\n\r\n".utf8), completion: .idempotent)
+                    }
+                })
+                return
+            }
             let cookie = lines.first(where: { $0.lowercased().hasPrefix("cookie:") }) ?? ""
             let body: Data, head: String
             if path.hasPrefix("/auth/callback?") {
@@ -77,6 +92,8 @@ private final class AccountHTTPFixture {
         }
     }
     func paths() -> [String] { queue.sync { requests } }
+    static let configJSON = "{\"status\":\"就绪\"}"
+    static let largeJSON = "{\"value\":\"" + String(repeating: "字", count: 65_536) + "\"}"
     func stop() { queue.sync { listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil; listener.cancel(); connections.forEach { $0.cancel() }; connections.removeAll() } }
 }
 
@@ -94,6 +111,69 @@ final class NativeAccountLoginTests: XCTestCase {
     private let origin = URL(string: "http://localhost:5173")!
     private let callback = URL(string: "com.inkmemory.example.auth:/auth/callback")!
     private let state = String(repeating: "s", count: 43)
+
+    func testSmallChunkedConfigFinishesBeforeDelayedNativeReader() throws {
+        let server = try AccountHTTPFixture()
+        defer { server.stop() }
+        let listening = expectation(description: "loopback listening")
+        var origin: URL!
+        server.start { origin = $0; listening.fulfill() }
+        wait(for: [listening], timeout: 5)
+
+        let headers = expectation(description: "config headers")
+        let network = expectation(description: "complete on the wire before JS asks for the body")
+        let read = expectation(description: "exact bytes including last chunk and EOF")
+        let response = NativeHTTPResponse(request: URLRequest(url: origin.appendingPathComponent("api/system-config")),
+                                          cookies: false, configuration: .ephemeral, observe: { event, fields in
+            if event == "network-complete" {
+                XCTAssertEqual(fields["errorCode"], 0)
+                network.fulfill()
+            }
+        }, resolve: { status in XCTAssertEqual(status, 200); headers.fulfill() },
+           reject: { code, _, _ in XCTFail(code ?? "missing headers") })
+        defer { response.cancel() }
+        response.start()
+        wait(for: [headers, network], timeout: 4, enforceOrder: true)
+        response.read(resolve: { value in
+            let part = value as? [String: Any]
+            XCTAssertEqual(part?["text"] as? String, AccountHTTPFixture.configJSON + " ")
+            XCTAssertEqual(part?["done"] as? Bool, true)
+            read.fulfill()
+        }, reject: { code, _, _ in XCTFail(code ?? "read failed"); read.fulfill() })
+        wait(for: [read], timeout: 2)
+        XCTAssertEqual(server.paths(), ["/api/system-config"])
+    }
+
+    func testDelayedReaderDrainsLargeChunkedResponseThroughEOF() throws {
+        let server = try AccountHTTPFixture()
+        defer { server.stop() }
+        let listening = expectation(description: "loopback listening")
+        var origin: URL!
+        server.start { origin = $0; listening.fulfill() }
+        wait(for: [listening], timeout: 5)
+
+        let done = expectation(description: "large response drained")
+        var text = ""
+        var response: NativeHTTPResponse!
+        func pull() {
+            response.read(resolve: { value in
+                let part = value as! [String: Any]
+                text += part["text"] as? String ?? ""
+                if part["done"] as? Bool == true { done.fulfill() }
+                else { DispatchQueue.main.async { pull() } }
+            }, reject: { code, _, _ in XCTFail(code ?? "read failed"); done.fulfill() })
+        }
+        response = NativeHTTPResponse(request: URLRequest(url: origin.appendingPathComponent("large-response")),
+                                      cookies: false, configuration: .ephemeral, resolve: { status in
+            XCTAssertEqual(status, 200)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { pull() }
+        }, reject: { code, _, _ in XCTFail(code ?? "missing headers"); done.fulfill() })
+        defer { response.cancel() }
+        response.start()
+        wait(for: [done], timeout: 5)
+        XCTAssertTrue(text == AccountHTTPFixture.largeJSON + " ", "Decoded UTF-8 content and the final chunk must match.")
+        XCTAssertEqual(server.paths(), ["/large-response"])
+    }
 
     func testAccountCallbackMapsOnlyExactCurrentQueryToTheOriginalHTTPReceiver() throws {
         XCTAssertNotNil(NativeAccountCallback.configuration(callback.absoluteString))

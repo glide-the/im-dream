@@ -1,4 +1,5 @@
 <!-- [Sync] 2026-12-18: 按本机旧进程归属核对原派发，明确发送时复用原进度写入。 -->
+<!-- [Sync] 2026-11-27: 锁屏任务卡沿 Factory 状态投影到具体 Thread，点击经当前会话校验进入主 Chat。 -->
 <!-- [Sync] 2026-11-26: 登记原生有限许可、生产者身份和保存回执的实现位置。 -->
 <!-- [Sync] 2026-11-26: iOS 恢复使用现有 Python Factory 和 CLI，音频通过当前工具结果独立交接。 -->
 <!-- [Sync] 2026-11-04: 低敏音频MCP通过AskUserQuestion获取answers，成功播放请求与后台许可分别处理。 -->
@@ -436,6 +437,12 @@ flowchart LR
 平台依据：2026-11-03读取本地react-native-svg 15.15.0实现及[官方项目](https://github.com/software-mansion/react-native-svg)，当前接口采用其已支持的元素；iOS预声明关键帧使用[CAKeyframeAnimation](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation)、[values](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation/values)及[keyTimes](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation/keytimes)。HTML的SMIL时序转换为原生关键帧，保留设计数值和路径。
 
 #### iOS锁屏／灵动岛
+
+当前实现将 `ClaudeAgentThreadFactory.observe_thread_task` 的账号内观察值，经 `mobile_runtime.ios.thread_presence` 和 `NativeThreadPresence` 交给同一个 Activity。卡面投影线程标识、任务阶段和最近观察时间。应用内屏保继续读取原有活跃标记。多个任务并行时，卡面和点击目标随同一观察值更新。最后一个任务离开运行集合时，宿主以“已结束”收尾。业务完成与保存结果由对话内的原回执核对。
+
+`ThreadActivityWidget` 将 v4.2 表盘和该次观察的指针叠加在锁屏界面，通过 `widgetURL` 携带当前展示的账号和 Thread。SwiftUI 接收 URL，主页面等待账号核对后打开对应对话。页面读取仍经过原服务端授权；卡片点击不调用发送、回答、工具批准或播放。实时活动由 iOS 决定是否呈现及何时移除。
+
+**2026-11-03 二值卡设计记录**
 
 - `InkThreadActivity`为一个Widget扩展目标，文件归`frontend/ios/InkThreadActivity/`；最小内容为ActivityAttributes与SwiftUI呈现。原App和扩展共同编译同一Attributes类型，动态`ContentState`只含`hasActiveThread: Bool`。共享StartupArtwork资源源文件及两套主题视觉，扩展中不加载React Native、WebView、Python或Node。
 - 原iOS宿主`NativeThreadPresence`经当前账户运行观察调用ActivityKit。前台原任务确认活跃后使用`Activity.request`创建活动；系统未授权或拒绝时沿原诊断记录，原任务继续。系统后台执行句柄及其强制进度要求继续归前文适配器，本组件字段保持有／无。

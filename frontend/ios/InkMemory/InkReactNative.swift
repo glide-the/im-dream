@@ -1,3 +1,5 @@
+// [Sync] 2026-11-27: keep short HTTP responses flowing while the bridge schedules its first body read.
+// [Sync] 2026-11-27: hand the latest task-card link to the mounted JS root, including links received before bridge setup.
 // [Sync] 2026-11-26: hold each original Chat POST through acceptance and own its finite UIKit background lease.
 // [Sync] 2026-11-24: restore the login buttons when system authorization returns or form navigation fails.
 // [Sync] 2026-10-31: pool Admin URLSession connections with per-task delegates, drained-buffer resume and original request deadlines.
@@ -60,9 +62,24 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
     private let performanceQueue = DispatchQueue(label: "com.inkmemory.diagnostics.cpu", qos: .utility)
     private var performanceReading = false
     @objc override static func requiresMainQueueSetup() -> Bool { true }
-    override func supportedEvents() -> [String]! { ["InkUploadProgress", "InkAccountError", "InkThreadPresence"] }
-    override func startObserving() { DispatchQueue.main.async { self.observing = true } }
-    override func stopObserving() { DispatchQueue.main.async { self.observing = false } }
+    override func supportedEvents() -> [String]! { ["InkUploadProgress", "InkAccountError", "InkThreadPresence", "InkThreadActivityRoute"] }
+    override func startObserving() {
+        DispatchQueue.main.async {
+            self.observing = true
+            ThreadActivityNavigation.notify = { [weak self] in self?.sendEvent(withName: "InkThreadActivityRoute", body: nil) }
+        }
+    }
+    override func stopObserving() {
+        DispatchQueue.main.async {
+            self.observing = false
+            ThreadActivityNavigation.notify = nil
+        }
+    }
+
+    @objc(takeThreadActivityRoute:rejecter:)
+    func takeThreadActivityRoute(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async { resolve(ThreadActivityNavigation.take()) }
+    }
 
     @objc(configureThreadPresence:resolver:rejecter:)
     func configureThreadPresence(_ ownerId: String?, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
@@ -847,6 +864,8 @@ enum NativeMcpOAuthCallback {
 }
 
 final class NativeHTTPResponse: NSObject, URLSessionDataDelegate {
+    // Absorb a burst between bridge reads. Suspending CFNetwork for a short final chunk can stall HTTP/1.1 completion.
+    private static let unreadHighWaterBytes = 64 * 1024
     // Reuse the original request owner; omit URL parameters, body, headers and response content.
     func performanceActivity(id: String) -> [String: Any]? {
         guard !finished else { return nil }
@@ -947,7 +966,10 @@ final class NativeHTTPResponse: NSObject, URLSessionDataDelegate {
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         buffer.append(data); flush()
-        if reader == nil && byteReader == nil && !buffer.isEmpty && !suspended { suspended = true; dataTask.suspend() }
+        if reader == nil && byteReader == nil && buffer.count >= Self.unreadHighWaterBytes && !suspended {
+            suspended = true
+            dataTask.suspend()
+        }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

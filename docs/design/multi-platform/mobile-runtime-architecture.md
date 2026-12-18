@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-11-27: iOS 短 HTTP 响应允许跨桥接读取间隔到达正文结束，积压数据沿原流控制处理。 -->
 <!-- [Sync] 2026-11-08: 记录41现场排除空authority及空fragment兼容候选，真实主界面闭环单列。 -->
 <!-- [Sync] 2026-11-08: 系统登录接收兼容相同回调的空authority表示，原登记URI／事务与窗口完成次序保持。 -->
 <!-- [Sync] 2026-11-01: 专项页面与状态已接入源码，后台初始化和Native接口保持。 -->
@@ -176,7 +177,7 @@ Next BFF、Python ASGI、原Factory与Claude执行继续归App。当前iPhone制
 | `NativeHTTPResponse` | Admin请求复用App级URLSession，每个Task持有当前NativeHTTPResponse为delegate；字节与UTF-8读取互斥，取消仅结束当前Task，原前端传输继续其独立Session生命周期 | [共享传输](../../../frontend/ios/InkMemory/InkReactNative.swift#L539) |
 | `ios_admin_http` | iOS组合根按原Admin配置绑定HTTPX同步传输；原客户端继续构造DTO、验证JWT和执行恢复 | [绑定](../../../backend/mobile_runtime/ios.py#L101)、[适配模块](../../../backend/mobile_runtime/ios_admin_http.py#L19) |
 
-Native请求使用原HTTP期限及`max_response_bytes`。Admin绑定以同一原期限设置独立主队列定时器，保证底层任务挂起或缺少回调时返回原timeout错误；结束或取消后撤销本次定时器。原响应缓冲排空时立即恢复已挂起任务，待完成状态继续按原EOF处理。聚合正文保留上限加1字节供原客户端执行超限拒绝；响应头延续`Content-Type/Retry-After`投影。系统TLS校验保持，公开明文地址继续拒绝，原loopback HTTP允许条件保持。后通道共享一个App级临时URLSession连接池，Cookie与系统凭据存储关闭；原浏览器Cookie继续由现有登录模块所有。认证头与正文仅在请求内存中传递。
+Native请求使用原HTTP期限及`max_response_bytes`。Admin绑定以同一原期限设置独立主队列定时器，保证底层任务挂起或缺少回调时返回原timeout错误；结束或取消后撤销本次定时器。读接口尚未排上时，NativeHTTPResponse 继续接收短响应直至 EOF。未读数据达到 64 KiB 且无等待读取者时暂停传输，缓冲排空或读取者需要更多字节时恢复。聚合正文保留上限加1字节供原客户端执行超限拒绝；响应头延续`Content-Type/Retry-After`投影。系统TLS校验保持，公开明文地址继续拒绝，原loopback HTTP允许条件保持。后通道共享一个App级临时URLSession连接池，Cookie与系统凭据存储关闭；原浏览器Cookie继续由现有登录模块所有。认证头与正文仅在请求内存中传递。
 
 Native层按单次请求执行，重定向保持manual。共享Session在成功和普通取消后保留；连接丢失或原期限超时后退役，后续Task取得新Session；旧Session排空其余在途Task。每个Task在resume前绑定当前delegate，完成或取消清理本次Task。请求墙钟期限继续按各调用方原值，Session共享范围限定Admin后通道。Python原`request_admin_dto`继续区分只读恢复与写入未知结果；写入单次派发。Node取消转发至当前Native任务，队列中的取消请求在网络启动前结束。Python同步调用释放GIL，按原HTTP期限返回；异步取消与原任务Stop继续由原模块持有。新增组件承担传输和清理，业务请求ID、角色、授权和持久化规则继续原调用方所有。
 

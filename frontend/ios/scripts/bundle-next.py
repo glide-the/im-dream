@@ -2,6 +2,7 @@
 # [Input] The isolated original Next standalone build, public assets and Xcode resource directory.
 # [Output] A relocatable Next server tree with original web assets and a hashed source receipt.
 # [Pos] Credential-free Next source/resources; bundle-node.py owns the separate ordinary runtime env.
+# [Sync] 2026-11-27: resolve flattened package aliases to their traced dependency inside the signed app.
 # [Sync] 2026-11-01: verify checkout/prepared source freshness before copying resources; support independently owned Next roots.
 # [Sync] 2026-10-25: relocate traced dependency links into the application tree; reject all other external symlinks.
 from __future__ import annotations
@@ -61,6 +62,17 @@ for source in SOURCE.rglob("*"):
         resolved = source.resolve()
         if resolved.is_relative_to(SOURCE.resolve()):
             target = resolved.relative_to(SOURCE.resolve())
+            if not resolved.exists():
+                # Next can trace through a linked dependency directory, then copy
+                # its child link with a relative target from the original layout.
+                relative = source.relative_to(SOURCE)
+                installed = (REPO / relative).resolve()
+                dependencies = REPO / "frontend/node_modules"
+                if (not relative.is_relative_to("frontend/node_modules")
+                        or not installed.is_relative_to(dependencies)
+                        or not (SOURCE / installed.relative_to(REPO)).exists()):
+                    raise RuntimeError(f"Missing traced Next dependency: {relative}")
+                target = installed.relative_to(REPO)
         elif (source == SOURCE / entry.parent / "node_modules"
               and resolved == (REPO / "frontend/node_modules").resolve()
               and (SOURCE / "frontend/node_modules").is_dir()):
@@ -109,6 +121,8 @@ for source in aliases:
 for source in DESTINATION.rglob("*"):
     if source.is_symlink() and not source.resolve().is_relative_to(DESTINATION.resolve()):
         raise RuntimeError("Bundled Next dependency link escaped the application")
+    if source.is_symlink() and not source.exists():
+        raise RuntimeError(f"Bundled Next dependency link is broken: {source.relative_to(DESTINATION)}")
 server_root = DESTINATION / entry.parent
 shutil.copytree(BUILD / "public", server_root / "public", dirs_exist_ok=True)
 shutil.copytree(BUILD / ".next/static", server_root / ".next/static", dirs_exist_ok=True)

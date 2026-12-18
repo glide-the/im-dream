@@ -1,4 +1,5 @@
 // [Input] SwiftUI lifecycle, UIKit host and the existing page's background/theme projection.
+// [Sync] 2026-11-27: retain a tapped task card's conversation until the authenticated React root is ready.
 // [Sync] 2026-11-03: expose diagnostics occupation to the idle overlay eligibility check.
 // [Sync] 2026-11-03: reuse the launch screen's StartupArtwork vector asset for the diagnostics entry, preserving its appearance variants and original colors.
 // [Sync] 2026-11-02: host scene-local diagnostics above app-owned sheets with a non-key, button-only hit region and the original JS bridge.
@@ -41,7 +42,34 @@ struct InkMemoryApp: App {
                 ReactNativeAppView(background: background)
             }
             .preferredColorScheme(preferredScheme)
+            .onOpenURL { ThreadActivityNavigation.open($0) }
         }
+    }
+}
+
+@MainActor
+enum ThreadActivityNavigation {
+    static var notify: (() -> Void)?
+    private static var pending: [String: String]?
+
+    static func open(_ url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "inkdream", parts.host == "chat",
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
+              parts.queryItems?.count == 1, let item = parts.queryItems?.first,
+              item.name == "owner", let owner = item.value, !owner.isEmpty else { return }
+        let path = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard path.count == 3, path[0].isEmpty, path[1] == "thread",
+              let thread = String(path[2]).removingPercentEncoding, !thread.isEmpty,
+              thread != ".", thread != "..", !thread.contains("/"),
+              thread.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        pending = ["ownerId": owner, "threadId": thread]
+        notify?()
+    }
+
+    static func take() -> [String: String]? {
+        defer { pending = nil }
+        return pending
     }
 }
 

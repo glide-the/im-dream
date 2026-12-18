@@ -1,3 +1,4 @@
+// [Sync] 2026-11-28: mark the local Writing document as native before its authenticated canvas mounts.
 // [Sync] 2026-11-03: publish only account-owned dated mood and chooser occupation to the idle presentation.
 // [Sync] 2026-11-01: open Writing document links through the shared native system-browser action.
 // [Sync] 2026-11-01: supply cancellable Session-bound save/context preparation to native Writing side conversations.
@@ -15,7 +16,7 @@ import {useTranslation} from 'react-i18next';
 import InkLabel from '../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../src/components/useInkColors.native';
 import {getShowEnergyBar} from '../../../src/platform/interfacePreferences.native';
-import {readWritingEvent,writingDocumentUrl,WritingContextRequests,type WritingDocumentState,type WritingChooserView,type WritingContextRequest,type WritingThreadContext} from './Editor/WritingDocument.protocol';
+import {readWritingEvent,writingDocumentUrl,writingDocumentStateScript,WritingContextRequests,type WritingDocumentState,type WritingChooserView,type WritingContextRequest,type WritingThreadContext} from './Editor/WritingDocument.protocol';
 import type {EditorJumpToCellDetail} from './chat/editorWriteTools';
 import {idleMood} from '../../../src/runtime/idleMood';
 // [Sync] 2026-11-12: execute original note clipboard/file actions with exact document ownership.
@@ -33,7 +34,7 @@ export default function WritingView({ownerId,onIdleBlocked,onEditorJumpDispatche
  useEffect(()=>{onIdleBlocked?.(active&&Boolean(chooser?.expanded));return()=>onIdleBlocked?.(false);},[active,chooser?.expanded,onIdleBlocked]);
  const url=writingDocumentUrl(origin),latest=useRef({active,theme,language:i18n.language.startsWith('zh')?'zh' as const:'en' as const,showEnergyBar:getShowEnergyBar(),editorJump});latest.current={active,theme,language:i18n.language.startsWith('zh')?'zh':'en',showEnergyBar:getShowEnergyBar(),editorJump};
  const callbacks=useRef({onOpenThread,onPrepareChat,onOpenResources,onSessionExpired,onEditorJumpDispatched});callbacks.current={onOpenThread,onPrepareChat,onOpenResources,onSessionExpired,onEditorJumpDispatched};
- function sync(){if(!id.current)return;const state:WritingDocumentState={...latest.current,type:'state',documentId:id.current,revision:++revision.current,...(shareResult.current?{shareResult:shareResult.current}:{}),...(openChooserNonce.current?{openChooserNonce:openChooserNonce.current}:{}),...(contextRequest.current?{contextRequest:contextRequest.current}:{})};view.current?.injectJavaScript(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(JSON.stringify(state))}}));true;`);}
+ function sync(){if(!id.current)return;const state:WritingDocumentState={...latest.current,type:'state',documentId:id.current,revision:++revision.current,...(shareResult.current?{shareResult:shareResult.current}:{}),...(openChooserNonce.current?{openChooserNonce:openChooserNonce.current}:{}),...(contextRequest.current?{contextRequest:contextRequest.current}:{})};view.current?.injectJavaScript(writingDocumentStateScript(url,state));}
  useEffect(()=>sync(),[active,theme,i18n.language,latest.current.showEnergyBar,editorJump,ready]);
  useEffect(()=>{if(!active)contextRequests.cancel();},[active,contextRequests]);
  useEffect(()=>()=>contextRequests.attach(''),[contextRequests]);

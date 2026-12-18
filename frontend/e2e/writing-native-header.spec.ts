@@ -1,3 +1,4 @@
+// [Sync] 2026-11-28: verify that the native host supplies its session marker during the Writing handshake.
 // [Input] Production WritingView.native and explicit existing RNW/SVG/WebView test boundaries.
 // [Output] Header loading/current value, open intent, stale identity/revision rejection and reload reset evidence.
 // [Pos] Provider-free native component browser qualification; Hermes, WKWebView, Android WebView and physical touch remain separate.
@@ -26,6 +27,7 @@ test('native header owns one chooser action and rejects old snapshots while pres
  const errors:string[]=[];page.on('pageerror',error=>{errors.push(error.message);console.error('[writing-header pageerror]',error.message);});page.on('console',message=>{if(message.type()==='error'){errors.push(message.text());console.error('[writing-header console]',message.text());}});
  await page.setViewportSize({width:390,height:844});await page.goto(base);
  await expect(page.getByRole('button',{name:'Loading…',exact:true})).toBeDisabled();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__writingFrame.nativeHost)).toEqual({framework:'react-native'});
  await page.evaluate(()=>(window as any).__writingFrame.emit({type:'chooser-view',revision:1,loading:false,selectedStateId:'happy',name:'Happy',expanded:false}));
  const action=page.getByRole('button',{name:'Happy',exact:true});await expect(action).toHaveCount(1);await expect(action).toBeEnabled();await action.click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__writingFrame.scripts.at(-1))).toContain('openChooserNonce');

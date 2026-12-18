@@ -1,3 +1,4 @@
+# [Sync] 2026-11-27: verify the lock card follows its account, original thread and live confirmation.
 # [Sync] 2026-11-27: 验证共享进程中的竞争端收到即时拒绝。
 # [Sync] 2026-11-03: verify complete actor presence across multiple original turns, detached readers and observer failures.
 # [Input] Consume ClaudeAgentThreadFactory, AgentRunStatePool, AgentRunLifecycle,
@@ -475,6 +476,48 @@ class TestFactoryRunnerFlyweight(unittest.TestCase):
                     for reader in readers:
                         if not reader.done(): reader.cancel()
                     await asyncio.gather(*readers, return_exceptions=True)
+        _run(scenario())
+
+    def test_task_card_tracks_confirmations_and_returns_to_other_owned_work(self):
+        from claude_agent.service import _TurnContext
+        from claude_agent.tool_confirmation_store import ToolConfirmationResult, ToolConfirmationStore
+
+        async def scenario():
+            # Bind the same private view used by the iOS bridge and the public
+            # confirmation store used by actual turns. Never copy prompt text into it.
+            observed = []
+            detach = self.factory.observe_thread_task("owner", observed.append)
+            self.assertEqual(observed, [None])
+            for thread, actor in (("first", "owner"), ("second", "owner"), ("other", "foreign")):
+                state = self.factory._pool.get_or_create(thread)
+                state.current_user_id = actor
+                state.mark_running()
+                self.factory._notify_thread_presence()
+            self.assertEqual([(item.thread_id, item.phase) for item in observed[1:]],
+                             [("first", "running"), ("second", "running"), ("second", "running")])
+            state = self.factory._pool.get("second")
+            store = ToolConfirmationStore(thread_id="second", turn_id=state.current_turn_id)
+            queue = asyncio.Queue()
+            state.turn_context = _TurnContext(queue=queue, confirmation_store=store)
+            cb = ClaudeAgentService._make_tool_confirm_cb(
+                queue, store, state.turn_context, on_change=self.factory._service._on_confirmation_change)
+            task = asyncio.create_task(cb({"tool_name": "Bash", "tool_call_id": "question",
+                                          "input": {"command": "pwd"}}))
+            while (await asyncio.wait_for(queue.get(), 2)).type != "tool-approval-request":
+                pass
+            self.assertEqual(observed[-1].phase, "waiting")
+            await store.resolve_exact(thread_id="second", turn_id=state.current_turn_id,
+                                      tool_call_id="question", result=ToolConfirmationResult(False))
+            await task
+            self.assertEqual(observed[-1].phase, "running")
+            state.mark_idle()
+            self.factory._notify_thread_presence()
+            self.assertEqual(observed[-1].thread_id, "first")
+            self.factory._pool.get("first").mark_idle()
+            self.factory._notify_thread_presence()
+            self.assertIsNone(observed[-1])
+            detach()
+
         _run(scenario())
 
     def test_presence_observer_failure_cannot_change_original_turn(self):
