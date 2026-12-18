@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: keep Dream goal and uploaded file through local validation, then launch explicitly without the attachment.
 // [Sync] 2026-12-18: route the restored Web session through Bearer auth and preserve per-thread Agent boundaries.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Sync] 2026-11-19: hold the first history page and verify passive reads wait for restoration.
@@ -188,6 +189,8 @@ test('Dream active Deck context → workbench → Chat active tab → production
   let historicalChatTurnBody: Record<string, unknown> | null = null;
   let releaseDeepLinkRead: (() => void) | null = null;
   let createdThreadRequests = 0;
+  let goalUploads = 0;
+  let launchAttempts = 0;
   const deckDetailReads: string[] = [];
   let releaseHistory!: () => void;
   const firstHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
@@ -254,6 +257,11 @@ test('Dream active Deck context → workbench → Chat active tab → production
     if (pathname === '/api/sessions/events') return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
     if (pathname === '/api/pictures/range') return route.fulfill({ json: { pictures: [] } });
     if (pathname === '/api/default-voices') return route.fulfill({ json: {} });
+    if (pathname === '/api/storage/upload' && request.method() === 'POST') {
+      await expectWebSession(request);
+      goalUploads++;
+      return route.fulfill({json:{key:'fixture/goal.txt'}});
+    }
     if (pathname === '/api/storage') return route.fulfill({ json: { type: 'unknown', supportsDirectUpload: false, isConfigured: true } });
     if (pathname === '/api/gateway/models' && request.method() === 'GET') {
       await expectWebSession(request);
@@ -305,6 +313,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
     }
     if (pathname === '/api/story-workspace/dream-runs' && request.method() === 'GET') return route.fulfill({ json: { runs } });
     if (pathname === '/api/story-workspace/dream-runs/start' && request.method() === 'POST') {
+      launchAttempts++;
       launchBody = request.postDataJSON() as Record<string, unknown>;
       return route.fulfill({ status: 201, json: { workflowRunId: RUN_ID, threadId: 'thread-dream-e2e' } });
     }
@@ -740,7 +749,22 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await page.goto(`${WEB_BASE}/story-workspace/chat?deck=${dreamDeck.id}`);
   await expect(page.getByRole('textbox', { name: '聊天输入' })).toBeVisible();
 
-  await page.getByRole('textbox', { name: '聊天输入' }).fill('创作一个发生在雨夜车站的克制短篇。');
+  const goal = page.getByRole('textbox', {name: '聊天输入'});
+  await expect(page.locator('.chat-home .composer-tools-trigger')).toContainText('故事导演');
+  await goal.fill('创作一个发生在雨夜车站的克制短篇。');
+  await page.locator('.chat-home .ai-input-dock > input[type=file]').setInputFiles({
+    name: 'goal.txt', mimeType: 'text/plain', buffer: Buffer.from('fixture goal'),
+  });
+  const removeGoal = page.getByRole('button', {name: '删除文件 goal.txt'});
+  await expect(removeGoal).toBeEnabled();
+  await page.getByRole('button', {name:'发送消息'}).click();
+  await expect(page.locator('.chat-home__error')).toHaveText('Dream 暂不支持附件。请移除附件后发送文字目标。');
+  await expect(goal).toHaveText('创作一个发生在雨夜车站的克制短篇。');
+  await expect(removeGoal).toBeEnabled();
+  expect(goalUploads).toBe(1);
+  expect(launchAttempts).toBe(0);
+  await removeGoal.click();
+  await expect(removeGoal).toHaveCount(0);
   await page.getByRole('button', { name: '发送消息' }).click();
   await expect.poll(() => launchBody).not.toBeNull();
   expect(launchBody).toMatchObject({
@@ -757,6 +781,8 @@ test('Dream active Deck context → workbench → Chat active tab → production
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: '../output/playwright/chat-dream-launch-workbench-open.png', fullPage: true });
 
+  expect(launchAttempts).toBe(1);
+  expect(goalUploads).toBe(1);
   expect(unexpectedApiRequests).toEqual([]);
   await testInfo.attach('lifecycle-read-cancellations', { body: JSON.stringify({ cancelled: cancelledLifecycleReads, successful: successfulGetReads.filter(read => lifecycleReadPaths.has(read.path)) }), contentType: 'application/json' });
   for (const cancelled of cancelledLifecycleReads) expect(successfulGetReads.some(read => read.path === cancelled.path && read.order > cancelled.order), `Replacement GET ${cancelled.path}`).toBe(true);

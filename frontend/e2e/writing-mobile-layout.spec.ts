@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep a late day-change mood selection from writing into a separately opened note.
 // [Sync] 2026-12-18: Cover manual saves, late receipts and new-note recovery through the visible Writing controls.
 // [Sync] 2026-12-18: Cover centered page titles and reachable mood controls at compact widths.
 // [Sync] 2026-11-25: Writing uses plain backgrounds on both screen sizes.
@@ -349,5 +350,49 @@ test('a note with a linked card and empty prose still waits for a successful sav
   await expect(card).toHaveCount(0);
   await expect(page.locator('textarea.writing-prose').first()).toHaveValue('');
   expect(attempts).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('a late day-change save does not assign yesterday’s choice to a different note', async ({page}) => {
+  const {writes,errors,saves} = await open(page);
+  const editor = page.locator('textarea.writing-prose').first();
+  await expect(editor).toHaveValue('普通日历笔记仍然可见');
+  await page.clock.setFixedTime(new Date('2026-09-29T12:00:00Z'));
+  let resume!:()=>void, dayId = '';
+  const pending = new Promise<void>(resolve => {resume = resolve;});
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    if (dayId || body.session_id === 'note_existing_qa') return route.fallback();
+    dayId = body.session_id;
+    await pending;
+    await route.fulfill({json:{success:true},headers:{'x-fixture-write':'new-day'}});
+  });
+  const other = 'selected-separately';
+  const created = '2026-09-29T07:30:00Z';
+  await page.route('**/api/sessions/'+other, route => route.fulfill({json:{
+    id:other, created_at:created, updated_at:created, editor_state:{
+      id:other, createdAt:created, selectedState:'happy', cells:[{id:'chosen',type:'text',content:'A different note'}],
+      commentors:[], tasks:[], weightPath:[], overlappedPhrases:[], notFoundPhrases:[],
+    },
+  }}));
+  const delayed = page.waitForResponse(r => r.headers()['x-fixture-write'] === 'new-day');
+  const header = page.locator('.writing-page-header');
+  try {
+    await header.getByRole('button',{name:'Happy',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'OK',exact:true}).click();
+    await expect.poll(() => dayId).toBeTruthy();
+    await page.evaluate(id => window.dispatchEvent(new CustomEvent('editor:jump-to-cell',{
+      detail:{editorSessionId:id,cellId:'chosen'},
+    })), other);
+    await expect(editor).toHaveValue('A different note');
+  } finally {resume();}
+  await (await delayed).finished();
+  await editor.fill('Still a different note');
+  await expect.poll(() => saves.some(save => save.session_id === other
+    && save.editor_state?.cells[0].content === 'Still a different note')).toBe(true);
+  await expect(header.getByRole('button',{name:'Happy',exact:true})).toBeVisible();
+  expect(saves.filter(save => save.session_id === other).at(-1)?.editor_state).toMatchObject({selectedState:'happy'});
+  expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

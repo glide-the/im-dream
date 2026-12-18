@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: retain landing submissions and own local image URLs through upload, acceptance and unmount.
 // [Sync] 2026-12-18: give attachment choices a full composer row and announce upload failures without moving the draft.
 // [Sync] 2026-11-26: block sending during input reconciliation while keeping the draft editable.
 // [Sync] 2026-11-19: private media and download elements consume Bearer-fetched bytes.
@@ -94,6 +95,7 @@ interface AIInputDockProps {
     toolChoice?: ToolChoice,
     tools?: readonly ChatToolDescriptor[],
   ) => void | Promise<void>;
+  retainUntilAccepted?: boolean;
   placeholder?: string;
   disabled?: boolean;
   sendBlocked?: boolean;
@@ -150,6 +152,7 @@ function shouldSendWithKeyboard(
 export default function AIInputDock({
   active = true,
   onSendMessage,
+  retainUntilAccepted = false,
   placeholder = `Ask ${BRAND_NAME}…`,
   disabled = false,
   sendBlocked = false,
@@ -187,9 +190,13 @@ export default function AIInputDock({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [resolvedFullAccessEnabled, setResolvedFullAccessEnabled] = useState(fullAccessEnabled ?? false);
   const toolSelection=useChatToolSelection(threadId);
+  const localPreviewUrls = useRef(new Set<string>());
+  const releasePreview = useCallback((url?: string) => {
+    if (url && localPreviewUrls.current.delete(url)) revokeObjectPreviewUrl(url);
+  }, []);
   const {query,setQuery,uploadedFiles,setUploadedFiles,toolChoice,setToolChoice,handleSend,hasUploadingFiles,showStopAction,canSend} = useComposerDraft({
     onSendMessage:(text,files,choice)=>onSendMessage(text,files,choice,toolSelection.tools),disabled:disabled||sendBlocked||modelBlocked,loading,onStop,fullAccessEnabled:resolvedFullAccessEnabled,defaultToolChoice,initialDraft:prefill,
-    onUploadBlocked:() => setUploadError(t('chat.inputDock.waitForUpload')),releasePreview:revokeObjectPreviewUrl,
+    onUploadBlocked:() => setUploadError(t('chat.inputDock.waitForUpload')),releasePreview,retainUntilAccepted,
   });
   const skills=useComposerSkills({query,setQuery,focused:isInputFocused,workspaceEnabled,deckId,threadId});
   const matchingSkillCommands=skills.matches,activeSkillIndex=skills.activeIndex,selectSkillCommand=skills.select;
@@ -278,12 +285,13 @@ export default function AIInputDock({
     openAttachmentDialog();
   }, [openAttachmentDialog, openFileDialogSignal]);
 
-  useEffect(
-    () => () => {
-      uploadedFiles.forEach((file) => revokeObjectPreviewUrl(file.previewUrl));
-    },
-    [uploadedFiles],
-  );
+  useEffect(() => {
+    const urls = localPreviewUrls.current;
+    return () => {
+      urls.forEach(url => revokeObjectPreviewUrl(url));
+      urls.clear();
+    };
+  }, []);
 
   const syncFileToWorkspace = useCallback(
     async (file: File) => {
@@ -323,7 +331,7 @@ export default function AIInputDock({
 
         if (!result) {
           setUploadedFiles((prev) => {
-            revokeObjectPreviewUrl(prev.find(entry => entry.id === fileId)?.previewUrl);
+            releasePreview(prev.find(entry => entry.id === fileId)?.previewUrl);
             return prev.filter((entry) => entry.id !== fileId);
           });
           return false;
@@ -349,14 +357,14 @@ export default function AIInputDock({
       } catch (error) {
         setUploadedFiles((prev) => {
           const current = prev.find((entry) => entry.id === fileId);
-          revokeObjectPreviewUrl(current?.previewUrl);
+          releasePreview(current?.previewUrl);
           return prev.filter((entry) => entry.id !== fileId);
         });
         setUploadError(error instanceof Error ? error.message : t('chat.inputDock.uploadFailed'));
         return false;
       }
     },
-    [syncFileToWorkspace, upload, t],
+    [releasePreview, syncFileToWorkspace, upload, t],
   );
 
   const handleFiles = useCallback(
@@ -378,6 +386,7 @@ export default function AIInputDock({
 
         const id = generateFileId();
         const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
+        if (previewUrl) localPreviewUrls.current.add(previewUrl);
         nextFiles.push({
           id,
           name: file.name,
@@ -413,10 +422,10 @@ export default function AIInputDock({
   const deleteFile = useCallback((fileId: string) => {
     setUploadedFiles((prev) => {
       const target = prev.find((entry) => entry.id === fileId);
-      revokeObjectPreviewUrl(target?.previewUrl);
+      releasePreview(target?.previewUrl);
       return prev.filter((entry) => entry.id !== fileId);
     });
-  }, []);
+  }, [releasePreview]);
 
   const handleFileInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -546,7 +555,7 @@ export default function AIInputDock({
                   type="button"
                   className="ai-input-dock__remove-file"
                   onClick={() => deleteFile(file.id)}
-                  disabled={file.isUploading}
+                  disabled={file.isUploading || (retainUntilAccepted && disabled)}
                   aria-label={t('chat.inputDock.deleteFileAria', { name: file.name })}
                   style={{
                     position: 'absolute',

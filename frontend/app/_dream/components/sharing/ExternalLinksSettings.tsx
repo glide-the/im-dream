@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-12-18: allow selection of the complete wrapped share address in compact layouts.
 // [Sync] 2026-11-13: copy/view/settings popup and access settings own the single-link revoke entry.
 // [Input] Existing Settings account scope and shared link-management state.
@@ -6,13 +7,13 @@
 import {useEffect, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {useAuth} from '../../contexts/AuthContext';
-import {useExternalLinks} from '../../hooks/useExternalLinks';
+import {useExternalLinks, type OpenShareSource} from '../../hooks/useExternalLinks';
 import {externalShareUrl, ShareApiError, type ExternalShare, type ShareKind} from '../../api/externalShareApi';
 import ExternalShareMenu from './ExternalShareMenu';
 import ExternalShareSettingsDialog from './ExternalShareSettingsDialog';
 import {IconMoreHorizontal} from '../chat/Icons';
 import './ExternalLinksSettings.css';
-export default function ExternalLinksSettings({onOpenSource}: {onOpenSource?: (share: ExternalShare) => Promise<void>}) {
+export default function ExternalLinksSettings({onOpenSource}: {onOpenSource?: OpenShareSource}) {
   const {t, i18n} = useTranslation(), {user} = useAuth();
   const model = useExternalLinks(user?.id ?? '', true);
   const [settings, setSettings] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export default function ExternalLinksSettings({onOpenSource}: {onOpenSource?: (s
       onClose={() => setSettings(null)}
       onRevoke={() => {setNotice(''); void model.revoke(selected);}}
       onRefresh={() => void model.refreshShare(selected)}
-      onOpenSource={onOpenSource ? () => {setSettings(null); void onOpenSource(selected).catch(() => model.setError(t('externalShare.openFailed')));} : undefined}
+      onOpenSource={onOpenSource ? () => {setSettings(null); void model.openSource(selected, onOpenSource);} : undefined}
     /> : null}
   </section>;
 }

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep pending writing jumps and source reads with their visible page, account and unchanged editor.
 // [Sync] 2026-12-18: Scope writing feedback and More visibility to the active account, route and entry.
 // [Sync] 2026-12-18: Keep account prompts, settings return and writing comments scoped to the current screen.
 // [Sync] 2026-11-25: insert a named text reference through the existing Session save.
@@ -430,6 +431,9 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   const [stateConfig, setStateConfig] = useState(() => getStateConfig());
   const [noteShare, setNoteShare] = useState<NoteShareSource | null>(null);
 
+  const composingTextCells = useRef<ReadonlySet<string>>(new Set());
+  const hasPendingInput = useCallback((draft: EditorState) =>
+    draft.cells.some(cell => composingTextCells.current.has(cell.id)), []);
   const {
     engineRef,
     state,
@@ -448,6 +452,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     handleNewSession,
     confirmStartFresh
   } = useSessionLifecycle({
+    hasPendingInput,
     isAuthenticated,
     browserTimezone,
     setVoiceConfigs,
@@ -544,8 +549,12 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     }
   });
 
+  useLayoutEffect(() => {
+    composingTextCells.current = composingCells;
+  }, [composingCells]);
+
   const [writingNotice, setWritingNotice] = useState<{
-    key: 'saved' | 'changed' | 'saveFailed' | 'signInToSave' | 'signInToSpeak';
+    key: 'saved' | 'changed' | 'openFailed' | 'openChanged' | 'saveFailed' | 'signInToSave' | 'signInToSpeak';
     sequence: number;
   } | null>(null);
   const saveSequence = useRef(0);
@@ -555,7 +564,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     saveSequence.current += 1;
     creatingNote.current = null;
     setWritingNotice(null);
-  }, [account, writingRouteActive, state?.id]);
+  }, [account, writingRouteActive, writingDocument?.active, state?.id]);
   useLayoutEffect(() => {
     if (!writingRouteActive || !mobileWriting) setMobileMoreOpen(false);
   }, [writingRouteActive, mobileWriting]);
@@ -610,28 +619,27 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     completedEditorWriteCleanupRef.current.set(toolCallId, cleanupTimer);
   }, []);
 
+  const editorReadSequence = useRef(0);
   const reloadEditorSessionFromDatabase = useCallback(async (sessionId: string) => {
-    if (!isAuthenticated || !engineRef.current) return;
-    const liveSessionId = engineRef.current.getState().id;
-    if (liveSessionId !== sessionId) return;
-
+    const engine = engineRef.current;
+    if (!isAuthenticated || !stillCurrent() || !engine || engine.getState().id !== sessionId) return;
+    const sequence = ++editorReadSequence.current;
+    const signature = getEditorStatePersistenceSignature(engine.getState());
+    const current = () => sequence === editorReadSequence.current && stillCurrent()
+      && engineRef.current === engine && engine.getState().id === sessionId;
     try {
-      const { getSession } = await import('./api/voiceApi');
       const sessionData = await getSession(sessionId);
-      if (sessionData?.editor_state && engineRef.current?.getState().id === sessionId) {
-        const refreshed: EditorState = {
-          ...sessionData.editor_state,
-          id: sessionId,
-        };
-        engineRef.current.loadState(refreshed, { source: 'remote' });
-        setState({ ...engineRef.current.getState() });
-        setCurrentSessionLabels(sessionData.labels);
-        setRefsReady(prev => prev + 1);
-      }
+      if (!current() || sessionData.id !== sessionId || !sessionData.editor_state) return;
+      if (hasPendingInput(engine.getState()) || getEditorStatePersistenceSignature(engine.getState()) !== signature) return;
+      const refreshed: EditorState = {...sessionData.editor_state, id: sessionId};
+      engine.loadState(refreshed, { source: 'remote' });
+      setState({ ...engine.getState() });
+      setCurrentSessionLabels(sessionData.labels);
+      setRefsReady(prev => prev + 1);
     } catch (error) {
-      console.error('Failed to reload editor state after agent write:', error);
+      if (current()) console.error('Failed to reload editor state after agent write:', error);
     }
-  }, [engineRef, isAuthenticated, setCurrentSessionLabels, setRefsReady, setState]);
+  }, [engineRef, hasPendingInput, isAuthenticated, setCurrentSessionLabels, setRefsReady, setState, stillCurrent]);
 
   useEditSessionEvents(isAuthenticated, {
     onEvent: (event) => {
@@ -664,7 +672,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
       completedCleanup.clear();
       completedToolIds.clear();
     };
-  }, []);
+  }, [account]);
 
   const energyThreshold = 50;
   const appliedComments = state?.commentors.filter(c => c.appliedAt) ?? [];
@@ -919,52 +927,51 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   const choiceSequence = useRef(0);
   const [choiceSaveError, setChoiceSaveError] = useState<{sessionId:string;stateId:string;sequence:number} | null>(null);
   const [choiceRetryPending, setChoiceRetryPending] = useState(false);
+  useLayoutEffect(() => {
+    choiceSequence.current += 1;
+    setChoiceSaveError(null);
+    setChoiceRetryPending(false);
+  }, [account]);
   const saveChosenPreference = useCallback(async (stateId:string, sessionId:string, sequence:number) => {
-    const current = () => choiceSequence.current === sequence && engineRef.current?.getState().id === sessionId && engineRef.current?.getState().selectedState === stateId;
+    const engine = engineRef.current;
+    const current = () => stillCurrent() && choiceSequence.current === sequence
+      && engineRef.current === engine && engine?.getState().id === sessionId && engine.getState().selectedState === stateId;
     try {
       const { savePreferences } = await import('./api/voiceApi');
+      if (!current()) return;
       await savePreferences({ selected_state: stateId });
       if (current()) setChoiceSaveError(null);
     } catch (error) {
+      if (!current()) return;
       console.error('Failed to save state to database:', error);
-      if (current()) setChoiceSaveError({sessionId,stateId,sequence});
+      setChoiceSaveError({sessionId,stateId,sequence});
     }
-  }, [engineRef]);
+  }, [engineRef, stillCurrent]);
 
-    const handleStateChoose = useCallback(async (stateId: string) => {
-      const sequence = ++choiceSequence.current;
-      setChoiceSaveError(null);
-      const todayKey = getTodayKeyInTimezone(userTimezone);
-
-      if (engineRef.current) {
-        const currentState = engineRef.current.getState();
-        const sessionDate = currentState.createdAt
-          ? getLocalDayKey(currentState.createdAt, userTimezone)
-          : null;
-
-        if (sessionDate && sessionDate !== todayKey) {
-          console.log(`📅 State chosen for old session (${sessionDate}). Starting fresh for ${todayKey}.`);
-          await startDetachedBlankSession(true);
-        }
-
-        const stateToUpdate = engineRef.current.getState();
-        stateToUpdate.selectedState = stateId;
-        if (!stateToUpdate.createdAt) {
-          stateToUpdate.createdAt = new Date().toISOString();
-        }
-        setState(stateToUpdate);
-      }
-
-      setSelectedState(stateId);
-
-      // @@@ KEEP: Also save to global preferences for daily reset check
-      if (isAuthenticated) {
-        await saveChosenPreference(stateId, engineRef.current?.getState().id ?? '', sequence);
-      } else {
-        localStorage.setItem(STORAGE_KEYS.SELECTED_STATE, stateId);
-        localStorage.setItem('selected-state-date', todayKey);
-      }
-    }, [isAuthenticated, startDetachedBlankSession, userTimezone, saveChosenPreference]);
+  const handleStateChoose = useCallback(async (stateId: string) => {
+    const engine = engineRef.current;
+    if (!engine || !stillCurrent()) return;
+    const sequence = ++choiceSequence.current;
+    setChoiceSaveError(null);
+    const todayKey = getTodayKeyInTimezone(userTimezone);
+    const {createdAt} = engine.getState();
+    if (createdAt && getLocalDayKey(createdAt, userTimezone) !== todayKey) {
+      const freshId = await startDetachedBlankSession(true);
+      if (!freshId || !stillCurrent() || engineRef.current !== engine || engine.getState().id !== freshId
+        || choiceSequence.current !== sequence) return;
+    }
+    const draft = engine.getState();
+    draft.selectedState = stateId;
+    draft.createdAt ??= new Date().toISOString();
+    setState({...draft});
+    setSelectedState(stateId);
+    if (isAuthenticated) {
+      await saveChosenPreference(stateId, draft.id, sequence);
+    } else {
+      localStorage.setItem(STORAGE_KEYS.SELECTED_STATE, stateId);
+      localStorage.setItem('selected-state-date', todayKey);
+    }
+  }, [engineRef, isAuthenticated, saveChosenPreference, setSelectedState, setState, startDetachedBlankSession, stillCurrent, userTimezone]);
 
   // @@@ Insert @ character at the end of last text cell
   const handleInsertAgent = useCallback(() => {
@@ -1032,77 +1039,101 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     pendingEditorWriteFallbacksRef.current.set(fallbackKey, timeout);
   }, [engineRef, isAuthenticated, reloadEditorSessionFromDatabase, state?.id]);
 
-  // @@@ Jump to a specific cell in the writing view (triggered by editor:jump-to-cell custom event)
-  const jumpToCellRef = useRef<string | null>(null);
+  // A cold native document can receive its one-shot jump before today's note has loaded.
   const jumpToCellSequenceRef = useRef(0);
-  const [jumpToCellRequestNonce, setJumpToCellRequestNonce] = useState(0);
-
-  const activateEditorJumpTarget = useCallback(async (target: EditorJumpToCellDetail) => {
-    if (!engineRef.current) return false;
-    if (!target.editorSessionId || engineRef.current.getState().id === target.editorSessionId) {
-      return true;
+  const [pendingJump, setPendingJump] = useState<{
+    target: EditorJumpToCellDetail;
+    sequence: number;
+    owner: typeof account;
+  } | null>(null);
+  const writingVisible = writingDocument?.active ?? writingRouteActive;
+  useLayoutEffect(() => {
+    if (!writingVisible || (pendingJump && pendingJump.owner !== account)) {
+      jumpToCellSequenceRef.current += 1;
+      setPendingJump(null);
     }
-    if (!isAuthenticated) return false;
-
-    try {
-      await ensureSessionPersistedForAgent();
-      const { getSession } = await import('./api/voiceApi');
-      const session = await getSession(target.editorSessionId);
-      if (!session.editor_state) return false;
-      return loadPersistedEditorSession({
-        sessionId: target.editorSessionId,
-        editorState: session.editor_state,
-        labels: session.labels,
-      });
-    } catch (error) {
-      console.error('Failed to open the Editor session for a completed write:', error);
-      return false;
-    }
-  }, [engineRef, ensureSessionPersistedForAgent, isAuthenticated, loadPersistedEditorSession]);
+  }, [account, pendingJump, writingVisible]);
 
   useEffect(() => {
     const handler = (e: Event) => {
       const target = parseEditorJumpToCellDetail((e as CustomEvent<unknown>).detail);
-      if (!target) return;
-      const sequence = jumpToCellSequenceRef.current + 1;
-      jumpToCellSequenceRef.current = sequence;
-      if (!writingDocument && window.location.pathname + window.location.search !== STORY_WORKSPACE_PATHS.writing) {
-        window.history.pushState(
-          { inkDreamView: 'story-workspace' },
-          '',
-          STORY_WORKSPACE_PATHS.writing,
-        );
+      if (!target || !stillCurrent() || writingHost.current?.active === false) return;
+      const sequence = ++jumpToCellSequenceRef.current;
+      if (!writingHost.current) {
+        if (window.location.pathname + window.location.search !== STORY_WORKSPACE_PATHS.writing) {
+          window.history.pushState({ inkDreamView: 'story-workspace' }, '', STORY_WORKSPACE_PATHS.writing);
+        }
+        window.dispatchEvent(new PopStateEvent('popstate'));
       }
-      if(!writingDocument)window.dispatchEvent(new PopStateEvent('popstate'));
       setWritingRouteActive(true);
-
-      void activateEditorJumpTarget(target).then((isReady) => {
-        if (!isReady || jumpToCellSequenceRef.current !== sequence) return;
-        jumpToCellRef.current = target.cellId;
-        setJumpToCellRequestNonce((value) => value + 1);
-      });
+      setPendingJump({target, sequence, owner: account});
     };
     window.addEventListener('editor:jump-to-cell', handler);
     return () => window.removeEventListener('editor:jump-to-cell', handler);
-  }, [activateEditorJumpTarget, writingDocument]);
+  }, [account, stillCurrent]);
 
   useEffect(() => {
-    if (!writingRouteActive || !jumpToCellRef.current) return;
-    const cellId = jumpToCellRef.current;
-    jumpToCellRef.current = null;
-    const attemptScroll = (attempts = 0) => {
-      const textarea = textareaRefs.current.get(cellId);
-      if (textarea) {
-        textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        textarea.focus();
-        return;
+    if (!pendingJump || !writingVisible || selectedStateLoading || pendingJump.owner !== account) return;
+    const {target, sequence} = pendingJump;
+    const engine = engineRef.current;
+    if (!engine) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const current = () => !cancelled && jumpToCellSequenceRef.current === sequence && stillCurrent()
+      && engineRef.current === engine && (writingHost.current?.active ?? (window.location.pathname === STORY_WORKSPACE_PATHS.writing));
+    const originalId = engine.getState().id;
+    const signature = getEditorStatePersistenceSignature(engine.getState());
+    const unchanged = () => engine.getState().id === originalId && !hasPendingInput(engine.getState())
+      && getEditorStatePersistenceSignature(engine.getState()) === signature;
+    const finish = () => setPendingJump(value => value === pendingJump ? null : value);
+    const failed = () => {
+      if (!current()) return;
+      if (engine.getState().id === originalId) {
+        setWritingNotice({key: unchanged() ? 'openFailed' : 'openChanged', sequence: ++saveSequence.current});
       }
-      if (attempts < 10) {
-        setTimeout(() => attemptScroll(attempts + 1), 80);
-      }
+      finish();
     };
-    setTimeout(() => attemptScroll(), 100);
-  }, [jumpToCellRequestNonce, writingRouteActive]);
+    const activateEditorJumpTarget = async () => {
+      if (!current()) return;
+      if (hasPendingInput(engine.getState())) return failed();
+      if (target.editorSessionId && target.editorSessionId !== originalId) {
+        if (!isAuthenticated) return failed();
+        try {
+          await ensureSessionPersistedForAgent(originalId);
+          if (!current() || !unchanged()) return failed();
+          const session = await getSession(target.editorSessionId);
+          if (!current() || !unchanged() || session.id !== target.editorSessionId || !session.editor_state) return failed();
+          if (!loadPersistedEditorSession({
+            sessionId: target.editorSessionId, editorState: session.editor_state, labels: session.labels,
+          })) return failed();
+        } catch {
+          return failed();
+        }
+      }
+      const destination = engine.getState().id;
+      const content = getEditorStatePersistenceSignature(engine.getState());
+      const attemptScroll = (attempts = 0) => {
+        if (!current()) return;
+        if (engine.getState().id !== destination || getEditorStatePersistenceSignature(engine.getState()) !== content
+          || hasPendingInput(engine.getState())) return finish();
+        const textarea = textareaRefs.current.get(target.cellId);
+        if (textarea?.isConnected) {
+          textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          textarea.focus({preventScroll: true});
+          finish();
+        } else if (attempts < 10) {
+          timer = window.setTimeout(() => attemptScroll(attempts + 1), 80);
+        } else finish();
+      };
+      timer = window.setTimeout(() => attemptScroll(), 100);
+    };
+    void activateEditorJumpTarget();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [account, engineRef, ensureSessionPersistedForAgent, hasPendingInput, isAuthenticated, loadPersistedEditorSession,
+    pendingJump, selectedStateLoading, stillCurrent, textareaRefs, writingVisible]);
 
   const handleMigrateData = useCallback(async () => {
     if (migrationBusy.current || !isAuthenticated || !stillCurrent()) return;
@@ -1695,21 +1726,26 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
               <StoryWorkspaceSettingsPage
                 activeSection={section}
                 onBackToApp={onBackToApp}
-                onOpenShareSource={async share => {
-                  if (!stillCurrent()) return;
+                onOpenShareSource={async (share, inList) => {
+                  if (!stillCurrent() || !inList()) return;
                   if (share.kind === 'chat') {
                     handleStoryWorkspaceChatThreadRequest(share.source_id);
                     onNavigate('/story-workspace/chat');
                     return;
                   }
                   const origin = window.location.href;
-                  const draft = engineRef.current?.getState();
-                  if (!draft) throw Error('SHARE_SOURCE_UNAVAILABLE');
+                  const engine = engineRef.current;
+                  const draft = engine?.getState();
+                  if (!draft || selectedStateLoading || hasPendingInput(draft)) throw Error('SHARE_SOURCE_UNAVAILABLE');
+                  if (draft.id === share.source_id) {
+                    onNavigate('/story-workspace/writing');
+                    return;
+                  }
                   const signature = getEditorStatePersistenceSignature(draft);
                   const canOpen = () => {
                     const live = engineRef.current?.getState();
-                    return stillCurrent() && window.location.href === origin && !!live
-                      && getEditorStatePersistenceSignature(live) === signature;
+                    return stillCurrent() && inList() && engineRef.current === engine && window.location.href === origin && !!live
+                      && !hasPendingInput(live) && getEditorStatePersistenceSignature(live) === signature;
                   };
                   await ensureSessionPersistedForAgent(draft.id);
                   if (!canOpen()) throw Error('SHARE_SOURCE_UNAVAILABLE');

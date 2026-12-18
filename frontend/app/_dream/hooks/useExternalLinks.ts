@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Retire pending source navigation with its account, list or subsequent request.
 // [Sync] 2026-12-18: scope unresolved revocations to account and record across category, locale and list refresh.
 // [Sync] 2026-11-12: bind request cleanup to the effect-owned controller collection.
 // [Input] Current account/visibility and the original browser/native authenticated transport.
@@ -6,6 +7,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {getExternalShare, listExternalShares, revokeExternalShare, newShareRequestKey, ShareApiError, type ExternalShare, type ShareKind, type ShareCursor} from '../api/externalShareApi';
+export type OpenShareSource = (share: ExternalShare, isCurrent: () => boolean) => Promise<void>;
 type PendingState = 'submitting' | 'unknown';
 type PendingLink = {share: ExternalShare; state: PendingState};
 export function useExternalLinks(ownerId: string, active: boolean, transport: typeof fetch = fetch, onSessionExpired?: () => void) {
@@ -135,6 +137,21 @@ export function useExternalLinks(ownerId: string, active: boolean, transport: ty
       requests.current.delete(controller);
     }
   }
+  const sourceRequest = useRef(0);
+  async function openSource(share: ExternalShare, open: OpenShareSource) {
+    const owner = identity.current;
+    const generation = owner.generation;
+    if (!owner.active || !owner.ownerId || !share.source_available) return;
+    const request = ++sourceRequest.current;
+    const isCurrent = () => owner.active && owner === identity.current && owner.generation === generation
+      && request === sourceRequest.current && current.current.kind === share.kind && current.current.status === share.status;
+    setError('');
+    try {
+      if (isCurrent()) await open(share, isCurrent);
+    } catch {
+      if (isCurrent()) setError(current.current.t('externalShare.openFailed'));
+    }
+  }
   async function runActive(share: ExternalShare, action: (current: ExternalShare) => Promise<void>) {
     const owner = identity.current;
     if (!owner.active || held.current.has(share.id)) return false;
@@ -159,5 +176,5 @@ export function useExternalLinks(ownerId: string, active: boolean, transport: ty
       visible.splice(index < 0 ? 0 : index, 0, record);
     }
   }
-  return {kind, setKind, status, setStatus, shares: active ? visible : [], counts, latestTitles, cursor, publicOrigin, loading, loaded, error, notice, pending, load, revoke, refreshShare, runActive, setError};
+  return {kind, setKind, status, setStatus, shares: active ? visible : [], counts, latestTitles, cursor, publicOrigin, loading, loaded, error, notice, pending, load, revoke, refreshShare, runActive, openSource, setError};
 }

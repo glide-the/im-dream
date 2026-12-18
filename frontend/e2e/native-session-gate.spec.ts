@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover short-screen session failure, retry and sign-in with enlarged text.
 // [Sync] 2026-10-31: await document departure on logout/session loss while retaining original public authentication semantics.
 // [Input] Production SessionGate, original public session DTO and explicit HTTP/native completion boundaries.
 // [Sync] 2026-11-03: qualify existing diagnostics CPU charts with opt-in synthetic counters, pause/resume/failure/release and unchanged business state.
@@ -60,6 +61,40 @@ test('closing the login sheet is silent cancellation and allows a new login',asy
 test('a failed login presentation can be retried through the same public session path',async({page})=>{
  await open(page);await page.getByRole('button',{name:'登录',exact:true}).click();await page.evaluate(()=>(window as any).__sessionPlatform.cancel('LOGIN_UNAVAILABLE'));await expect(page.getByRole('alert')).toHaveText('登录未完成，可重新打开登录页面。');
  await page.getByRole('button',{name:'重新登录',exact:true}).click();facts.get(page)!.authenticated=true;await page.evaluate(()=>(window as any).__sessionPlatform.finish());await expect(page.getByRole('heading',{name:'Native home'})).toBeVisible();
+});
+test('short-screen recovery keeps all entry actions reachable through sign-in',async({page})=>{
+ const f=facts.get(page)!;f.failed=true;
+ await page.setViewportSize({width:320,height:200});
+ await page.goto(base);
+ await page.addStyleTag({content:'[data-testid="session-entry"] * {font-size: 28px !important;}'});
+ const entry=page.getByTestId('session-entry');
+ await expect(page.getByRole('alert')).toHaveText('工作区暂时无法打开，请重试。');
+ await expect(entry.getByRole('heading')).toBeInViewport({ratio:1});
+ expect(await entry.evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth)).toBe(true);
+ const action=(name:string)=>entry.getByRole('button',{name,exact:true});
+ for(const name of ['重试','重新登录','开发者控制页']){
+   const button=action(name);
+   await button.scrollIntoViewIfNeeded();
+   await expect(button).toBeInViewport({ratio:1});
+   const box=await button.boundingBox();
+   expect(box!.width).toBeGreaterThanOrEqual(44);
+   expect(box!.height).toBeGreaterThanOrEqual(44);
+ }
+ await action('开发者控制页').click();
+ await page.getByRole('button',{name:'返回',exact:true}).click();
+ await expect(page.getByRole('alert')).toHaveText('工作区暂时无法打开，请重试。');
+ f.failed=false;
+ await action('重试').click();
+ await action('登录').click();
+ await page.evaluate(()=>(window as any).__sessionPlatform.cancel('LOGIN_UNAVAILABLE'));
+ await expect(page.getByRole('alert')).toHaveText('登录未完成，可重新打开登录页面。');
+ await action('重新登录').click();
+ f.authenticated=true;
+ await page.evaluate(()=>(window as any).__sessionPlatform.finish());
+ await expect(page.getByRole('heading',{name:'Native home'})).toBeVisible();
+ await expect(page.getByText('Original account',{exact:true})).toBeVisible();
+ await expect(entry).toHaveCount(0);
+ expect(f.reads).toBe(3);
 });
 test('session-read recovery and failed logout retain the original account ownership',async({page})=>{
  const f=facts.get(page)!;f.failed=true;await page.goto(base);await expect(page.getByRole('alert')).toHaveText('工作区暂时无法打开，请重试。');f.failed=false;f.authenticated=true;await page.getByRole('button',{name:'重试',exact:true}).click();await expect(page.getByRole('heading',{name:'Native home'})).toBeVisible();

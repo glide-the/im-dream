@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 登记 V34–V41、独立评审、补充影响范围和用户接管的验证。 -->
 <!-- [Sync] 2026-12-18: 增补 V24–V33、共享调用与写作保存的影响评估，验收状态保留未验证。 -->
 <!-- [Input] UI v3.1 出版稿、专项业务、入口与引用盘点、独立评审和前置交付记录。 -->
 <!-- [Output] 分支、任务、差异、影响范围与待验收证据索引。 -->
@@ -30,6 +31,8 @@
 | 导航之外 | 账户菜单、更多、日期、任务、角色和模型选择、权限、工具结果、侧会话、历史、草稿、附件、草图、图表、日记引用、Notion 预览、报告详情、版本差异、资源授权和插件维护。深链包括 run、episode、deck、agent、task_thread、section 和 tab，保留各自的读取与消费边界。 | 03–09、11–13 |
 | 对外和内嵌文档 | `/share/[token]` 和 `/share/notes/[token]`，含失效页面。原生宿主使用 `/native/` 下 composer、writing、sketch、mermaid、tool-result、chat-export。授权入口 `/oauth/callback` 与 `/oauth/device/verify`。另列受限 mcp-apps-sandbox、退役 410 页面及静态 privacy-policy、ai-usage、subscription-and-usage 文档。 | 02、03、04、10、12 |
 | 原生 | index.native.js → src/App.tsx → SessionGate → Business。对话、卡片结构、更多及其下级页面，启动、诊断、屏保、锁屏状态、原生权限和系统返回。Android 的 InkRuntimePackage 在不具备运行能力时返回 CAPABILITY_UNAVAILABLE，保留该边界。 | 01–10、12–14 |
+
+原生诊断包含三条入口。`SessionGate.native.tsx` 管理登录前和恢复过程中的诊断层，设置的 `AboutView.native.tsx` 可以进入开发者控制页。`index.native.js` 另注册 `InkRuntimeDiagnostics`，由 iOS `InkMemoryApp.swift` 使用同一桥接实例打开独立窗口。分别记录进入、离开与原页面恢复。
 
 静态可达候选 247 个 TSX。另列未从入口连接的 AppLayout、FriendsView、chat/CollapsibleSection、ConnectorLandingPanel、dashboard/QuickActionCard、Sidebar、VerticalNav、src/platform/SessionGate.tsx，保留文件，不将其计为已运行页面。
 
@@ -91,8 +94,13 @@
 | integration_review 源码审阅 | 修改后复审通过 | 处理跨账户旧回执、删除后刷新失败、外链来源覆盖、版本预览 Esc 和 Dream 选择。复审提出预览提交成功或冲突时恢复可用焦点，已补历史入口兜底及用例，独立审阅通过。实际行为待验证。 |
 | integration_review 补充设计 | 通过 | 覆盖终端、附件、外链、导航、写作和运行版本。确认区分已失效选项、提交与刷新，保留匿名读取权限和旧地址规则。 |
 | source_review 追加审阅 | 新建前保存方案通过，指出四项风险 | 移动横屏入口、仅含用户组件的日记、运行与内容版本弹层并发、公开首屏语言已据此修改。改动后运行表现待用户验收。 |
+| handoff_design 补充设计 | 03、04、06、07、10、12 通过 | 明确未接收与已接收的发送结果、原生初始定位、逐层返回与关联列表。已补时序、异常恢复和状态图。 |
+| reading_supplement 设计复审 | 06 通过 | 保留原生三档和桌面分栏，相关笔记保留占位说明，移除模拟加载条，核对中英文末项。 |
+| handoff_source_review 独立源码审阅 | 提出四项记录归属与编辑风险 | 处理输入法合成、工具回读、跨日心情和旧日记编号。实际结果待验证。 |
 
 补充调查由 feedback_review、semantic_review、public_review 分别检查用户标出的页面、语义配色和公开访问。compact_layout 接管 02、03、06 的跨尺寸增量，chat_feedback 负责 01、03、09、12 的复制和消息呈现，version_and_entry 接管 07 和现行入口用例。总负责人维护写作、Web 会话夹具、公开反馈及共享文档。
+
+handoff_controls 与 handoff_scope 补充调查入口和跨页面操作。finish_chat 负责首页首发和历史删除，finish_deck 负责编辑和关联对话，finish_native_reading 负责原生登录与回顾。总负责人接收阅读文件后统一占位说明，处理写作、外链、共享文案、目录文档和本地集成。上述增量按原任务等级与依赖执行，状态为等待依赖，代码与用例已编写，验证由用户接管。
 
 ## 差异追踪
 
@@ -131,6 +139,14 @@
 | V31 | 12 | 公开阅读不可用页 | 4、9、15、16 | 失败页未初始化本机外观，旧地址缺少同层反馈 | 失效与暂时失败分开，沿匿名访问权限 | 错误分支未走阅读页主题 | 笔记与聊天外链、旧地址 | P1 | 总负责人 | 矩阵 01、12 | 确认不符合 |
 | V32 | 03、12 | 主聊、工具、图表、插件摘要、公开消息 | 8、9、15、16 | 拒绝写入时缺少可读反馈，语言首屏可能不一致 | 显式操作、原位重试、最新结果与当前语言 | 各入口自行处理剪贴板状态和初次渲染 | Web、原生和嵌入文档 | P1 | chat_feedback | 矩阵 03、12 | 确认不符合 |
 | V33 | 01、03、09 | 终端、附件、图片导出 | 4、7、16 | 固定深底跟随外层文字，长文件信息可能撑宽 | 深底使用独立前景，附件按主题约束在消息宽度内 | 前景和所在纸面不匹配 | 聊天、导出与原生工具 | P1 | chat_feedback | 矩阵 01、03、09 | 确认不符合 |
+| V34 | 03 | 首页输入与 Dream 发起 | 8、11、15 | 建立失败后可能丢失首条输入或预览，已接收的任务打开失败时缺少返回路径 | 拒绝保留输入与附件，已接收的任务提供原入口 | 提交与接收共用清理时机，预览按数组变化释放 | 主页、附件、首发和排队 | P1 | finish_chat | 矩阵 03、09 | 确认不符合 |
+| V35 | 03 | 活动和历史删除 | 9、11、15 | 旧删除结果可清空后来打开的对话 | 更新原账户目标行，保留当前消息与输入 | 删除回执使用发起时的活动记录 | 活动、历史、搜索 | P1 | finish_chat | 矩阵 03 | 确认不符合 |
+| V36 | 07 | 编辑和版本层 | 8、10、16 | 背景控件可获得键盘焦点，层级返回不稳定 | 操作限于最上层，退出回原入口 | 外层只声明角色，缺少浏览器模态处理 | 创建、预览、编辑、提交 | P1 | finish_deck | 矩阵 07 | 确认不符合 |
+| V37 | 07 | 关联对话和行菜单 | 9、10、15 | 先前分页与删除结果可写入另一列表 | 每次打开独立读取，归属异常时锁定删除并重试 | 按页面复用请求结果、菜单外部判断范围偏大 | 工作管理与对话 | P1 | finish_deck | 矩阵 07、03 | 确认不符合 |
+| V38 | 04、12 | 写作定位与查看原内容 | 10、12、15 | 初始化、列表切换或编辑后旧请求仍可替换日记 | 等待初始读取，核对来源、记录与当前编辑，合成中保留输入 | 定位先于初始化，目标读取缺少失效条件 | 分享、写作、关联对话 | P1 | 总负责人 | 矩阵 04、12 | 确认不符合 |
+| V39 | 10 | SessionGate | 6、8、15、16 | 原生登录及恢复失败页在短屏放大后操作可能超出视口 | 安全区内可滚至登录、重试与诊断 | 固定居中布局缺少纵向滚动 | 登录、重认证、诊断 | P1 | finish_native_reading | 矩阵 10、14 | 确认不符合 |
+| V40 | 06 | 回顾详情 | 9、13、16 | 特质依据重复，相关笔记固定英文和灰条，原生最低档正文空间不足 | 保留一次依据、本地化说明与置信度，短屏可读至末行 | 重复绑定、静态加载外观和固定比例未考虑控件高度 | 网页与原生报告 | P2 | finish_native_reading、总负责人 | 矩阵 06 | 确认不符合 |
+| V41 | 04 | 心情、初始化与工具更新 | 12、15 | 跨日结果可写入新选择的日记，嵌套旧编号影响保存目标，工具回读可覆盖新输入 | 写入当前有效记录，同篇继续编辑时保留原稿 | 回执缺少账户、原稿与最新选择校验 | 日历、编辑器、心情、工具结果 | P1 | 总负责人 | 矩阵 04、03 | 确认不符合 |
 
 ## 测试影响矩阵
 
@@ -155,7 +171,7 @@
 
 ### 补充影响范围
 
-补充项归入原 14 组业务。以下表格细化直接调用、异常分支和结果核对。首轮代码版本为 `5e7b1484`，后续提交继续使用同一独立分支。新增的共享文件须与基线索引一起查看。
+补充项归入原 14 组业务。以下表格细化直接调用、异常分支和结果核对。首轮代码版本为 `5e7b1484`，第二轮为 `2e614f1c`。本轮与本记录同一提交，使用 `git log --oneline 97f5a1e1..HEAD` 识别独立分支交付版本。新增的共享文件须与基线索引一起查看。
 
 | 修改项 | 直接影响 | 间接影响 | 涉及业务流程 | 平台 | 测试类型 | 测试用例 | 预期结果 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -167,6 +183,12 @@
 | V32 | useCopyState、useCopy、CopyFeedback | 主聊、侧聊、工具、Mermaid、插件、分享 | 中文首屏 → 复制 → 权限拒绝 → 重试 → 切换图表及语言 | Web、原生、嵌入文档 | 异步、无障碍、平台边界 | chat-share-layout、plugin-receipt-badge、mermaid-document、native-messages、native-tool-results | 最后一次操作决定提示，明确失败，原内容与权限不变 |
 | V33 | tokens、inkColors、FileMessagePart、ThreadImageCard | 消息、终端与图片导出 | 上传长名 → 下载 → 工具成功和失败 → 外观切换 → 导出 | Web、原生组件 | 实色、溢出、图像 | chat-share-layout、chat-image-share、native-tool-results | 文件可读、可操作，终端状态与所在背景匹配 |
 | Web 登录夹具 | webSession、calendarHarness | 对话、卡片结构、工作台、Notion 和 MCP | 表单登录或恢复 → 业务写入 → 回调 → 重新进入 | Next Web | 隔离 HTTP 合同 | story-workspace-default-entry、chat-first-deck-defaults、chat-dream-agent-refactor、notion-settings-save-recovery、claude-mcp-resources | 校验同源 Bearer 和当前用户，保留各入口的操作、请求体与结果断言 |
+| V34、V35 | ChatView、AIInputDock、useComposerDraft | 主对话、侧对话、任务会话、原生输入与恢复 | 附件首发 → 明确拒绝 → 修正重试 → 队列交接或已接收任务打开 → 删除旧记录时切换 → 续发 | Web、原生边界 | 交互、并发、网络 | composer-draft、chat-tools、chat-dream-agent-refactor、ChatDreamDeckMode、ActivitySidebar.browser | 保留未接收的输入，已接收的任务不重复发起，删除只影响目标 |
+| V36、V37 | DeckManagerDialog、DeckManager、DeckManagerPanels、DeckEditorModal | 设置工作管理、预览、版本、历史对话 | 创建或编辑 → 版本层 → 逐层 Esc → 打开关联对话 → 延迟分页、错卡、重开时删除失败 → 返回原行 | 桌面与窄屏 Web | 键盘、短屏、权限、并发 | DeckManagerSharingPolicy、chat-first-deck-defaults、deck-presentation | 最上层持有焦点，错卡或未读完不可删除卡片结构，保留原确认 |
+| V38 | App、useExternalLinks、StoryWorkspaceSettingsPage、ExternalLinksSettings | 外链、原生写作宿主、关联聊天 | 查看原文 → 切换列表或账户 → 再选 → 冷启动 → 快速换篇、选字或返回 → 失败后重开 | Web、内嵌写作、原生设置 | 导航、焦点、请求乱序 | external-links、writing-document、StoryWorkspaceSidebarR2Layout | 仅最近有效请求可跳转，旧结果不覆盖当前输入或夺取焦点 |
+| V39 | SessionGate | 应用启动、诊断、任务卡、登录与注销 | 短横屏及大字 → 读取失败 → 重试 → 重新登录、取消或诊断 → 恢复原页 | 原生组件、iOS、Android 适用处 | 安全区、滚动、读屏 | native-session-gate、进程恢复原旅程 | 可滚至所有可用操作，回到原账户，保留原会话校验 |
+| V40 | AnalysisView、ReflectionBlogPage、i18n | 历史报告、生成结果、相关笔记 | 选择特质 → 逐档调整 → 放大及旋转 → 阅读末行 → 切换结果 → 返回 | Web、原生 | 布局、拖动、语言、缩放 | native-reflections、reflections-analysis-content | 依据只出现一次，刻度有文字，相关笔记占位清晰，三档正文均可阅读 |
+| V41 | useSessionLifecycle、App | 工具事件、日历、偏好与自动保存 | 旧编号日记 → 编辑保存 → 跨日选择心情后换篇 → 工具回读时继续编辑 → 重开核对 | Web、内嵌写作 | 回执时序、持久化、输入法 | writing-mobile-layout、writing-document、ToolConfirmationRecovery | 按已核对记录保存，旧选择不写入当前日记，继续输入的内容保留 |
 
 ### 执行与证据边界
 
@@ -178,6 +200,8 @@ pnpm native:typecheck
 pnpm native:check-ui
 pnpm exec playwright test --config=e2e/web-rnw-regression.config.ts
 pnpm exec playwright test --config=e2e/external-share.config.ts
+pnpm exec playwright test --workers=1 app/_dream/components/__tests__/DeckManagerSharingPolicy.test.ts app/_dream/components/chat/__tests__/ChatDreamDeckMode.test.ts app/_dream/components/story-workspace/layout/__tests__/StoryWorkspaceSidebarR2Layout.test.ts
+pnpm exec playwright test --workers=1 e2e/calendar-auth-context.spec.ts e2e/deck-workflow-settings.spec.ts
 pnpm exec playwright test --workers=1 e2e/story-workspace-default-entry.spec.ts e2e/chat-first-deck-defaults.spec.ts e2e/chat-dream-agent-refactor.spec.ts e2e/claude-mcp-resources.spec.ts e2e/notion-settings-save-recovery.spec.ts
 pnpm exec playwright test --workers=1 e2e/writing-mobile-layout.spec.ts e2e/settings-language-persistence.spec.ts e2e/calendar-right-panel-tabs.spec.ts e2e/scheduled-task-calendar.spec.ts
 ```
@@ -195,12 +219,13 @@ pnpm exec playwright test --workers=1 e2e/writing-mobile-layout.spec.ts e2e/sett
 | 主题用例编写 | 系统深色选择器仅匹配无显式外观的页面，源码合同保留色值和图形断言 | 三种模式与两种系统外观交叉，刷新和前后台复核 |
 | 测试夹具源码审阅 | 日历与语言设置采用 Web OAuth 交接和当前 profile，隔离退出与在途请求 | 保留原登录、保存、删除与重入断言，核对无真实业务写入 |
 | 补充源码审阅 | 移动横屏请求、同一日记保存后新建、公开首屏语言、内容与运行版本互斥 | 检查 V24–V33 和 Web 登录夹具的完整旅程，复核网络失败与原位重试 |
+| 焦点与异步操作审阅 | 首发、历史删除、卡片结构、日记打开与心情、登录恢复、报告阅读 | 对照 V34–V41 的延迟回执、权限、失败保留、大字和完整返回路径逐项验收 |
 
 本轮 UI 测试命令、退出码、运行输出、失败证据、缺陷复测与最终集成结果均未产生。每轮回执需记录分支提交、环境、命令、退出码、关键输出、证据路径、责任人和复测结果。失败时保留原断言及原图，区分本次缺陷、原有缺陷、规范冲突、脚本问题、环境依赖和不可执行范围。
 
 ## 验收统计
 
-按可明确列出的最小清单计数。页面按 19 条静态和 3 条参数路由统计，另需覆盖上列独立页面、嵌入文档、浮层和设备入口。共享检查按 8 组重点组件，业务旅程和跨模块按 14 组矩阵。自动化按本次修改或新增的 34 份 spec/test 文件计数，实际用例数待收集。原生分组件、iOS 模拟器、真机、Android 支持边界四组。可访问性按四类配色和五类操作能力计数。未执行的项目归入未验证列。
+按可明确列出的最小清单计数。页面按 19 条静态和 3 条参数路由统计，另需覆盖上列独立页面、嵌入文档、浮层和设备入口。共享检查按 8 组重点组件，业务旅程和跨模块按 14 组矩阵。自动化按本次修改或新增的 39 份 spec/test 文件计数，实际用例数待收集。原生分组件、iOS 模拟器、真机、Android 支持边界四组。可访问性按四类配色和五类操作能力计数。未执行的项目归入未验证列。
 
 | 验收项目 | 总数 | 已通过 | 未通过 | 未验证 | 证据位置 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -208,7 +233,7 @@ pnpm exec playwright test --workers=1 e2e/writing-mobile-layout.spec.ts e2e/sett
 | 共享组件检查 | 8 | 0 | 0 | 8 | 反向引用索引，待逐项回归 |
 | 设计规范符合性 | 16 | 0 | 0 | 16 | G01–G16，待运行证据 |
 | 完整业务流程 | 14 | 0 | 0 | 14 | 影响矩阵，待业务回执 |
-| 自动化测试 | 34 | 0 | 0 | 34 | 用例源码，待运行报告 |
+| 自动化测试 | 39 | 0 | 0 | 39 | 用例源码，待运行报告 |
 | 跨模块回归 | 14 | 0 | 0 | 14 | 影响矩阵，待集成版本 |
 | 原生平台验证 | 4 | 0 | 0 | 4 | 待各平台独立回执 |
 | 可访问性检查 | 9 | 0 | 0 | 9 | 第 16 页，待测量与读屏 |

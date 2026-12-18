@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Preserve desktop and mobile geometry in the modal top layer. */
 /* [Sync] 2026-12-18: bound the runtime dialog, wrap long release details and keep controls reachable on narrow screens. */
 /* [Sync] 2026-12-18: use the native modal backdrop for version confirmation and keep its scroll area bounded. */
 /* [Sync] 2026-12-18: Keep names, versions and real submit states visible in narrow editors. */
@@ -6,18 +7,14 @@
 /* [Pos] Deck maintenance and runtime-version presentation in frontend/app/_dream/components. */
 /* [Sync] 2026-08-16: replace the wide nested-card workspace with the approved IM dialog hierarchy. */
 
-.deck-editor-backdrop {
-  align-items: center;
-  background: color-mix(in srgb, var(--color-bg-overlay) 88%, transparent);
-  display: flex;
-  inset: 0;
-  justify-content: center;
-  padding: clamp(0.75rem, 3vw, 2rem);
-  position: fixed;
-  z-index: 10000;
-}
-
+.deck-editor::backdrop { background: color-mix(in srgb, var(--color-bg-overlay) 88%, transparent); }
+.deck-editor:not([open]) { display: none; }
 .deck-editor {
+  box-sizing: border-box;
+  margin: auto;
+  max-width: calc(100vw - 2rem);
+  padding: 0;
+  overscroll-behavior: contain;
   background: var(--color-bg-surface-solid);
   border: 1px solid color-mix(in srgb, var(--color-border-paper) 70%, transparent);
   border-radius: 12px;
@@ -373,8 +370,7 @@
 .deck-version-option:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
 @media (max-width: 720px) {
-  .deck-editor-backdrop { align-items: stretch; padding: 0; }
-  .deck-editor { border: 0; border-radius: 0; max-height: 100dvh; width: 100vw; }
+  .deck-editor { border: 0; border-radius: 0; height: 100dvh; max-height: 100dvh; max-width: 100vw; width: 100vw; }
   .deck-editor {
     box-sizing: border-box;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)

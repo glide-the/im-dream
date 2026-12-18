@@ -1,7 +1,8 @@
+// [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-12-18: Return to the originating route and connector, support keyboard tab movement and retry ordered theme saves.
 // [Sync] 2026-11-12: add external links using the original navigation, search and content surface.
 import ExternalLinksSettings from '../../components/sharing/ExternalLinksSettings';
-import type {ExternalShare} from '../../api/externalShareApi';
+import type {OpenShareSource} from '../../hooks/useExternalLinks';
 // [Sync] 2026-10-15: add one owner memory behavior section.
 // [Sync] 2026-09-14: same-origin Cookie session with in-memory CSRF; no Browser OAuth Bearer/storage.
 import { useAppearancePreference } from './useAppearancePreference';
@@ -69,7 +70,7 @@ export interface StoryWorkspaceSettingsPageProps {
   onNavigate: (path: string) => void;
   onBackToApp?: () => void;
   workDeckContent?: ReactNode;
-  onOpenShareSource?: (share: ExternalShare) => Promise<void>;
+  onOpenShareSource?: OpenShareSource;
 }
 
 export type StoryWorkspaceWorkTab = 'deck' | 'resources' | 'plugins';

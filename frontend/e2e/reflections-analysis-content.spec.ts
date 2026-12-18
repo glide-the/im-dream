@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover named confidence, a single evidence passage, and narrow reading at 200% text.
 // [Sync] 2026-12-18: Exercise continuous narrow reading at all three heights and independent desktop columns.
 // [Sync] 2026-12-18: cover timeline keyboard return and overflow-safe report switching without extra analysis writes.
 // [Sync] 2026-11-01: verify touch-only detail resizing, snapping/cancel, scrolling and original desktop height.
@@ -783,7 +784,42 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   await cdp.detach();
 });
 
-for (const fontScale of ['100%', '125%']) test('short-screen details scroll from the result to related notes at every height, ' + fontScale, async ({page}) => {
+for (const zh of [false, true]) test('saved traits show evidence once and name the five-step confidence scale in ' + (zh?'Chinese':'English'), async ({page}) => {
+  const fixture = await installReflectionFixtures(page,{seedReport:true});
+  const trait = resultFor('traits');
+  fixture.reports[0].report_data.traits = [{...trait, confidence:'medium'}];
+  if (zh) await page.addInitScript(() => localStorage.setItem('ink-language','zh'));
+  await page.setViewportSize(zh ? {width:320,height:460} : {width:1440,height:900});
+  await page.goto(`${WEB_BASE}/story-workspace/analysis`);
+  const report = page.locator('[data-analysis-report-id="9001"]');
+  await report.click();
+  await page.locator('[data-reflection-section="traits"]').click();
+  const result = page.getByRole('button',{name:/Careful observer/});
+  await result.click();
+  const detail = page.locator('[data-reflection-detail]');
+  const evidence = detail.getByText(trait.evidence,{exact:true});
+  await expect(evidence).toHaveCount(1);
+  await expect(evidence).toBeVisible();
+  await expect(detail.getByText(zh?'置信度 · 中':'Confidence · medium',{exact:true})).toBeVisible();
+  const notes = detail.locator('.reflection-detail__notes');
+  await expect(notes.getByRole('heading',{name:zh?'相关笔记':'Related Notes',exact:true})).toHaveCount(1);
+  await expect(notes.getByText(zh?'相关笔记功能即将推出':'Related notes coming soon',{exact:true})).toBeVisible();
+  await expect(notes.locator(':scope > *')).toHaveCount(2);
+  const scale = detail.locator('.reflection-detail__scale');
+  await expect(scale).toHaveAttribute('aria-hidden','true');
+  await expect(scale.locator('span')).toHaveCount(5);
+  await expect(scale.locator('.is-filled')).toHaveCount(3);
+  await detail.getByRole('button',{name:zh?'关闭':'Close',exact:true}).click();
+  await expect(result).toBeFocused();
+  await page.getByRole('button',{name:zh?'历史回顾':'Past Reflections',exact:true}).click();
+  await expect(report).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+  expect(fixture.base.getUnexpected()).toEqual([]);
+});
+
+for (const fontScale of ['100%', '125%', '200%']) test('short-screen details scroll from the result to related notes at every height, ' + fontScale, async ({page}) => {
   const fixture = await installReflectionFixtures(page, {seedReport:true});
   fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for reading. '.repeat(120);
   await openAnalysis(page, {width:320, height:460});
@@ -802,6 +838,10 @@ for (const fontScale of ['100%', '125%']) test('short-screen details scroll from
     await expect(handle).toHaveAttribute('aria-valuenow',height);
     await content.press('Home');
     await expect.poll(() => content.evaluate(el => el.scrollTop)).toBe(0);
+    if (fontScale === '200%') {
+      await expect(heading).toHaveCSS('font-size','34px');
+      await content.evaluate(el => el.scrollIntoView({block:'start'}));
+    }
     await expect(heading).toBeInViewport({ratio:1});
     expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
     await content.press('End');

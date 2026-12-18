@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: let signed-out and recovery actions scroll within the safe area on short screens.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
 // [Sync] 2026-11-02: expose the scene-owned diagnostics button after login and over the existing login sheet; keep session ownership unchanged.
@@ -17,7 +18,7 @@
 // [Sync] 2026-10-28: coalesce foreground/401 session reads and apply only the canonical current snapshot.
 import { BRAND_NAME } from '../../app/_dream/constants/brand';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {ActivityIndicator,AppState,Keyboard,NativeEventEmitter,NativeModules,Pressable,Text,View} from 'react-native';
+import {ActivityIndicator,AppState,Keyboard,NativeEventEmitter,NativeModules,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,View} from 'react-native';
 import useInkColors from '../components/useInkColors.native';
 import RuntimeDiagnostics from '../components/RuntimeDiagnostics.native';
 import StartupScreen from '../components/StartupScreen.native';
@@ -122,16 +123,25 @@ export default function SessionGate({children,beforeRelease}: {beforeRelease?:()
   }
   async function logout() { await release.current?.().catch(()=>undefined); await revokeBrowserSession(clientFetch); setTaskCard(undefined); setSession(null); }
   const openDiagnostics=()=>{Keyboard.dismiss();setDiagnostics(true);};
-  const content=session?children(logout,refresh,session.user,validated && taskCard?.ownerId===session.user.id?taskCard:undefined):loading?null:<View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 20}}>
-    <Text style={{fontSize: 24, color:foreground}}>{BRAND_NAME}</Text>
-    {loading||loggingIn ? <><ActivityIndicator color={foreground} /><Text style={{color:foreground}}>{loggingIn?'正在登录':checkingSession?'正在检查登录状态':'正在准备本地服务'}</Text></> : !runtimeFailed?<Pressable accessibilityRole="button" onPress={() => void (error ? refresh() : login())} style={{padding: 16}}><Text style={{color:foreground}}>{error ? '重试' : '登录'}</Text></Pressable>:null}
-    {error ? <Text accessibilityRole="alert" style={{color:foreground}}>{error}</Text> : null}
-    {error && !runtimeFailed && !loading && !loggingIn ? <Pressable accessibilityRole="button" onPress={() => void login()}><Text style={{color:foreground}}>重新登录</Text></Pressable> : null}
-    <Pressable accessibilityRole="button" onPress={openDiagnostics} style={{padding:12,minHeight:44}}><Text style={{color:foreground}}>开发者控制页</Text></Pressable>
-  </View>;
+  const content=session?children(logout,refresh,session.user,validated && taskCard?.ownerId===session.user.id?taskCard:undefined):loading?null:(
+    <SafeAreaView style={styles.fill}>
+      <ScrollView testID="session-entry" style={styles.fill} contentInsetAdjustmentBehavior="never" contentContainerStyle={styles.entry}>
+        <Text accessibilityRole="header" style={{fontSize:24,textAlign:'center',color:foreground}}>{BRAND_NAME}</Text>
+        {loading||loggingIn ? <><ActivityIndicator color={foreground} /><Text style={{color:foreground}}>{loggingIn?'正在登录':checkingSession?'正在检查登录状态':'正在准备本地服务'}</Text></> : !runtimeFailed?<Pressable accessibilityRole="button" onPress={() => void (error ? refresh() : login())} style={styles.action}><Text style={{color:foreground}}>{error ? '重试' : '登录'}</Text></Pressable>:null}
+        {error ? <Text accessibilityRole="alert" style={{color:foreground,textAlign:'center'}}>{error}</Text> : null}
+        {error && !runtimeFailed && !loading && !loggingIn ? <Pressable accessibilityRole="button" onPress={() => void login()} style={styles.action}><Text style={{color:foreground}}>重新登录</Text></Pressable> : null}
+        <Pressable accessibilityRole="button" onPress={openDiagnostics} style={styles.action}><Text style={{color:foreground}}>开发者控制页</Text></Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
   return <IdlePresentationBlocked.Provider value={diagnostics||showStartup||loggingIn}><View style={{flex:1}}>
     <View style={{flex:1}} pointerEvents={diagnostics||showStartup?'none':'auto'} aria-hidden={diagnostics||showStartup} accessibilityElementsHidden={diagnostics||showStartup} importantForAccessibility={diagnostics||showStartup?'no-hide-descendants':'auto'}>{content}</View>
     {showStartup?<View style={{position:'absolute',top:0,bottom:0,left:0,right:0}} pointerEvents={diagnostics?'none':'auto'} aria-hidden={diagnostics} accessibilityElementsHidden={diagnostics} importantForAccessibility={diagnostics?'no-hide-descendants':'auto'}><StartupScreen visible={!diagnostics} checkingSession={checkingSession} onDiagnostics={openDiagnostics}/></View>:null}
     {diagnostics?<View style={{position:'absolute',top:0,bottom:0,left:0,right:0}}><RuntimeDiagnostics onBack={()=>setDiagnostics(false)}/></View>:null}
   </View></IdlePresentationBlocked.Provider>;
 }
+const styles=StyleSheet.create({
+  fill:{flex:1},
+  entry:{flexGrow:1,alignItems:'center',justifyContent:'center',padding:24,gap:20},
+  action:{minWidth:44,minHeight:44,maxWidth:'100%',padding:12,alignItems:'center',justifyContent:'center'},
+});

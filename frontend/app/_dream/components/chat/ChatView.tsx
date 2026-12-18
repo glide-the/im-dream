@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: scope delayed history deletions and keep landing drafts until queue handoff or Dream acceptance.
 // [Sync] 2026-12-18: align the landing composer and tab panels, keep short columns scrollable and restore keyboard history actions.
 // [Sync] 2026-12-18: restore explicit sidebar close focus and bound history search to the visible viewport.
 // [Sync] 2026-11-13: bind draft tool selection to the newly created Thread before its first queued send.
@@ -397,6 +398,8 @@ function ChatViewContent({
   const [previewMessages, setPreviewMessages] = useState<UIMessage[]>([]);
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const wasVisible = useRef(isVisible);
+  const launchingRef = useRef(false);
+  const [acceptedDreamFallback, setAcceptedDreamFallback] = useState<{threadId: string; href: string} | null>(null);
   const [draftInputError, setDraftInputError] = useState<string | null>(null);
   const [availableDecks, setAvailableDecks] = useState<Deck[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState<string | undefined>();
@@ -422,6 +425,7 @@ function ChatViewContent({
   const [isSearchingThreads, setIsSearchingThreads] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [deleteFailedId, setDeleteFailedId] = useState<string | null>(null);
+  const pendingDeletionRef = useRef<{scope: string | null} | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   // Bump to signal ChatPanel to attach GET /threads/{id}/stream when backend is still running.
   const [reconnectStreamNonce, setReconnectStreamNonce] = useState(0);
@@ -429,6 +433,7 @@ function ChatViewContent({
 
   useEffect(() => {
     setInitialToolConfirmationKnown(false);
+    setAcceptedDreamFallback(current => current?.threadId === activeThreadId ? current : null);
   }, [activeThreadId]);
   const dreamRuns = useStoryWorkspaceDreamRuns(!isReactNativeHost());
   const dreamReentryRuns = useMemo(
@@ -686,7 +691,7 @@ function ChatViewContent({
         try {
           const list = await fetchThreads({ query: trimmedQuery, searchScope: 'all', retrievalMode: 'fuzzy' });
           if (requestSeq !== threadSearchRequestSeqRef.current) return;
-          setThreadSearchResults(list);
+          setThreadSearchResults(list.filter(thread => !deletedThreadIdsRef.current.has(thread.id)));
         } catch {
           if (requestSeq === threadSearchRequestSeqRef.current) setThreadSearchError(true);
         } finally {
@@ -963,19 +968,16 @@ function ChatViewContent({
     toolChoice: ToolChoice = 'auto',
     tools: readonly ChatToolDescriptor[] = [],
   ) => {
-    if (isCreatingThread) return;
-
-    setDraftInputError(null);
+    const scope = getBrowserCsrfToken();
     setIsCreatingThread(true);
-    const id = await createChatThread(selectedDeckId, selectedAgentId);
-    setIsCreatingThread(false);
-    if (!id) {
-      setDraftInputError(t('chat.history.createFailed'));
-      return;
+    try {
+      const id = await createChatThread(selectedDeckId, selectedAgentId);
+      if (scope !== getBrowserCsrfToken() || !id) throw new Error(t('chat.history.createFailed'));
+      queuePromptForThread(id, message, uploadedFiles.map(toAttachment), toolChoice, tools);
+    } finally {
+      setIsCreatingThread(false);
     }
-
-    queuePromptForThread(id, message, uploadedFiles.map(toAttachment), toolChoice, tools);
-  }, [isCreatingThread, queuePromptForThread, selectedAgentId, selectedDeckId, t]);
+  }, [queuePromptForThread, selectedAgentId, selectedDeckId, t]);
 
   const startSelectedDeckInteraction = useCallback(async (
     message: string,
@@ -983,35 +985,46 @@ function ChatViewContent({
     toolChoice: ToolChoice = 'auto',
     tools: readonly ChatToolDescriptor[] = [],
   ) => {
-    if (isReactNativeHost() && selectedDeck?.agent_type === 'dream') return;
-    if (selectedDeck?.agent_type !== 'dream') {
-      await startThreadWithQueuedSend(message, uploadedFiles, toolChoice, tools);
-      return;
-    }
-    if (!selectedAgentId) {
-      setDraftInputError(t('chat.dream.selectAgent'));
-      return;
-    }
-    if (uploadedFiles.length > 0) {
-      setDraftInputError(t('chat.dream.attachmentsUnsupported'));
-      return;
-    }
+    if (launchingRef.current) throw new Error(t('chat.dream.launchFailed'));
+    const scope = getBrowserCsrfToken();
+    launchingRef.current = true;
     setDraftInputError(null);
+    let accepted: Awaited<ReturnType<typeof dreamLaunch.start>>;
     try {
-      const accepted = await dreamLaunch.start(selectedDeck.id, selectedAgentId, message);
-      setThreadMessages(null);
-      setInitialSettledToolCallIds(new Set<string>());
-      setInitialRuntimePendingToolCallIds(new Set<string>());
-      setInitialRuntimeRunning(true);
-      setIsLoadingMessages(true);
-      setActiveThreadId(accepted.threadId);
-      setHasConversationStarted(true);
+      if (selectedDeck?.agent_type !== 'dream') {
+        await startThreadWithQueuedSend(message, uploadedFiles, toolChoice, tools);
+        return;
+      }
+      if (isReactNativeHost()) throw new Error(t('chat.dream.launchFailed'));
+      if (!selectedAgentId) throw new Error(t('chat.dream.selectAgent'));
+      if (uploadedFiles.length > 0) throw new Error(t('chat.dream.attachmentsUnsupported'));
+      accepted = await dreamLaunch.start(selectedDeck.id, selectedAgentId, message);
+    } catch (error) {
+      if (scope === getBrowserCsrfToken()) {
+        setDraftInputError(error instanceof Error ? error.message : t('chat.dream.launchFailed'));
+      }
+      throw error;
+    } finally {
+      launchingRef.current = false;
+    }
+
+    // A run already exists. A navigation error must never put the goal back in the send path.
+    if (scope !== getBrowserCsrfToken()) return;
+    const href = storyWorkspaceDreamRunPath(accepted.workflowRunId);
+    setThreadMessages(null);
+    setInitialSettledToolCallIds(new Set<string>());
+    setInitialRuntimePendingToolCallIds(new Set<string>());
+    setInitialRuntimeRunning(true);
+    setIsLoadingMessages(true);
+    setActiveThreadId(accepted.threadId);
+    setHasConversationStarted(true);
+    try {
       onLandingTabChange('history');
       dreamRuns.refetch();
       void reloadThreads();
-      openDreamRun(storyWorkspaceDreamRunPath(accepted.workflowRunId));
-    } catch (error) {
-      setDraftInputError(error instanceof Error ? error.message : t('chat.dream.launchFailed'));
+      openDreamRun(href);
+    } catch {
+      setAcceptedDreamFallback({threadId: accepted.threadId, href});
     }
   }, [dreamLaunch, dreamRuns, onLandingTabChange, openDreamRun, reloadThreads, selectedAgentId, selectedDeck, startThreadWithQueuedSend, t]);
 
@@ -1189,7 +1202,11 @@ function ChatViewContent({
 
   const handleDeleteThread = useCallback(async (e: React.MouseEvent, threadId: string) => {
     e.stopPropagation();
-    if (deletingThreadId) return;
+    const scope = getBrowserCsrfToken();
+    if (pendingDeletionRef.current?.scope === scope) return;
+    const pending = {scope};
+    pendingDeletionRef.current = pending;
+    const originThreadId = activeThreadIdRef.current;
     setDeleteFailedId(null);
     setDeletingThreadId(threadId);
     const origin = e.currentTarget as HTMLButtonElement;
@@ -1198,20 +1215,29 @@ function ChatViewContent({
     const fallback = next?.querySelector<HTMLButtonElement>('.chat-history-row__open')
       ?? row?.closest('.chat-home')?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
     const ok = await deleteThread(threadId);
+    if (pendingDeletionRef.current !== pending) return;
+    pendingDeletionRef.current = null;
     setDeletingThreadId(null);
+    if (scope !== getBrowserCsrfToken()) return;
     if (!ok) {
       setDeleteFailedId(threadId);
       return;
     }
-    if (fallback && (document.activeElement === origin || document.activeElement === document.body)) fallback.focus({preventScroll: true});
+    if (originThreadId === activeThreadIdRef.current && origin.isConnected && fallback?.isConnected
+      && (document.activeElement === origin || document.activeElement === document.body)) {
+      fallback.focus({preventScroll: true});
+    }
     historyPreview.forget(threadId);
     deletedThreadIdsRef.current.add(threadId);
     if (threadHistoryConsumedIdsRef.current.delete(threadId)) {
       threadHistoryOffsetRef.current = Math.max(0, threadHistoryOffsetRef.current - 1);
     }
-    // If deleting the active thread, clear the workspace
-    if (threadId === activeThreadId) {
+    // The user may have selected a different conversation while DELETE was pending.
+    if (threadId === activeThreadIdRef.current) {
       setActiveThreadId(null);
+      setPreviewMessages([]);
+      setIsLoadingMessages(false);
+      setMessageHydrationError(false);
       setThreadMessages(null);
       setInitialSettledToolCallIds(new Set<string>());
       setInitialRuntimePendingToolCallIds(new Set<string>());
@@ -1226,7 +1252,7 @@ function ChatViewContent({
     setThreads((prev) => prev.filter((t) => t.id !== threadId));
     removeActivityChat(threadId);
     setThreadSearchResults((previous) => previous.filter((thread) => thread.id !== threadId));
-  }, [deletingThreadId, activeThreadId, removeActivityChat]);
+  }, [historyPreview, removeActivityChat]);
 
   const defaultLandingQuickActions = useMemo(() => buildDefaultLandingQuickActions(t), [t]);
   const landingQuickActions = quickActions && quickActions.length > 0 ? quickActions : defaultLandingQuickActions;
@@ -1438,6 +1464,13 @@ function ChatViewContent({
           </div>
 
           <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', padding: '3rem 0.75rem 0.75rem', gap: '0.75rem', overflow: 'hidden', boxSizing: 'border-box' }}>
+            {acceptedDreamFallback && activeThreadId === acceptedDreamFallback.threadId && (
+              <div role="status">
+                <a href={acceptedDreamFallback.href} style={{color: 'var(--color-action-link)'}}>
+                  {t('chat.dream.openAcceptedRun')}
+                </a>
+              </div>
+            )}
             <section style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               {activeThreadId && landingTab === 'history' ? (
                 <ChatPanel
@@ -1531,9 +1564,8 @@ function ChatViewContent({
                         workspaceEnabled={workspaceConfigLoaded && workspaceEnabled}
                         prefill={requestedInput ?? requestedDeckInput}
                         prefillNonce={requestedInputNonce ?? requestedDeckNonce}
-                        onSendMessage={(message, uploadedFiles = [], toolChoice = 'auto', tools = []) => {
-                          void startSelectedDeckInteraction(message, uploadedFiles, toolChoice, tools);
-                        }}
+                        retainUntilAccepted
+                        onSendMessage={startSelectedDeckInteraction}
                         placeholder={`Ask ${BRAND_NAME}…`}
                         disabled={isCreatingThread || dreamLaunch.isLaunching}
                         loading={isCreatingThread || dreamLaunch.isLaunching}
@@ -1549,7 +1581,7 @@ function ChatViewContent({
                         <QuickActionStrip
                           items={landingQuickActions}
                           onSelect={(item) => {
-                            void startSelectedDeckInteraction(item.prompt);
+                            void startSelectedDeckInteraction(item.prompt).catch(() => undefined);
                           }}
                         />
                       </div>

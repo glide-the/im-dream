@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Bind both management layers to browser modals and Deck-scoped related conversation results.
 // [Sync] 2026-12-18: follow shared catalog, presentation, draft and localized version owners through both Web entry points.
 // [Sync] 2026-11-03: Kastention设计目录及文件名迁移；同步文档引用，业务定义与执行行为保持。
 // [Input] Enabled-only Deck home, Settings / Work management, original create flow, maintenance popup, constants, and APIs.
@@ -24,6 +25,7 @@ const PANELS = read('app/_dream/components/deck/DeckManagerPanels.tsx');
 const PRESENTATION = read('app/_dream/components/deck/deckPresentation.ts');
 const CATALOG = read('app/_dream/api/deckReadApi.ts');
 const DETAILS = read('app/_dream/components/DeckEditorModal.tsx');
+const MANAGER_DIALOG = read('app/_dream/components/deck/DeckManagerDialog.tsx');
 const DETAILS_STYLES = read('app/_dream/components/DeckEditorModal.css');
 const VERSION_PANEL = read('app/_dream/components/deck/DeckVersionPanel.tsx');
 const VERSION_DIALOG = read('app/_dream/components/deck/DeckVersionSubmitDialog.tsx');
@@ -221,6 +223,17 @@ test('refresh failure keeps the last list and mutations preserve server ownershi
   expect(PANELS).toContain('role="switch"');
   expect(PANELS).toContain('const disabled = busyDeckId === deck.id;');
   expect(PANELS).toContain('disabled={disabled}');
+});
+
+test('Deck editor and related conversations use the same browser-owned modal and keep their own exit rules', () => {
+  expect(MANAGER_DIALOG).toContain('dialog.showModal()');
+  expect(MANAGER_DIALOG).toContain('dialog.close()');
+  expect(DETAILS).toContain('<DeckManagerDialog');
+  expect(DETAILS).toContain('onClose={submitLayerActive ? undefined : onClose}');
+  expect(COMPONENT).toContain('isSystem={isSystemDeckDisplay(activeDeck)}');
+  expect(PANELS).toContain('<DeckManagerDialog');
+  expect(PANELS).toContain('relatedOwner.current === owner && owner.scope === getBrowserCsrfToken()');
+  expect(PANELS).toContain('rows.some(thread => thread.deck_id !== deck.id)');
 });
 
 test('Work More exposes Deck-related Chat previews and deletes through shared Chat transport', () => {

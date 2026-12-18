@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: pair each trait's evidence with one localized confidence label and a decorative scale.
 // [Sync] 2026-12-18: Keep the detail controls fixed and expose a single named scroll region for narrow reading.
 // [Sync] 2026-10-29: reuse original Reflections state via useReflections; Web dashboard, dialogs and report DOM remain.
 /**
@@ -1286,6 +1287,7 @@ function NavArrow({ direction, disabled, onClick, isMobile, label }: {
 // Result card (echoes / traits / patterns unified)
 // ──────────────────────────────────────────────
 function ResultCard({ result, kind }: { result: ReflectionResult; kind: 'echo' | 'trait' | 'pattern' }) {
+  const {t} = useTranslation();
   const confidenceFill = result.confidence === 'high' ? 5 : result.confidence === 'low' ? 1 : 3;
   return (
     <div style={{
@@ -1313,7 +1315,7 @@ function ResultCard({ result, kind }: { result: ReflectionResult; kind: 'echo' |
       {/* Confidence bar for traits */}
       {kind === 'trait' && (
         <>
-          <div style={{ display: 'flex', gap: '6px', marginBottom: '0.75rem' }}>
+          <div aria-hidden="true" style={{ display: 'flex', gap: '6px', marginBottom: '0.75rem' }}>
             {[1, 2, 3, 4, 5].map(i => (
               <div key={i} style={{
                 flex: 1, height: '5px', borderRadius: '3px',
@@ -1324,12 +1326,7 @@ function ResultCard({ result, kind }: { result: ReflectionResult; kind: 'echo' |
               }} />
             ))}
           </div>
-          <div style={{
-            fontSize: '11px', color: 'var(--color-text-muted)',
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-          }}>
-            {result.evidence}
-          </div>
+          <div className="reflection-detail__confidence">{t(`analysis.confidence.${result.confidence}`)}</div>
         </>
       )}
 
@@ -1343,8 +1340,7 @@ function ResultCard({ result, kind }: { result: ReflectionResult; kind: 'echo' |
           padding: '4px 12px', borderRadius: '16px',
           border: '1px solid color-mix(in srgb, var(--color-border-paper) 45%, transparent)',
         }}>
-          <span style={{ fontWeight: 600 }}>Confidence:</span>
-          <span style={{ fontStyle: 'italic' }}>{result.confidence}</span>
+          <span>{t(`analysis.confidence.${result.confidence}`)}</span>
         </div>
       )}
     </div>
@@ -1664,39 +1660,23 @@ export function ReflectionBlogPage({
               tabIndex={isMobile ? 0 : undefined}
             >
               <div className="reflection-detail__description">
-                <h2 id={`${detailId}-heading`} style={{ fontSize: isMobile ? '17px' : '22px', fontWeight: 400, fontFamily: 'Georgia, serif', fontStyle: 'italic', color: 'var(--color-text-primary)', margin: '0 0 0.875rem', lineHeight: 1.3 }}>{selectedItem.title}</h2>
-                <p style={{ fontSize: '13px', lineHeight: 1.85, color: 'var(--color-text-body)', margin: '0 0 1rem', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+                <h2 id={`${detailId}-heading`} style={{ fontSize: isMobile ? '1.0625rem' : '1.375rem', fontWeight: 400, fontFamily: 'Georgia, serif', fontStyle: 'italic', color: 'var(--color-text-primary)', margin: '0 0 0.875rem', lineHeight: 1.3 }}>{selectedItem.title}</h2>
+                <p style={{ fontSize: '.8125rem', lineHeight: 1.85, color: 'var(--color-text-body)', margin: '0 0 1rem', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
                   {activeSectionObj?.kind === 'trait' ? selectedItem.evidence : selectedItem.description}
                 </p>
-                {activeSectionObj?.kind === 'trait' && (() => {
-                  const fill = cfill(selectedItem.confidence);
-                  return (
-                    <>
-                      <div style={{ display: 'flex', gap: '4px', marginBottom: '0.5rem' }}>
-                        {[1, 2, 3, 4, 5].map(n => (<div key={n} style={{ flex: 1, height: '3px', borderRadius: '2px', background: n <= fill ? 'var(--color-text-muted)' : 'color-mix(in srgb, var(--color-border-paper) 40%, transparent)', opacity: n <= fill ? 0.8 : 0.4 }} />))}
-                      </div>
-                      <p style={{ fontSize: '12px', color: 'var(--color-text-muted)', lineHeight: 1.7, margin: 0, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>{selectedItem.evidence}</p>
-                    </>
-                  );
-                })()}
-                {(activeSectionObj?.kind === 'echo' || activeSectionObj?.kind === 'pattern') && selectedItem.confidence && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '11px', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', background: 'color-mix(in srgb, var(--color-border-paper) 20%, transparent)', padding: '3px 10px', borderRadius: '12px', border: '1px solid color-mix(in srgb, var(--color-border-paper) 40%, transparent)' }}>
-                    <span style={{ fontWeight: 600 }}>Confidence</span><span>·</span><span style={{ fontStyle: 'italic' }}>{selectedItem.confidence}</span>
+                {activeSectionObj?.kind === 'trait' && (
+                  <div className="reflection-detail__scale" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map(n => <span key={n} className={n <= cfill(selectedItem.confidence) ? 'is-filled' : undefined} />)}
                   </div>
+                )}
+                {selectedItem.confidence && (
+                  <div className="reflection-detail__confidence">{t(`analysis.confidence.${selectedItem.confidence}`)}</div>
                 )}
               </div>
 
               <div className="reflection-detail__notes">
-                <div style={{ fontSize: '10px', letterSpacing: '2px', textTransform: 'uppercase', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontWeight: 600, marginBottom: '0.875rem' }}>Related Notes</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '0.625rem' }}>
-                  {[75, 60, 68].map((w, idx) => (
-                    <div key={idx} style={{ padding: '0.75rem', background: 'var(--color-bg-surface-solid)', borderRadius: '8px', border: '1px solid color-mix(in srgb, var(--color-border-paper) 50%, transparent)', opacity: 0.45 }}>
-                      <div style={{ height: '8px', borderRadius: '4px', background: 'color-mix(in srgb, var(--color-border-paper) 60%, transparent)', marginBottom: '0.35rem', width: `${w}%` }} />
-                      <div style={{ height: '6px', borderRadius: '3px', background: 'color-mix(in srgb, var(--color-border-paper) 40%, transparent)', width: `${w - 15}%` }} />
-                    </div>
-                  ))}
-                </div>
-                <div style={{ color: 'var(--color-text-muted)', fontSize: '11px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontStyle: 'italic' }}>Related notes coming soon</div>
+                <h3>{t('analysis.relatedNotes.title')}</h3>
+                <p>{t('analysis.relatedNotes.placeholder')}</p>
               </div>
             </div>
           </div>

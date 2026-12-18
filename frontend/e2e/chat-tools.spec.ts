@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: distinguish local image previews from authenticated file URLs throughout upload and removal.
 // [Sync] 2026-12-18: cover attachment keyboard focus, failure feedback, draft retention and the trailing send/stop action.
 // [Sync] 2026-11-13: prove zero Chat connection PATCH, Thread selection isolation and desktop Agent cascade.
 // [Input] Production component fixture, strict synthetic HTTP receipts and installed local Chrome.
@@ -165,4 +166,40 @@ test('attachment options and errors preserve the draft and trailing action in a 
   await stop.focus();
   await page.keyboard.press('Enter');
   await expect(dock.getByRole('button', {name: 'Send message', exact: true})).toBeVisible();
+});
+
+test('local image previews survive progress and unrelated attachment changes until removal or acceptance', async ({page}) => {
+  await open(page);
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  const released: string[] = [];
+  await page.exposeFunction('onLocalPreviewReleased', (name: string) => {released.push(name);});
+  await page.evaluate(() => {
+    const make = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    const names = new Map<string, string>();
+    URL.createObjectURL = source => {
+      const url = make(source);
+      if (source instanceof File) names.set(url, source.name);
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      const filename = names.get(url);
+      if (filename) (window as unknown as {onLocalPreviewReleased: (name: string) => void}).onLocalPreviewReleased(filename);
+      revoke(url);
+    };
+  });
+  let uploads = 0;
+  await page.route('**/api/storage/upload', route => route.fulfill({json:{key:'fixture/image-' + (++uploads) + '.png'}}));
+  await page.route('**/api/storage/file/**', route => route.fulfill({contentType:'image/png', body:pixel}));
+  const dock = page.locator('.ai-input-dock');
+  for (const name of ['first.png', 'second.png']) {
+    await dock.locator('input[type=file]').setInputFiles({name, mimeType:'image/png', buffer:pixel});
+    await expect(dock.getByRole('button', {name:'Delete file ' + name})).toBeEnabled();
+  }
+  expect(released).toEqual([]);
+  await dock.getByRole('button', {name:'Delete file second.png'}).click();
+  await expect.poll(() => released).toEqual(['second.png']);
+  await dock.getByRole('button', {name:'Send message', exact:true}).click();
+  await expect(dock.getByRole('button', {name:'Delete file first.png'})).toHaveCount(0);
+  await expect.poll(() => released).toEqual(['second.png', 'first.png']);
+  expect(uploads).toBe(2);
 });

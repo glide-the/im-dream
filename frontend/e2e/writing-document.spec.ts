@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover cold, superseded and interrupted jumps through the original document protocol.
 // [Sync] 2026-11-28: deliver the actual native startup script and exercise Cookie authentication and session expiry.
 // [Input] Current production Next local Writing route, original editor lifecycle and public session DTO fixtures.
 // [Output] Original canvas editing/autosave, active-hide continuity and validated display-message evidence.
@@ -179,4 +180,159 @@ test('the original Writing document dispatches a matched native note jump once a
  await page.evaluate(detail=>(window as any).__writingDocument.send({editorJump:{nonce:1,detail}}),detail);
  await expect(editor).toHaveValue('Keep the current note and its identity.');
  expect(await page.evaluate(()=>(window as any).__writingDocument.events.filter((event:any)=>event.type==='editor-jump-dispatched').length)).toBe(1);expect(f.errors).toEqual([]);expect(f.createRequests).toEqual([]);
+});
+
+test.describe('opening an exact Writing note', () => {
+ const prose = (page:Page) => page.locator('textarea.writing-prose').first();
+ const note = (id:string) => ({
+  id, created_at:'2026-09-28T09:00:00Z', updated_at:'2026-09-28T09:00:00Z', date_key:'2026-09-28',
+  editor_state:{
+   id, createdAt:'2026-09-28T09:00:00Z', selectedState:'happy',
+   cells:[{id:'text-'+id, type:'text', content:'Note '+id}],
+   commentors:[], tasks:[], weightPath:[], overlappedPhrases:[], notFoundPhrases:[],
+  },
+ });
+ async function jump(page:Page, id:string, nonce:number) {
+  await page.evaluate(({id,nonce}) => (window as any).__writingDocument.send({
+   editorJump:{nonce,detail:{cellId:'text-'+id,editorSessionId:id}},
+  }), {id, nonce});
+  await expect.poll(() => page.evaluate(nonce => (window as any).__writingDocument.events.filter(
+   (e:WritingDocumentEvent) => e.type === 'editor-jump-dispatched' && e.nonce === nonce,
+  ).length, nonce)).toBe(1);
+ }
+ test('a jump during initialization waits for the existing note and then focuses the destination', async ({page}) => {
+  const f = await installReflectionFixtures(page);
+  let resume!:()=>void, initial = false, reads = 0;
+  const pending = new Promise<void>(resolve => {resume = resolve;});
+  await page.route('**/api/sessions/note_existing_qa', async route => {
+   initial = true;
+   await pending;
+   await route.fallback();
+  });
+  await page.route('**/api/sessions/jump-A', async route => {
+   reads++;
+   await route.fulfill({json:note('jump-A')});
+  });
+  try {
+   await mountWriting(page);
+   await expect.poll(() => initial).toBe(true);
+   await jump(page, 'jump-A', 1);
+   expect(reads).toBe(0);
+  } finally {resume();}
+  await expect(prose(page)).toHaveValue('Note jump-A');
+  await expect(prose(page)).toBeFocused();
+  expect(reads).toBe(1);
+  expect(f.errors).toEqual([]);
+ });
+
+ for (const action of ['newer jump','edit','composition','leave'] as const) {
+  test(`a late note response cannot replace content after ${action}`, async ({page}) => {
+   const {f} = await open(page);
+   const editor = prose(page);
+   await expect(editor).toHaveValue('普通日历笔记仍然可见');
+   let resume!:()=>void, started = false;
+   const pending = new Promise<void>(resolve => {resume = resolve;});
+   await page.route('**/api/sessions/jump-A', async route => {
+    started = true;
+    await pending;
+    await route.fulfill({json:note('jump-A')});
+   });
+   await page.route('**/api/sessions/jump-B', route => route.fulfill({json:note('jump-B')}));
+   const response = page.waitForResponse('**/api/sessions/jump-A');
+   try {
+    await jump(page, 'jump-A', 1);
+    await expect.poll(() => started).toBe(true);
+    if (action === 'newer jump') {
+     await jump(page, 'jump-B', 2);
+     await expect(editor).toHaveValue('Note jump-B');
+     await expect(editor).toBeFocused();
+    } else if (action === 'composition') {
+     await editor.focus();
+     await editor.dispatchEvent('compositionstart', {data:''});
+     await editor.fill('正在输入');
+    } else if (action === 'edit') {
+     await editor.fill('Keep editing during the read');
+    } else {
+     await editor.focus();
+     await page.evaluate(() => (window as any).__writingDocument.send({active:false}));
+     await expect(editor).not.toBeFocused();
+    }
+   } finally {resume();}
+   await (await response).finished();
+   if (action === 'edit' || action === 'composition') {
+    await expect(page.getByRole('alert').filter({hasText:'Your note changed'})).toBeVisible();
+    if (action === 'composition') {
+     await expect(editor).toBeFocused();
+     await editor.dispatchEvent('compositionend', {data:'正在输入'});
+    }
+    await expect(editor).toHaveValue(action === 'composition' ? '正在输入' : 'Keep editing during the read');
+   } else {
+    if (action === 'leave') await page.evaluate(() => (window as any).__writingDocument.send({active:true}));
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(editor).toHaveValue(action === 'leave' ? '普通日历笔记仍然可见' : 'Note jump-B');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+   }
+   expect(f.errors).toEqual([]);
+   expect(f.createRequests).toEqual([]);
+  });
+ }
+
+ test('an embedded legacy id cannot redirect a save away from the requested record', async ({page}) => {
+  const id = 'note_existing_qa';
+  const {f,saves} = await open(page, {chooseEmotion:false, prepare:async () => {
+   await page.route('**/api/sessions/'+id, route => route.fulfill({json:{...note('old-inner-id'),id}}));
+  }});
+  await expect(prose(page)).toHaveValue('Note old-inner-id');
+  await prose(page).fill('Keep this in the requested note');
+  await expect.poll(() => saves.some(save => save.session_id === id && save.editor_state?.id === id
+    && save.editor_state.cells[0].content === 'Keep this in the requested note')).toBe(true);
+  expect(saves.some(save => save.session_id === 'old-inner-id')).toBe(false);
+  expect(f.errors).toEqual([]);
+ });
+
+ test('a late agent event read cannot replace a newer edit of the same note', async ({page}) => {
+  const {f,saves} = await open(page);
+  const id = 'note_existing_qa';
+  const editor = prose(page);
+  let resume!:()=>void, reading = false;
+  const pending = new Promise<void>(resolve => {resume = resolve;});
+  await page.route('**/api/sessions/'+id, async route => {
+   reading = true;
+   await pending;
+   await route.fulfill({json:note(id), headers:{'x-fixture-reload':'agent'}});
+  }, {times:1});
+  const event = {type:'session_updated', source:'agent', sessionId:id, toolCallId:'delayed-editor-write'};
+  await page.route('**/api/sessions/events', route => route.fulfill({
+   contentType:'text/event-stream', body:'data: '+JSON.stringify(event)+'\\n\\n',
+  }), {times:1});
+  const read = page.waitForResponse(r => r.headers()['x-fixture-reload'] === 'agent');
+  try {
+   await expect.poll(() => reading, {timeout:15000}).toBe(true);
+   await editor.fill('Keep typing in the same note');
+  } finally {resume();}
+  await (await read).finished();
+  await expect.poll(() => saves.some(save => save.session_id === id
+    && save.editor_state?.cells[0].content === 'Keep typing in the same note')).toBe(true);
+  await expect(editor).toHaveValue('Keep typing in the same note');
+  expect(f.errors).toEqual([]);
+ });
+
+ test('a mismatched response preserves the draft and allows an explicit retry', async ({page}) => {
+  const {f,saves} = await open(page);
+  await prose(page).fill('Persist this note before opening another');
+  let reads = 0;
+  await page.route('**/api/sessions/jump-A', route => route.fulfill({json:note(++reads === 1 ? 'unrelated' : 'jump-A')}));
+  await jump(page, 'jump-A', 1);
+  await expect(page.getByRole('alert').filter({hasText:'Couldn’t open that note'})).toBeVisible();
+  await expect(prose(page)).toHaveValue('Persist this note before opening another');
+  expect(saves).toContainEqual(expect.objectContaining({
+   session_id:'note_existing_qa',
+   editor_state:expect.objectContaining({cells:expect.arrayContaining([expect.objectContaining({content:'Persist this note before opening another'})])}),
+  }));
+  await jump(page, 'jump-A', 2);
+  await expect(prose(page)).toHaveValue('Note jump-A');
+  await expect(prose(page)).toBeFocused();
+  expect(reads).toBe(2);
+  expect(f.errors).toEqual([]);
+ });
 });

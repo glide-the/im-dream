@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: cover ordinary and Dream launch rejection, explicit retry and fallback navigation.
+// [Sync] 2026-12-18: delay DELETE to cover selection changes, account changes and the live composer.
 // [Sync] 2026-12-18: Mount Chat inside the production workspace to check the activity drawer against the bottom rail.
 // [Sync] 2026-12-18: cover compact Chat columns, short-screen tab navigation, history focus and activity menu reach.
 // [Input] Production ChatView/ActivitySidebar, public DTO fixtures, controllable clock and the installed local Chrome.
@@ -13,6 +15,8 @@ import { createServer as createNetServer } from 'node:net';
 // @ts-expect-error Node harness APIs are intentionally outside the application browser compilation.
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'vite';
+import {composerModels} from '../../../../../e2e/fixtures/chatComposerApi';
+import type {Deck} from '../../../api/voiceApi';
 import type { ChatHistoryThread } from '../../../api/chatHistoryApi';
 import type { ScheduledTask, ScheduledTrigger } from '../../../api/scheduledTaskApi';
 import type { StoryWorkspaceDreamReentryItem } from '../../../hooks/story-workspace/contracts';
@@ -39,6 +43,7 @@ const dreamRow = (id = 'run_11111111111111111111111111111111'): StoryWorkspaceDr
 });
 interface Fixture {
   withWorkspaceLayout?: boolean;
+  landingDeck?: Deck;
   threads: ChatHistoryThread[];
   tasks: ScheduledTask[];
   triggers: ScheduledTrigger[];
@@ -46,6 +51,7 @@ interface Fixture {
   failChatOffset?: number;
   failHistoryOffset?: number;
   failDelete?: boolean;
+  delayDelete?: Promise<void>;
   failDream?: boolean;
   failTasks?: boolean;
   delayChat?: Promise<void>;
@@ -83,6 +89,7 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
     if (request.method() !== 'GET') {
       mutations.push(`${request.method()} ${path}`);
       if (request.method() === 'DELETE' && /^\/api\/claude-agent\/threads\/[^/]+$/.test(path)) {
+        if (fixture.delayDelete) await fixture.delayDelete;
         if (fixture.failDelete) {await reply({detail: 'Fixture delete unavailable'}, 503); return;}
         const id = decodeURIComponent(path.split('/').at(-1)!);
         fixture.threads = fixture.threads.filter((row) => row.id !== id);
@@ -109,9 +116,14 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
     if (/\/scheduled-tasks\/[^/]+\/history$/.test(path)) { await reply({ triggers: fixture.triggers }); return; }
     if (/\/scheduled-tasks\/[^/]+$/.test(path)) { await reply({ task: fixture.tasks.find((row) => path.endsWith(`/${row.id}`)) ?? null }); return; }
     if (path === '/api/system-config') { await reply({ data: { workspace_enabled: true, full_access_enabled: false } }); return; }
-    if (path === '/api/decks') { await reply({ decks: [] }); return; }
+    if (path === '/api/decks' || path === '/api/decks/catalog') {
+      await reply({decks: fixture.landingDeck ? [fixture.landingDeck] : []}); return;
+    }
+    if (path === '/api/gateway/models') {
+      await reply({data:composerModels, defaultModelAlias:composerModels[0].modelAlias}); return;
+    }
     if (path === '/api/claude-agent/skill-commands') { await reply({ commands: [] }); return; }
-    if (path === '/api/storage') { await reply({}); return; }
+    if (path === '/api/storage') { await reply({type:'unknown', supportsDirectUpload:false, isConfigured:true}); return; }
     if (/\/threads\/[^/]+\/messages$/.test(path)) {
       const id = path.split('/').at(-2)!;
       await reply({ thread: chatRow(id), messages: [{ id: 'saved-message', role: 'assistant', parts: [{ type: 'text', text: '已有正文保持不变。' }], created_at: iso(NOW) }], next_cursor: null, has_more: false, latest_message_id: 'saved-message', unchanged: false }); return;
@@ -153,7 +165,7 @@ async function mountChat(page: Page, testInfo: TestInfo, fixture: Fixture, initi
         }));
         void i18n.changeLanguage('zh');
         window.__priorityRoot = createRoot(document.querySelector('#root'));
-        const chat = React.createElement(ChatView, ${JSON.stringify(initialThread ? { threadId: initialThread } : {})});
+        const chat = React.createElement(ChatView, ${JSON.stringify(initialThread ? {threadId: initialThread} : fixture.landingDeck ? {requestedDeckId: fixture.landingDeck.id, requestedDeckNonce: 1} : {})});
         if (${Boolean(fixture.withWorkspaceLayout)}) {
           const {StoryWorkspaceLayout} = await import('/app/_dream/components/story-workspace/layout/StoryWorkspaceLayout.tsx');
           window.__priorityRoot.render(React.createElement(StoryWorkspaceLayout, {
@@ -497,6 +509,199 @@ test('activity follows workspace width and the last menu item remains reachable 
     await expect(page.locator('.scheduled-task-detail')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
+    expect(harness.mutations).toEqual([]);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+for (const scenario of ['switch', 'select-deleted', 'change-account'] as const) {
+  test('delayed deletion uses the current conversation and original account · ' + scenario, async ({page}, info) => {
+    let release!: () => void;
+    const fixture: Fixture = {
+      fixedMountTime: true, threads: [chatRow('a'), chatRow('b')], tasks: [], triggers: [], dreams: [],
+      delayDelete: new Promise<void>(resolve => {release = resolve;}),
+    };
+    const harness = await mountChat(page, info, fixture, scenario === 'select-deleted' ? 'b' : 'a');
+    try {
+      const bell = page.getByRole('button', {name:'活动视图', exact:true});
+      const sidebar = page.locator('#chat-activity-sidebar');
+      const rowA = sidebar.locator('[data-activity-key="chat:a"]');
+      const rowB = sidebar.locator('[data-activity-key="chat:b"]');
+      const remove = rowA.getByRole('button', {name:/删除对话/});
+      const body = page.getByText('已有正文保持不变。');
+      await expect(body).toBeVisible();
+      await bell.click();
+      await rowA.hover();
+      await remove.click();
+      const writes = ['DELETE /api/claude-agent/threads/a'];
+      await expect.poll(() => harness.mutations).toEqual(writes);
+      await expect(remove).toBeDisabled();
+      if (scenario === 'change-account') {
+        await page.evaluate(async () => {
+          const modulePath = '/app/_dream/lib/browserSession.ts';
+          const {loadBrowserSession} = await import(modulePath);
+          await loadBrowserSession(async () => Response.json({
+            user: {id:'2', email:'second@example.invalid', display_name:null, avatar_url:null, role:'user', created_at:null},
+            csrf_token:'y'.repeat(43),
+          }));
+        });
+        release();
+        await expect(remove).toBeEnabled();
+        await expect(rowA.locator('.activity-sidebar__row-main')).toHaveAttribute('aria-current', 'page');
+        await expect(sidebar.getByRole('alert')).toHaveCount(0);
+        await expect(body).toBeVisible();
+      } else {
+        const next = scenario === 'switch' ? 'b' : 'a';
+        await (next === 'b' ? rowB : rowA).locator('.activity-sidebar__row-main').click();
+        await expect(sidebar).toHaveCount(0);
+        await expect.poll(() => harness.reads.some(path => path.startsWith('/api/claude-agent/threads/' + next + '/messages'))).toBe(true);
+        await expect(body).toBeVisible();
+        const draft = page.getByRole('textbox', {name:'聊天输入'});
+        await draft.fill('当前对话的未发送内容');
+        release();
+        if (next === 'b') {
+          await bell.click();
+          await expect(rowA).toHaveCount(0);
+          await expect(rowB.locator('.activity-sidebar__row-main')).toHaveAttribute('aria-current', 'page');
+          await sidebar.getByRole('button', {name:'关闭活动'}).click();
+          await expect(body).toBeVisible();
+          await expect(draft).toHaveText('当前对话的未发送内容');
+        } else {
+          await expect(page.locator('.chat-home')).toBeVisible();
+          await expect(page.getByRole('button', {name:'对话 a', exact:true})).toHaveCount(0);
+          await expect(page.getByRole('button', {name:'对话 b', exact:true})).toBeVisible();
+          await expect(body).toHaveCount(0);
+        }
+      }
+      expect(harness.mutations).toEqual(writes);
+      expect(harness.pageErrors).toEqual([]);
+    } finally {release(); await harness.close();}
+  });
+}
+
+function landingFixture(type: Deck['agent_type'], withAgent = true): Fixture {
+  const id = 'launch-deck';
+  return {
+    threads: [], tasks: [], triggers: [], dreams: [], fixedMountTime: true,
+    landingDeck: {
+      id, name:'故事', enabled:true, is_system:false, agent_type:type, agent_type_revision:1,
+      voices: withAgent ? [{
+        id:'launch-writer', deck_id:id, name:'编剧', enabled:true, is_system:false,
+        icon:'brain', color:'blue', system_prompt:'fixture',
+      }] : [],
+    },
+  };
+}
+
+test('failed thread creation retains the upload and sends it only on explicit retry', async ({page}, info) => {
+  const harness = await mountChat(page, info, landingFixture('chat'));
+  try {
+    const creations: unknown[] = [], turns: unknown[] = [];
+    let uploads = 0;
+    await page.route('**/api/storage/upload', route => {
+      uploads++;
+      return route.fulfill({json:{key:'fixture/scene.txt'}});
+    });
+    await page.route('**/api/claude-agent/threads', route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      creations.push(route.request().postDataJSON());
+      return creations.length === 1
+        ? route.fulfill({status:503, json:{detail:'Unavailable'}})
+        : route.fulfill({status:201, json:{thread_id:'retry-thread'}});
+    });
+    await page.route('**/api/claude-agent', route => {
+      turns.push(route.request().postDataJSON());
+      return route.fulfill({contentType:'text/event-stream', body:'event: finish\ndata: {"finishReason":"stop"}\n\n'});
+    });
+    const home = page.locator('.chat-home');
+    const draft = home.getByRole('textbox', {name:'聊天输入'});
+    const submit = home.getByRole('button', {name:'发送消息'});
+    await expect(home.locator('.composer-tools-trigger')).toContainText('编剧');
+    await draft.fill('重试场景');
+    await home.locator('.ai-input-dock > input[type=file]').evaluate(input => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['scene'], 'scene.txt', {type:'text/plain'}));
+      (input as HTMLInputElement).files = transfer.files;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    });
+    const remove = home.getByRole('button', {name:'删除文件 scene.txt'});
+    await expect(remove).toBeEnabled();
+    await submit.click();
+    await expect(home.locator('.chat-home__error')).toHaveText('创建对话失败，请稍后再试。');
+    await expect(draft).toHaveText('重试场景');
+    await expect(remove).toBeEnabled();
+    const context = {deckId:'launch-deck', voiceId:'launch-writer'};
+    expect(creations).toEqual([context]);
+    expect(turns).toEqual([]);
+    await submit.click();
+    await expect(home).toHaveCount(0);
+    await expect.poll(() => turns.length).toBe(1);
+    expect(turns[0]).toMatchObject({
+      ...context, id:'retry-thread',
+      message:{role:'user', parts:[{type:'file',filename:'scene.txt'}, {type:'text', text:'重试场景'}]},
+      attachments:[{filename:'scene.txt', storageKey:'fixture/scene.txt', mediaType:'text/plain'}],
+    });
+    expect(uploads).toBe(1);
+    expect(creations).toEqual([context, context]);
+    expect(harness.mutations).toEqual([]);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('Dream rejection keeps the goal, retry reuses the key and blocked navigation exposes the accepted run', async ({page}, info) => {
+  const harness = await mountChat(page, info, landingFixture('dream'));
+  const runId = 'run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  try {
+    const attempts: Record<string, unknown>[] = [];
+    await page.route('**/api/story-workspace/dream-runs/start', route => {
+      attempts.push(route.request().postDataJSON());
+      return attempts.length === 1
+        ? route.fulfill({status:503, json:{error_code:'UNAVAILABLE'}})
+        : route.fulfill({status:201, json:{workflowRunId:runId, threadId:'accepted-thread'}});
+    });
+    const home = page.locator('.chat-home');
+    const goal = home.getByRole('textbox', {name:'聊天输入'});
+    const submit = home.getByRole('button', {name:'发送消息'});
+    await expect(home.locator('.composer-tools-trigger')).toContainText('编剧');
+    await goal.fill('重试这个目标');
+    await submit.click();
+    await expect(home.locator('.chat-home__error')).toHaveText('Story Workspace 请求失败（503）');
+    await expect(goal).toHaveText('重试这个目标');
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toEqual({
+      deckId:'launch-deck', agentId:'launch-writer', goal:'重试这个目标', idempotencyKey:expect.stringMatching(/^dream_/),
+    });
+    const href = '/story-workspace/dream?run=' + runId;
+    await page.evaluate(target => {
+      const push = history.pushState.bind(history);
+      history.pushState = (state, title, url) => {
+        if (url === target) throw new DOMException('Blocked navigation', 'SecurityError');
+        push(state, title, url);
+      };
+    }, href);
+    await submit.click();
+    await expect(page.getByRole('link', {name:'Dream 已启动，打开工作台'})).toHaveAttribute('href', href);
+    await expect(home).toHaveCount(0);
+    await expect(page.getByText('已有正文保持不变。')).toBeVisible();
+    await expect(page.getByRole('textbox', {name:'聊天输入'})).not.toContainText('重试这个目标');
+    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect(harness.mutations).toEqual([]);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('a missing Dream Agent rejects both launch entry points without losing the draft', async ({page}, info) => {
+  const harness = await mountChat(page, info, landingFixture('dream', false));
+  try {
+    const home = page.locator('.chat-home');
+    const draft = home.getByRole('textbox', {name:'聊天输入'});
+    await expect(home.locator('.composer-tools-trigger')).toBeEnabled();
+    await draft.fill('保留我的创作目标');
+    await home.getByRole('button', {name:'撰写或编辑', exact:true}).click();
+    await expect(home.locator('.chat-home__error')).toHaveText('请先在 Dream 卡片结构中选择一个 Agent。');
+    await home.getByRole('button', {name:'发送消息'}).click();
+    await expect(home.locator('.chat-home__error')).toHaveText('请先在 Dream 卡片结构中选择一个 Agent。');
+    await expect(draft).toHaveText('保留我的创作目标');
     expect(harness.mutations).toEqual([]);
     expect(harness.pageErrors).toEqual([]);
   } finally {await harness.close();}

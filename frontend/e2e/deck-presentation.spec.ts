@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise keyboard and outside dismissal of the launcher menu on both viewport sizes.
 // [Sync] 2026-12-18: Distinguish the home preview action from editing, and retain eligibility and search after returning.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Original Web panels, Native launcher and persisted-shape Deck/Voice fixtures.
@@ -78,6 +79,16 @@ for (const width of [390,1280]) {
     await expect(home.locator('.deck-manager-home__topbar h1')).toHaveCount(1);
     await expect(home.locator('.deck-manager-home__header p')).toContainText('Open an available Kastention');
     const search=home.getByRole('searchbox');
+    const create=home.locator('.deck-manager-create-action');
+    await create.click();
+    await expect(home.getByRole('menuitem')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(home.getByRole('menu')).toHaveCount(0);
+    await expect(create).toBeFocused();
+    await create.click();
+    await search.click({position:{x:8,y:10}});
+    await expect(home.getByRole('menu')).toHaveCount(0);
+    await expect(search).toBeFocused();
     await search.fill('NOTES');
     const chat=home.locator('.deck-manager-filter-tabs').getByRole('tab').nth(1);
     await chat.click();

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Isolate editor keyboard focus, retaining the active history and version close order.
 // [Sync] 2026-12-18: exclude the covered form from focus and leave runtime selection to its own dialog.
 // [Sync] 2026-12-18: leave Escape to the version preview and restore the available trigger on cancellation, conflict or commit.
 // [Sync] 2026-12-18: Group identity, live version actions and close. Keep manual tab activation.
@@ -18,6 +19,7 @@ import type { DeckAgentType } from '../api/deckPluginApi';
 import type { ActiveChatVoice } from '../lib/chat-schema';
 import { useDeckContentVersions } from '../hooks/useDeckContentVersions';
 import DeckClaudePluginSelector from './DeckClaudePluginSelector';
+import DeckManagerDialog from './deck/DeckManagerDialog';
 import DeckVersionPanel from './deck/DeckVersionPanel';
 import DeckVersionSubmitDialog from './deck/DeckVersionSubmitDialog';
 import { COLORS, iconMap } from './deckVisuals';
@@ -114,24 +116,13 @@ export default function DeckEditorModal({
     if (restoreVersionFocus.current) {
       restoreVersionFocus.current = false;
       const submit = submitTriggerRef.current;
-      if (!document.activeElement || document.activeElement === document.body || document.activeElement === submit) {
+      if (!document.activeElement || document.activeElement === document.body || document.activeElement === submit
+        || document.activeElement === submit?.closest('dialog') || document.activeElement.id === 'deck-editor-title') {
         const target = submit && !submit.disabled ? submit : historyTriggerRef.current;
         target?.focus({preventScroll: true});
       }
     }
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (event.target instanceof Element && event.target.closest('dialog[open]')) return;
-      if (historyOpen) {
-        setHistoryOpen(false);
-        requestAnimationFrame(() => historyTriggerRef.current?.focus());
-      } else {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [historyOpen, onClose, submitLayerActive]);
+  }, [submitLayerActive]);
 
   const closeHistory = () => {
     setHistoryOpen(false);
@@ -169,13 +160,12 @@ export default function DeckEditorModal({
   };
 
   return (
-    <div className="deck-editor-backdrop" onClick={submitLayerActive ? undefined : onClose} role="presentation">
-      <section
-        aria-labelledby="deck-editor-title"
-        aria-modal="true"
+    <>
+      <DeckManagerDialog
+        titleId="deck-editor-title"
         className={`deck-editor${historyOpen ? ' has-history' : ''}`}
-        onClick={(event) => event.stopPropagation()}
-        role="dialog"
+        onClose={submitLayerActive ? undefined : onClose}
+        onEscape={!submitLayerActive && historyOpen ? closeHistory : undefined}
       >
         <header className="deck-editor__header">
           <div className="deck-editor__identity">
@@ -187,7 +177,7 @@ export default function DeckEditorModal({
               <DeckIcon size={20} />
             </span>
             <div>
-              <h1 id="deck-editor-title">{deck.name || t('deck.defaults.newName')}</h1>
+              <h1 id="deck-editor-title" tabIndex={-1}>{deck.name || t('deck.defaults.newName')}</h1>
               <p>
                 {contentVersions.loading ? '正在读取内容版本' : contentVersions.state?.latest_version ? `内容版本 v${contentVersions.state.latest_version}` : '内容版本未提交'}
                 {contentVersions.state?.dirty ? ` · 草稿 r${contentVersions.state.draft_revision}` : ''}
@@ -467,7 +457,7 @@ export default function DeckEditorModal({
         {(mutationError || contentVersions.error) && (
           <div className="deck-editor__feedback" role="alert">{mutationError || contentVersions.error}</div>
         )}
-      </section>
+      </DeckManagerDialog>
       {contentVersions.preview && (
         <DeckVersionSubmitDialog
           deckName={deck.name || t('deck.labels.typeName')}
@@ -497,6 +487,6 @@ export default function DeckEditorModal({
           submitting={contentVersions.submitting || committing}
         />
       )}
-    </div>
+    </>
   );
 }

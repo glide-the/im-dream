@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Cover deferred original-content requests after filter and account changes.
 // [Sync] 2026-12-18: record-specific unknown state survives other writes, filtering and translation changes.
 // [Input] Actual Settings presenters, shared hook/API, synthetic HTTP and installed Chrome.
 // [Output] Menu/dialog, revocation/recovery, theme/locale/responsive and native-boundary evidence.
@@ -109,6 +110,7 @@ test('copy/view recheck status and clipboard failure exposes the complete addres
 test('English labels and source navigation remain available in settings',async({page})=>{
   await openList(page);await page.getByRole('button',{name:'English',exact:true}).click();await page.getByRole('button',{name:'Actions for '+title}).click();await expect(page.getByRole('menuitem')).toHaveText(['Copy link','View','Settings']);await page.getByRole('menuitem',{name:'Settings',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Share settings'});await expect(dialog.getByText('General access')).toBeVisible();await dialog.getByRole('button',{name:'View original'}).click();await expect(dialog).toHaveCount(0);expect((await facts(page)).sources).toEqual([first]);
+  expect((await facts(page)).sourceStates).toEqual([true]);
 });
 
 test('revocation retries the same request and moves only the selected record after confirmation',async({page})=>{
@@ -191,3 +193,38 @@ test('switching owners clears an unresolved revoke and keeps account views separ
   await expect(page.getByText(/结果待确认/)).toHaveCount(0);
   expect(state.writes).toHaveLength(1);
 });
+
+for (const native of [false, true]) {
+  for (const change of ['filter', 'account'] as const) {
+    test(`${native ? 'native boundary' : 'web'} retires original navigation after a ${change} change`, async ({page}) => {
+      await openList(page, native);
+      await page.evaluate(() => {
+        (window as unknown as {externalLinksFixture: ExternalLinksFixture}).externalLinksFixture.holdSource = true;
+      });
+      if (native) {
+        await more(page).click();
+        await page.getByRole('button', {name:'设置', exact:true}).click();
+      } else {
+        await openSettings(page);
+      }
+      await page.getByRole('button', {name:'查看原内容', exact:true}).click();
+      await expect.poll(async () => (await facts(page)).sources).toEqual([first]);
+      const state = scenarios.get(page)!;
+      if (change === 'account') {
+        state.owner = '84';
+        state.records = [];
+        await page.evaluate(() => window.dispatchEvent(new Event('fixture:replace-account')));
+        await expect(page.getByRole('button', {name:/AI对话/})).toBeVisible();
+      } else {
+        await page.getByRole('button', {name:'已失效', exact:true}).click();
+        await expect(more(page)).toHaveCount(0);
+        await page.getByRole('button', {name:'有效', exact:true}).click();
+        await expect(more(page)).toBeVisible();
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('fixture:release-source')));
+      await expect.poll(async () => (await facts(page)).sourceStates).toEqual([false]);
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(state.writes).toEqual([]);
+    });
+  }
+}

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Bind jumps to a ready editor, original owner, note content and latest visible request.
 // [Sync] 2026-11-01: include shared More theme mode and follow existing subscription copy/navigation owners.
 // [Input] Story Workspace sidebar, router, App Decks projection and subscription page sources.
 // [Output] Node seam for the three-entry primary navigation, accessible More
@@ -194,15 +195,22 @@ test('completed Editor writes open their exact note through canonical Writing', 
   expect(EDITOR_WRITE).toContain('{ detail: jumpTarget }');
   expect(APP).toContain("window.addEventListener('editor:jump-to-cell', handler)");
   expect(APP).toContain('STORY_WORKSPACE_PATHS.writing');
-  expect(APP).toContain('await ensureSessionPersistedForAgent()');
+  expect(APP).toContain('await ensureSessionPersistedForAgent(originalId)');
+  expect(APP).toContain('setPendingJump({target, sequence, owner: account})');
+  expect(APP).toContain('!pendingJump || !writingVisible || selectedStateLoading || pendingJump.owner !== account');
+  expect(APP).toContain('jumpToCellSequenceRef.current === sequence && stillCurrent()');
   expect(APP).toContain('await getSession(target.editorSessionId)');
   expect(APP).toContain('sessionId: target.editorSessionId');
-  expect(APP).toContain('activateEditorJumpTarget(target).then((isReady)');
+  expect(APP).toContain('void activateEditorJumpTarget()');
+  expect(APP).toContain('!current() || !unchanged() || session.id !== target.editorSessionId');
+  expect(SESSION_LIFECYCLE).toContain('sessionToLoad && loadedSessionId && untouched()');
   expect(SESSION_LIFECYCLE).toContain("loadState(normalizedState, { source: 'remote' })");
   expect(SESSION_LIFECYCLE).toContain('ensuredSessionForDayRef.current = getTodayKeyInTimezone(');
-  expect(APP).toContain('setJumpToCellRequestNonce((value) => value + 1)');
+  expect(APP).toContain('textareaRefs.current.get(target.cellId)');
+  expect(APP).toContain('textarea?.isConnected');
   expect(APP).toContain('setWritingRouteActive(true)');
-  expect(APP).toContain('[jumpToCellRequestNonce, writingRouteActive]');
+  expect(APP).toContain('window.clearTimeout(timer)');
+  expect(APP).toContain('engine.getState().id !== destination || getEditorStatePersistenceSignature(engine.getState()) !== content');
   expect(APP).not.toContain('storyWorkspaceLegacyView');
   expect(APP).not.toContain('setCurrentView');
   expect(APP).not.toContain("import TopNavBar from './components/TopNavBar'");

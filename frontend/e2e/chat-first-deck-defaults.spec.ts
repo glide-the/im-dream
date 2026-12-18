@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Exercise modal focus, return controls, and late related-page and deletion responses through Work.
 // [Sync] 2026-12-18: cover form-to-Bearer handoff, Agent tools, keyboard history, runtime conflicts and pending refresh.
 // [Sync] 2026-12-18: check preview-only Escape, focus return and locked confirmation during the original v1 commit.
 // [Sync] 2026-12-18: Assert the Deck source return, keyboard-only Work activation and original Dream preview route.
@@ -29,6 +30,7 @@ import { expect, test, type Request } from '@playwright/test';
 import { installWebSession, expectWebSession } from './fixtures/webSession';
 import { composerModels } from './fixtures/chatComposerApi';
 import { STORAGE_KEYS } from '../app/_dream/constants/storageKeys';
+import { DECK_RELATED_THREADS_PAGE_SIZE } from '../app/_dream/constants/deck';
 import { installFixtures } from './fixtures/calendarHarness';
 
 const WEB_BASE = process.env.E2E_WEB_BASE ?? 'http://127.0.0.1:5173';
@@ -48,6 +50,8 @@ Business impact brief (provider-free technical lane, frozen before execution):
 | Deck launch | stable-order enabled projection, fourteen-item cap, trailing Settings action |
 | Settings / Work | one Settings category; Deck/resource/plugin tabs; search/filter/refresh/pagination and enable controls |
 | Default user Deck + five screenplay roles | missing ref repaired to drama-forge 1.0.1 |
+| Preview -> editor -> Work | dialog focus stays local and returns to preview, row, menu or create control |
+| Work related conversations | delayed pages and failed deletions cannot overwrite the next dialog or unlock deletion |
 | Newly created Deck | original default Deck is written first, then its edit popup opens |
 | Historical Chat | covered by chat-dream-agent-refactor; top context only, no locked selector |
 | Deck revision/snapshot/workspace upgrade | capability missing; no vN or success UI may appear |
@@ -360,6 +364,10 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   let failNextDeckRead = false;
   let failNextDeckUpdate = false;
   let failNextRelatedThreadRead = false;
+  let holdRelatedPage: Promise<void> | undefined;
+  let mismatchNextRelatedPage = false;
+  let holdRejectedDelete: Promise<void> | undefined;
+  const rejectedThreadDeletes: string[] = [];
   let relatedThreads = [
     {
       id: 'thread-screenplay-one',
@@ -470,6 +478,26 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
       return;
     }
     if (pathname === '/api/claude-agent/threads' && request.method() === 'GET') {
+      if (mismatchNextRelatedPage && url.searchParams.get('deck_id') === 'managed-deck-2') {
+        mismatchNextRelatedPage = false;
+        await route.fulfill({ json: { threads: relatedThreads } });
+        return;
+      }
+      if (url.searchParams.get('deck_id') === screenplayDeck.id && holdRelatedPage) {
+        const offset = Number(url.searchParams.get('offset'));
+        if (offset === 0) {
+          const threads = Array.from({length: DECK_RELATED_THREADS_PAGE_SIZE}, (_, index) => ({
+            ...relatedThreads[0], id: `older-screenplay-${index}`, title: `Earlier discussion ${index}`,
+          }));
+          await route.fulfill({ json: { threads } });
+          return;
+        }
+        const pending = holdRelatedPage;
+        holdRelatedPage = undefined;
+        await pending;
+        await route.fulfill({ json: { threads: relatedThreads } });
+        return;
+      }
       if (url.searchParams.has('deck_id') && failNextRelatedThreadRead) {
         failNextRelatedThreadRead = false;
         expectedHttpFailures.set(503, (expectedHttpFailures.get(503) ?? 0) + 1);
@@ -488,6 +516,15 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     }
     if (pathname.startsWith('/api/claude-agent/threads/') && request.method() === 'DELETE') {
       const threadId = decodeURIComponent(pathname.split('/').at(-1) ?? '');
+      if (holdRejectedDelete) {
+        const pending = holdRejectedDelete;
+        holdRejectedDelete = undefined;
+        rejectedThreadDeletes.push(threadId);
+        await pending;
+        expectedHttpFailures.set(503, (expectedHttpFailures.get(503) ?? 0) + 1);
+        await route.fulfill({ status: 503, json: { detail: 'Previous deletion failed' } });
+        return;
+      }
       relatedThreadDeletes.push(threadId);
       relatedThreads = relatedThreads.filter((thread) => thread.id !== threadId);
       await route.fulfill({ json: { ok: true } });
@@ -1081,6 +1118,20 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await expect(screenplayLaunchCard).toHaveAccessibleName(`Open ${screenplayDeck.name}`);
   await screenplayLaunchCard.click();
   const screenplayPreview = page.locator(`[data-deck-preview-id="${screenplayDeck.id}"]`);
+  const previewEdit = screenplayPreview.locator('.deck-manager-preview__actions .deck-manager-icon-action');
+  await previewEdit.click();
+  const previewEditor = page.locator('dialog.deck-editor:modal');
+  await expect(previewEditor.locator('#deck-editor-title')).toBeFocused();
+  await expect(previewEditor.getByText(/内容版本 v2/)).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  expect(await previewEditor.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(previewEditor.getByRole('button', { name: '版本记录', exact: true })).toBeFocused();
+  await previewEdit.evaluate(button => button.focus());
+  expect(await previewEditor.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(previewEditor).toHaveCount(0);
+  await expect(previewEdit).toBeFocused();
   const screenplayExample = screenplayPreview.locator('.deck-manager-preview__example').first();
   await expect(screenplayExample).toContainText('编剧负责剧本创作。');
   await screenplayExample.click();
@@ -1183,6 +1234,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   const submitAction = chineseEditor.getByRole('button', { name: /^提交 v\d+$/ });
   const closeAction = chineseEditor.getByRole('button', { name: '关闭', exact: true });
   await expect(editorTitle).toHaveText('剧本创作团队');
+  await expect(editorTitle).toBeFocused();
   for (const item of [editorTitle, historyAction, submitAction, closeAction]) {
     await expect(item).toBeInViewport({ ratio: 1 });
     expect(await item.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
@@ -1208,6 +1260,7 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
   )).toBe(true);
   await closeAction.click();
+  await expect(chineseDeckList.locator('[data-deck-card-id="screenplay-default-user-deck"] .deck-manager-list__identity')).toBeFocused();
   await expect(page.getByRole('tab', { name: "卡片结构", exact: true })).toBeVisible();
   expect(await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
@@ -1327,11 +1380,68 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   });
   await page.setViewportSize({ width: 1200, height: 760 });
 
-  await screenplayCreatorRow.getByRole('button', {
+  const screenplayActions = screenplayCreatorRow.getByRole('button', {
     name: /More actions for 剧本创作团队|剧本创作团队 的更多操作/,
-  }).click();
-  await page.getByRole('menuitem', { name: /Related conversations|相关对话/ }).click();
+  });
+  const otherActions = page.locator('[data-deck-card-id="managed-deck-2"] button[aria-haspopup="menu"]');
+  const relatedMenuItem = page.getByRole('menuitem', { name: /Related conversations|相关对话/ });
   const relatedDialog = page.getByRole('dialog', { name: /Related conversations|相关对话/ });
+  await screenplayActions.click();
+  await page.keyboard.press('Escape');
+  await expect(screenplayActions).toBeFocused();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  let releaseRelatedPage!: () => void;
+  holdRelatedPage = new Promise<void>(resolve => { releaseRelatedPage = resolve; });
+  const latePage = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/claude-agent/threads' && url.searchParams.get('deck_id') === screenplayDeck.id
+      && url.searchParams.get('offset') === String(DECK_RELATED_THREADS_PAGE_SIZE);
+  });
+  try {
+    await screenplayActions.click();
+    await relatedMenuItem.click();
+    await expect(relatedDialog.locator('#deck-related-conversations-title')).toBeFocused();
+    await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(DECK_RELATED_THREADS_PAGE_SIZE);
+    await relatedDialog.getByRole('button', {name: /Load more|加载更多/}).click();
+    await expect.poll(() => Boolean(holdRelatedPage)).toBe(false);
+    await expect(relatedDialog.locator('.deck-manager-related-dialog__delete-deck')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(screenplayActions).toBeFocused();
+    await otherActions.click();
+    await relatedMenuItem.click();
+    await expect(relatedDialog.getByText(/No related conversations|没有相关对话/)).toBeVisible();
+  } finally {
+    releaseRelatedPage();
+  }
+  await (await latePage).finished();
+  const flushPaint = () => page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await flushPaint();
+  await expect(relatedDialog.getByText('管理 Deck 2', {exact:true})).toBeVisible();
+  await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(0);
+  await expect(relatedDialog.locator('.deck-manager-related-dialog__delete-deck')).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(otherActions).toBeFocused();
+
+  mismatchNextRelatedPage = true;
+  await otherActions.click();
+  await relatedMenuItem.click();
+  await expect(relatedDialog.getByRole('alert')).toContainText('Related conversations could not be loaded.');
+  await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(0);
+  await expect(relatedDialog.locator('.deck-manager-related-dialog__delete-deck')).toBeDisabled();
+  await relatedDialog.getByRole('button', {name:'Retry', exact:true}).click();
+  await expect(relatedDialog.getByText('No related conversations', {exact:true})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(otherActions).toBeFocused();
+
+  await screenplayActions.click();
+  await relatedMenuItem.click();
+  await expect(relatedDialog.locator('#deck-related-conversations-title')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(relatedDialog.locator('.deck-manager-related-dialog__footer .deck-manager-secondary-action')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(relatedDialog.locator('.deck-manager-details-dialog__close')).toBeFocused();
   await expect(relatedDialog).toBeVisible();
   await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(2);
   await expect(relatedDialog.getByText('雨夜开场讨论', { exact: true })).toBeVisible();
@@ -1349,6 +1459,11 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     path: 'output/playwright/story-workspace-chat-first/deck-related-conversations-narrow.png',
     fullPage: true,
   });
+  await page.setViewportSize({ width: 320, height: 320 });
+  const shortClose = relatedDialog.locator('.deck-manager-related-dialog__footer .deck-manager-secondary-action');
+  await shortClose.focus();
+  await expect(shortClose).toBeInViewport();
+  expect(await relatedDialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.setViewportSize({ width: 1200, height: 760 });
 
   const firstRelatedDelete = relatedDialog.getByRole('button', {
@@ -1358,6 +1473,30 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await firstRelatedDelete.click();
   await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(2);
   expect(relatedThreadDeletes).toEqual([]);
+  let releaseRejectedDelete!: () => void;
+  holdRejectedDelete = new Promise<void>(resolve => { releaseRejectedDelete = resolve; });
+  const lateDelete = page.waitForResponse(response => response.request().method() === 'DELETE'
+    && new URL(response.url()).pathname === '/api/claude-agent/threads/thread-screenplay-one');
+  try {
+    page.once('dialog', (dialog) => dialog.accept());
+    await firstRelatedDelete.click();
+    await expect.poll(() => rejectedThreadDeletes).toEqual(['thread-screenplay-one']);
+    await expect(firstRelatedDelete).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(screenplayActions).toBeFocused();
+    await screenplayActions.click();
+    await relatedMenuItem.click();
+    await expect(firstRelatedDelete).toBeEnabled();
+  } finally {
+    releaseRejectedDelete();
+  }
+  const rejectedResponse = await lateDelete;
+  expect(rejectedResponse.status()).toBe(503);
+  await rejectedResponse.finished();
+  await flushPaint();
+  await expect(relatedDialog.getByRole('alert')).toHaveCount(0);
+  await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(2);
+  await expect(relatedDialog.locator('.deck-manager-related-dialog__delete-deck')).toBeDisabled();
   page.once('dialog', (dialog) => dialog.accept());
   await firstRelatedDelete.click();
   await expect(relatedDialog.locator('.deck-manager-related-list__item')).toHaveCount(1);
@@ -1463,8 +1602,17 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   expect(defaultReconcileCalls).toBeGreaterThanOrEqual(1);
   expect(screenplaySelectedInstallationIds).toEqual([dramaInstallation.id]);
   await detailsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(screenplayCreatorRow.locator('.deck-manager-list__identity')).toBeFocused();
+  await screenplayActions.click();
+  await page.getByRole('menuitem', {name: 'Edit', exact: true}).click();
+  await expect(detailsDialog.locator('#deck-editor-title')).toBeFocused();
+  await expect(detailsDialog.getByText(/内容版本 v2/)).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(detailsDialog).toHaveCount(0);
+  await expect(screenplayActions).toBeFocused();
 
-  await page.getByRole('button', { name: /^Create$|^创建$/ }).click();
+  const workCreateTrigger = page.getByRole('button', { name: /^Create$|^创建$/ });
+  await workCreateTrigger.click();
   const createMenu = page.getByRole('menu');
   await expect(createMenu).toBeVisible();
   await expect(createMenu.getByText(/Deck Market|Deck 市场/)).toHaveCount(0);
@@ -1475,10 +1623,18 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
   await createMenu.getByRole('menuitem', { name: /Create Kastention|创建卡片结构/ }).click();
   const createDialog = page.locator('.deck-editor');
   await expect(createDialog).toBeVisible();
+  await expect(createDialog.locator('#deck-editor-title')).toBeFocused();
   await expect.poll(() => createWrites.length).toBe(1);
   await expect(createDialog.getByLabel("Kastention name")).toHaveValue(/New Kastention|新建卡片结构/);
   await expect(createDialog.getByRole('button', { name: '版本记录' })).toBeVisible();
   await expect(createDialog.getByText(/内容版本未提交/)).toBeVisible();
+  const initialCreatedName = await createDialog.getByLabel('Kastention name').inputValue();
+  await page.keyboard.press('Escape');
+  await expect(workCreateTrigger).toBeFocused();
+  await creatorSearch.fill(initialCreatedName);
+  await page.locator(`[data-deck-card-id="${createdDeck.id}"] .deck-manager-list__identity`).click();
+  await expect(createDialog.getByLabel('Kastention name')).toHaveValue(initialCreatedName);
+  expect(createWrites).toHaveLength(1);
   await createDialog.getByLabel("Kastention name").fill('雨夜剧作团队');
   await createDialog.getByLabel("Kastention name").press('Tab');
   await expect.poll(() => deckWrites.some(
@@ -1732,7 +1888,9 @@ test('login → Deck list → create → Agent/Prompt/plugin maintenance → Cha
     `Replacement GET ${cancelled.path}`,
   ).toBe(true);
   await expect.poll(() => diagnostics).toEqual([]);
-  expect(expectedHttpFailureDiagnostics).toHaveLength(6);
+  // Six existing HTTP failures plus the one delayed rejection from the closed dialog.
+  expect(rejectedThreadDeletes).toEqual(['thread-screenplay-one']);
+  expect(expectedHttpFailureDiagnostics).toHaveLength(6 + rejectedThreadDeletes.length);
   expect(screenplayConflicts).toHaveLength(2);
   expect(expectedHttpFailures.get(503)).toBe(0);
   expect(expectedHttpFailures.get(409)).toBe(0);

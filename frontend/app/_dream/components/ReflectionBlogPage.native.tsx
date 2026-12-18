@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: keep detail controls and a scrollable body at every stop, with one evidence passage and named confidence.
 // [Sync] 2026-12-18: show a light source-aware reader header and scroll long notices separately from the detail handle.
 // [Sync] 2026-11-01: handle-only drag shares bounded detail height and snap stops with narrow Web; content scrolling stays independent.
 // [Input] Original saved report, frozen sources, account timezone and shared report selection.
@@ -7,8 +8,8 @@
 // [Sync] 2026-11-01: open report links through the shared system-browser action with the original error feedback.
 // [Sync] 2026-11-03: allocate list/detail from the same measured reading height; keep fixed controls outside the flexible body scroller.
 // [Sync] 2026-11-03: expose the existing body scroller identifier for native frame and content-reachability acceptance.
-import {useMemo,useRef,useState} from 'react';
-import {PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,useWindowDimensions,View} from 'react-native';
 import {openExternalLink} from '../../../src/platform/externalLinks.native';
 import {useTranslation} from 'react-i18next';
 import useInkColors from '../../../src/components/useInkColors.native';
@@ -28,17 +29,36 @@ export default function ReflectionBlogPage({report,timezone,initialSection,onBac
   const selected=r.selectedItem;
   const sheet=useReflectionDetailSheet(),readingHeight=useRef(0),[measuredHeight,setMeasuredHeight]=useState(0);
   const fixedSplit=Boolean(selected)&&measuredHeight>0,detailHeight=measuredHeight*sheet.fraction,listHeight=measuredHeight-detailHeight;
+  const reader=useRef<ScrollView>(null);
+  const {fontScale}=useWindowDimensions();
+  const [viewport,setViewport]=useState(0),[readingTop,setReadingTop]=useState(0);
+  const [headerHeight,setHeaderHeight]=useState(minTarget+2*s.header.paddingVertical);
+  const [playerHeight,setPlayerHeight]=useState(minTarget+2*s.player.padding);
+  const [resizing,setResizing]=useState(false);
+  // The smallest stop must still leave room for a line of text and a scroll gesture.
+  const minBody=Math.max(minTarget,Math.ceil(s.body.lineHeight*fontScale)+s.list.padding);
+  const minReadingHeight=selected
+    ? Math.ceil((minTarget+headerHeight+playerHeight+minBody+StyleSheet.hairlineWidth)*100/sheet.minPercent)
+    : 2*minTarget;
+  useEffect(()=>{
+    if(!fixedSplit||!viewport)return;
+    // Reveal the split in a short viewport without changing the inner reading offset.
+    const y=Math.min(readingTop+listHeight,Math.max(0,readingTop+measuredHeight-viewport));
+    reader.current?.scrollTo({y,animated:false});
+  },[fixedSplit,readingTop,measuredHeight,listHeight,viewport]);
   const {begin,move,finish}=sheet;
   const pan=useMemo(()=>PanResponder.create({
     onStartShouldSetPanResponder:()=>true,
-    onPanResponderGrant:event=>begin(event.nativeEvent.pageY,readingHeight.current),
+    onPanResponderGrant:event=>{setResizing(true);begin(event.nativeEvent.pageY,readingHeight.current);},
     onPanResponderMove:(_event,gesture)=>move(gesture.moveY),
-    onPanResponderRelease:()=>finish(),
-    onPanResponderTerminate:()=>finish(true),
+    onPanResponderRelease:()=>{setResizing(false);finish();},
+    onPanResponderTerminate:()=>{setResizing(false);finish(true);},
     onPanResponderTerminationRequest:()=>true,
   }),[begin,move,finish]);
   const open=async(url:string)=>{setLinkError(false);try{if(!url.startsWith('https://'))throw Error('REFLECTION_LINK_INVALID');await openLink(url);}catch{setLinkError(true);}};
-  return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]} accessibilityLabel={t('analysis.history.report')}>
+  return <ScrollView ref={reader} scrollEnabled={!fixedSplit||!resizing} testID="reflection-reader" style={[s.fill,{backgroundColor:c['color-bg-app']}]}
+    contentContainerStyle={{flexGrow:1}} onLayout={event=>setViewport(event.nativeEvent.layout.height)}
+    accessibilityLabel={t('analysis.history.report')}>
     <View style={[s.header,{borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
       <Pressable accessibilityRole="button" style={s.back} onPress={onBack}>
         <Text style={text}>← {backLabel??t('analysis.pastReflections')}</Text>
@@ -46,7 +66,7 @@ export default function ReflectionBlogPage({report,timezone,initialSection,onBac
       <Text accessibilityRole="header" accessibilityLabel={`${t('analysis.history.report')} · ${fullDate}`}
         style={[text,{flex:1,fontWeight:'600',fontSize:16}]}>{t('analysis.history.report')} · {shortDate}</Text>
     </View>
-    <ScrollView style={{flexGrow:0,maxHeight:'30%'}} contentContainerStyle={{paddingTop:8}}>
+    <ScrollView nestedScrollEnabled style={{flexGrow:0,flexShrink:0,maxHeight:viewport*0.3}} contentContainerStyle={{paddingTop:8}}>
     {saveError?<View style={s.notice}><Text accessibilityRole="alert" style={{color:c['color-state-error']}}>{saveError}</Text>{onRetrySave?<Pressable accessibilityRole="button" disabled={saving} style={button} onPress={onRetrySave}><Text style={text}>{zh?'重试保存':'Retry save'}</Text></Pressable>:null}</View>:null}
     {!!report.failedSections?.length?<Text accessibilityLiveRegion="polite" style={[s.notice,{color:c['color-state-error']}]}>{zh?'部分章节未完成：':'Some sections did not complete: '}{report.failedSections.map(section=>t(`analysis.papers.${section}.title`)).join('、')}.</Text>:null}
     <View style={s.sources} accessibilityLabel={zh?'本次分析来源':'Analysis sources'}>
@@ -61,27 +81,39 @@ export default function ReflectionBlogPage({report,timezone,initialSection,onBac
       <View style={{flex:1,gap:8}}><Text style={[s.heading,text]}>{fullDate}</Text><Text style={muted}>{t('analysis.statsLabels.daysCount',{count:report.stats.days||0})} · {t('analysis.statsLabels.entriesCount',{count:report.stats.entries||0})} · {t('analysis.statsLabels.wordsCount',{value:(report.stats.words||0).toLocaleString()})}</Text></View></View>
     </ScrollView>
     <View accessibilityRole="tablist" style={s.tabs}>{r.blogSections.map(section=><Pressable key={section.key} accessibilityRole="tab" accessibilityLabel={t(`analysis.papers.${section.key}.title`)} accessibilityState={{selected:r.activeSection===section.key}} onPress={()=>r.handleSectionChange(section.key)} style={[s.tab,{borderBottomColor:r.activeSection===section.key?c['color-text-primary']:'transparent'}]}><Text style={text}>{section.icon} {t(`analysis.papers.${section.key}.title`)} ({section.items.length})</Text></Pressable>)}</View>
-    <View style={s.fill} onLayout={event=>{const height=event.nativeEvent.layout.height;readingHeight.current=height;setMeasuredHeight(height);}}>
-    <ScrollView style={[s.fill,fixedSplit?[s.fixedHeight,{height:listHeight,flexBasis:listHeight}]:null]} contentContainerStyle={s.list}>
+    <View style={{flexGrow:1,flexShrink:0,flexBasis:0,minHeight:minReadingHeight}} onLayout={event=>{
+      const {height,y}=event.nativeEvent.layout;
+      readingHeight.current=height;
+      setMeasuredHeight(height);
+      setReadingTop(y);
+    }}>
+    <ScrollView nestedScrollEnabled style={[s.fill,fixedSplit?[s.fixedHeight,{height:listHeight,flexBasis:listHeight}]:null]} contentContainerStyle={s.list}>
       {r.activeItems.map((item,index)=><Pressable key={index} accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{selected:r.selectedItemIdx===index}} onPress={()=>r.setSelectedItemIdx(r.selectedItemIdx===index?null:index)} style={[s.result,{borderColor:c['color-border-paper'],backgroundColor:r.selectedItemIdx===index?c['color-bg-hover']:c['color-bg-paper']}]}>
         <Text style={muted}>{String(index+1).padStart(2,'0')}</Text><Text style={[s.heading,text,{flex:1}]}>{item.title}</Text><Text style={muted}>›</Text>
       </Pressable>)}
     </ScrollView>
     {selected?<View testID="reflection-detail" style={[s.fill,fixedSplit?[s.fixedHeight,{height:detailHeight,flexBasis:detailHeight}]:null,{borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:c['color-border-paper']}]}>
-      <View {...pan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={t('analysis.detailResize.label')} accessibilityHint={t('analysis.detailResize.hint')} aria-valuemin={sheet.minPercent} aria-valuemax={sheet.maxPercent} aria-valuenow={Math.round(sheet.fraction*100)} accessibilityActions={[{name:'increment'},{name:'decrement'}]} onAccessibilityAction={event=>sheet.adjust(event.nativeEvent.actionName==='increment'?'up':'down')} style={{minHeight:44,flexShrink:0,alignItems:'center',justifyContent:'center'}}>
+      <View {...pan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={t('analysis.detailResize.label')} accessibilityHint={t('analysis.detailResize.hint')} aria-valuemin={sheet.minPercent} aria-valuemax={sheet.maxPercent} aria-valuenow={Math.round(sheet.fraction*100)} accessibilityActions={[{name:'increment'},{name:'decrement'}]} onAccessibilityAction={event=>sheet.adjust(event.nativeEvent.actionName==='increment'?'up':'down')} style={{minHeight:minTarget,flexShrink:0,alignItems:'center',justifyContent:'center'}}>
         <View style={{width:36,height:4,borderRadius:2,backgroundColor:c['color-text-muted']}}/>
       </View>
-      <View style={s.header}><Text style={[muted,{flex:1}]}>{t(`analysis.papers.${r.activeSection}.title`)} · {r.selectedItemIdx!+1} / {r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} style={button} onPress={()=>r.setSelectedItemIdx(null)}><Text style={text}>×</Text></Pressable></View>
-      <ScrollView testID="reflection-detail-body" style={s.fill} contentContainerStyle={s.list} accessibilityLabel={selected.title}><Text style={[s.heading,text]}>{selected.title}</Text><Text selectable style={[s.body,{color:c['color-text-body']}]}>{r.activeSectionObj?.kind==='trait'?selected.evidence:selected.description}</Text>
-        {r.activeSectionObj?.kind==='trait'?<><View accessibilityLabel={`Confidence ${selected.confidence}`} style={s.row}>{[1,2,3,4,5].map(index=><View key={index} style={{height:3,flex:1,backgroundColor:index<=r.cfill(selected.confidence)?c['color-text-muted']:c['color-border-paper'],opacity:index<=r.cfill(selected.confidence)?0.8:0.4}}/>)}</View><Text selectable style={muted}>{selected.evidence}</Text></>:<Text style={muted}>Confidence · {selected.confidence}</Text>}
-        <View style={[s.related,{borderColor:c['color-border-paper']}]}><Text style={muted}>Related Notes</Text><Text style={[muted,{fontStyle:'italic'}]}>Related notes coming soon</Text></View>
+      <View style={s.header} onLayout={event=>setHeaderHeight(event.nativeEvent.layout.height)}><Text style={[muted,{flex:1}]}>{t(`analysis.papers.${r.activeSection}.title`)} · {r.selectedItemIdx!+1} / {r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} style={button} onPress={()=>r.setSelectedItemIdx(null)}><Text style={text}>×</Text></Pressable></View>
+      <ScrollView key={`${r.activeSection}-${selected.id??r.selectedItemIdx}`} nestedScrollEnabled testID="reflection-detail-body" style={s.fill} contentContainerStyle={s.list} accessibilityLabel={selected.title}><Text style={[s.heading,text]}>{selected.title}</Text><Text selectable style={[s.body,{color:c['color-text-body']}]}>{r.activeSectionObj?.kind==='trait'?selected.evidence:selected.description}</Text>
+        {r.activeSectionObj?.kind==='trait'?<View aria-hidden style={s.row}>
+          {[1,2,3,4,5].map(index=><View key={index} style={{height:3,flex:1,backgroundColor:index<=r.cfill(selected.confidence)?c['color-text-muted']:c['color-border-paper']}}/>)}
+        </View>:null}
+        {selected.confidence?<Text style={{color:c['color-text-secondary']}}>{t(`analysis.confidence.${selected.confidence}`)}</Text>:null}
+        <View style={[s.related,{borderColor:c['color-border-paper']}]}>
+          <Text accessibilityRole="header" style={{color:c['color-text-secondary'],fontWeight:'600'}}>{t('analysis.relatedNotes.title')}</Text>
+          <Text style={{color:c['color-text-secondary']}}>{t('analysis.relatedNotes.placeholder')}</Text>
+        </View>
       </ScrollView>
-      <View style={[s.player,{backgroundColor:c['color-bg-paper'],borderTopColor:c['color-border-paper']}]}><Text numberOfLines={1} style={[text,{flex:1,fontFamily:serif}]}>{selected.title}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'上一条':'Previous result'} disabled={r.selectedItemIdx===0} onPress={r.goToPrev} style={[button,{opacity:r.selectedItemIdx===0?0.4:1}]}><Text style={text}>◀</Text></Pressable><Text style={muted}>{r.selectedItemIdx!+1}/{r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'下一条':'Next result'} disabled={r.selectedItemIdx===r.activeItems.length-1} onPress={r.goToNext} style={[button,{opacity:r.selectedItemIdx===r.activeItems.length-1?0.4:1}]}><Text style={text}>▶</Text></Pressable></View>
+      <View onLayout={event=>setPlayerHeight(event.nativeEvent.layout.height)} style={[s.player,{backgroundColor:c['color-bg-paper'],borderTopColor:c['color-border-paper']}]}><Text numberOfLines={1} style={[text,{flex:1,fontFamily:serif}]}>{selected.title}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'上一条':'Previous result'} disabled={r.selectedItemIdx===0} onPress={r.goToPrev} style={[button,{opacity:r.selectedItemIdx===0?0.4:1}]}><Text style={text}>◀</Text></Pressable><Text style={[muted,{flexShrink:1,textAlign:'center'}]}>{r.selectedItemIdx!+1}/{r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'下一条':'Next result'} disabled={r.selectedItemIdx===r.activeItems.length-1} onPress={r.goToNext} style={[button,{opacity:r.selectedItemIdx===r.activeItems.length-1?0.4:1}]}><Text style={text}>▶</Text></Pressable></View>
     </View>:null}
     </View>
-  </View>;
+  </ScrollView>;
 }
+const minTarget=44;
 const serif=Platform.OS==='ios'?'Georgia':'serif';
 const s=StyleSheet.create({
   back:{minHeight:44,minWidth:44,maxWidth:'45%',justifyContent:'center'},
-  sourceAction:{minHeight:44,paddingVertical:8,justifyContent:'center'},fill:{flex:1,minHeight:0},fixedHeight:{flex:0,flexGrow:0,flexShrink:0},header:{flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:16,paddingVertical:8,flexShrink:0},notice:{padding:12,gap:8},sources:{paddingHorizontal:16,paddingBottom:10,gap:6,flexShrink:0},cover:{padding:16,gap:16,flexDirection:'row',alignItems:'center',borderBottomWidth:StyleSheet.hairlineWidth},date:{width:76,borderRadius:12,alignItems:'center',padding:10,gap:3},heading:{fontFamily:serif,fontStyle:'italic',fontSize:18},tabs:{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12},tab:{minHeight:44,padding:10,borderBottomWidth:2},list:{padding:16,gap:12,paddingBottom:24},result:{padding:14,gap:12,flexDirection:'row',alignItems:'center',borderWidth:StyleSheet.hairlineWidth,borderRadius:10},body:{fontSize:14,lineHeight:25},row:{flexDirection:'row',gap:4},related:{paddingTop:14,gap:8,borderTopWidth:StyleSheet.hairlineWidth},player:{flexDirection:'row',alignItems:'center',gap:8,padding:10,borderTopWidth:StyleSheet.hairlineWidth,flexShrink:0},button:{minHeight:44,minWidth:44,paddingHorizontal:10,paddingVertical:10,justifyContent:'center',alignItems:'center',borderRadius:22,borderWidth:StyleSheet.hairlineWidth}});
+  sourceAction:{minHeight:44,paddingVertical:8,justifyContent:'center'},fill:{flex:1,minHeight:0},fixedHeight:{flex:0,flexGrow:0,flexShrink:0},header:{flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:16,paddingVertical:8,flexShrink:0},notice:{padding:12,gap:8},sources:{paddingHorizontal:16,paddingBottom:10,gap:6,flexShrink:0},cover:{padding:16,gap:16,flexDirection:'row',alignItems:'center',borderBottomWidth:StyleSheet.hairlineWidth},date:{minWidth:76,maxWidth:'45%',borderRadius:12,alignItems:'center',padding:10,gap:3},heading:{fontFamily:serif,fontStyle:'italic',fontSize:18},tabs:{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:12,flexShrink:0},tab:{minHeight:44,maxWidth:'100%',padding:10,borderBottomWidth:2},list:{padding:16,gap:12,paddingBottom:24},result:{padding:14,gap:12,flexDirection:'row',alignItems:'center',borderWidth:StyleSheet.hairlineWidth,borderRadius:10},body:{fontSize:14,lineHeight:25},row:{flexDirection:'row',gap:4},related:{paddingTop:14,gap:8,borderTopWidth:StyleSheet.hairlineWidth},player:{flexDirection:'row',alignItems:'center',gap:8,padding:10,borderTopWidth:StyleSheet.hairlineWidth,flexShrink:0},button:{minHeight:minTarget,minWidth:minTarget,paddingHorizontal:10,paddingVertical:10,justifyContent:'center',alignItems:'center',borderRadius:22,borderWidth:StyleSheet.hairlineWidth}});

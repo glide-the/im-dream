@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Observe the source callback lifetime across asynchronous navigation.
 // [Input] Production Web/Native settings, AuthProvider and intercepted public API DTOs.
 // [Output] Visible link actions with theme/language/account controls and platform-operation receipts.
 // [Pos] Technical fixture; synthetic HTTP only. Project/Episode/Artifact/.dream/Run/Hook/PostgreSQL are out of scope.
@@ -11,14 +12,20 @@ import i18n from '../../app/_dream/i18n';
 import '../../app/_dream/index.css';
 await i18n.changeLanguage('zh');
 setThemeMode('dark');
-const facts = {copied: [] as string[], opened: [] as string[], sources: [] as string[], failCopy: false};
+const facts = {copied: [] as string[], opened: [] as string[], sources: [] as string[], sourceStates: [] as boolean[], holdSource: false, failCopy: false};
 export type ExternalLinksFixture = typeof facts;
 (window as unknown as {externalLinksFixture: ExternalLinksFixture}).externalLinksFixture = facts;
 Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (value: string) => {if (facts.failCopy) throw Error('fixture clipboard'); facts.copied.push(value);}}});
 function Settings() {
   const {user} = useAuth();
   if (!user) return null;
-  const source = async (share: {id: string}) => {facts.sources.push(share.id);};
+  const source = async (share: {id: string}, isCurrent: () => boolean) => {
+    facts.sources.push(share.id);
+    if (facts.holdSource) {
+      await new Promise<void>(resolve => window.addEventListener('fixture:release-source', () => resolve(), {once: true}));
+    }
+    facts.sourceStates.push(isCurrent());
+  };
   return new URLSearchParams(location.search).has('native')
     ? <NativeSettings ownerId={user.id} origin="https://public.example" active transport={fetch} onBack={() => {}} onSessionExpired={() => {}} onOpenSource={source}/>
     : <ExternalLinksSettings onOpenSource={source}/>;

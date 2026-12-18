@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: guard tool forwarding, Promise handoff, accepted Dream recovery and the shared request builder.
 // [Input] Chat source, Deck DTO, and shell fallback after Dream Agent unification.
 // [Output] Static regression coverage for the red-box tab replacement, two-state horizontal card list,
 //          whole-card run links, dispatch split, historical selector removal, same-Deck Agent switching,
@@ -15,6 +16,7 @@ const CHAT_CSS = readFileSync(new URL('../ChatView.css', import.meta.url), 'utf8
 const SHELL = readFileSync(new URL('../ChatShellError.tsx', import.meta.url), 'utf8');
 const DECK_CONTEXT = readFileSync(new URL('../PluginReceiptBadge.tsx', import.meta.url), 'utf8');
 const CHAT_PANEL = readFileSync(new URL('../ChatPanel.tsx', import.meta.url), 'utf8');
+const CHAT_REQUEST = readFileSync(new URL('../../../lib/claude-chat-request.ts', import.meta.url), 'utf8');
 const DECK_API = readFileSync(new URL('../../../api/voiceApi.ts', import.meta.url), 'utf8');
 
 test('Chat replaces only the connector peer tab with actor-scoped resumable Dreams', () => {
@@ -42,8 +44,12 @@ test('Chat trusts server Deck type and reuses the existing Dream launch hook', (
   expect(DECK_API).toContain("agent_type: 'chat' | 'dream'");
   expect(CHAT).toContain("selectedDeck?.agent_type !== 'dream'");
   expect(CHAT).toContain('await dreamLaunch.start(selectedDeck.id, selectedAgentId, message)');
-  expect(CHAT).toContain('openDreamRun(storyWorkspaceDreamRunPath(accepted.workflowRunId))');
-  expect(CHAT).toContain('await startThreadWithQueuedSend(message, uploadedFiles, toolChoice)');
+  expect(CHAT).toContain('const href = storyWorkspaceDreamRunPath(accepted.workflowRunId)');
+  expect(CHAT).toMatch(/openDreamRun\(href\);\s*\} catch \{\s*setAcceptedDreamFallback\(\{threadId: accepted.threadId, href\}\);/);
+  expect(CHAT).toContain('href={acceptedDreamFallback.href}');
+  expect(CHAT).toContain('await startThreadWithQueuedSend(message, uploadedFiles, toolChoice, tools)');
+  expect(CHAT).toContain('queuePromptForThread(id, message, uploadedFiles.map(toAttachment), toolChoice, tools)');
+  expect(CHAT).toMatch(/retainUntilAccepted\s+onSendMessage=\{startSelectedDeckInteraction\}/);
   expect(CHAT).toContain('readStoryWorkspaceDeckParam(query)');
   expect(CHAT).not.toContain('isDream=true');
 });
@@ -66,5 +72,8 @@ test('historical Chat hides the Deck selector and exposes same-Deck Agent switch
   expect(DECK_CONTEXT).toContain('aria-pressed={isCurrent}');
   expect(DECK_CONTEXT).toContain('onSelectAgent?.(voice.id)');
   expect(CHAT_PANEL).toContain('const requestContext = requestContextRef.current');
-  expect(CHAT_PANEL).toContain('voiceId: requestContext.voiceId');
+  expect(CHAT_PANEL).toMatch(/requestContextRef\.current\s*=\s*\{\s*deckId,\s*voiceId,/);
+  expect(CHAT_PANEL).toMatch(/buildClaudeChatRequest\(\{[^}]*context:\s*\{\.\.\.requestContext,/);
+  expect(CHAT_REQUEST).toContain('context.deckId?{deckId:context.deckId}:{}');
+  expect(CHAT_REQUEST).toContain('context.voiceId?{voiceId:context.voiceId}:{}');
 });

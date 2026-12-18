@@ -1,6 +1,8 @@
+/* [Sync] 2026-12-18: Show the localized related-notes placeholder without loading bars. */
 /* [Input] ReflectionBlogPage, PaperStack controls and existing semantic tokens. */
 /* [Output] Named keyboard controls with separate visual indicators and hit targets. */
 /* [Pos] Local Web report reader navigation. */
+/* [Sync] 2026-12-18: preserve room to read enlarged detail text and pair the five-step scale with text. */
 /* [Sync] 2026-12-18: Stack short-screen details in reading order and preserve both desktop scroll columns. */
 /* [Sync] 2026-12-18: contain long queues without shrinking the title or covering player actions. */
 .reflection-papers :focus-visible,
@@ -51,6 +53,9 @@
   padding-inline: 0;
   overflow-wrap: anywhere;
 }
+@media (max-height: 30rem) {
+  .reflection-reader--narrow .reflection-reader__header { position: static; }
+}
 .reflection-reader__context {
   flex: 0 0 auto;
   max-height: 25%;
@@ -68,6 +73,22 @@
 .reflection-reader--narrow .reflection-reader__body { min-height: 23rem; }
 .reflection-reader [data-reflection-section] { min-height: 2.75rem; }
 .reflection-reader [data-reflection-detail] { overflow-wrap: anywhere; }
+.reflection-detail__scale {
+  display: flex;
+  gap: .25rem;
+  margin-bottom: .5rem;
+}
+.reflection-detail__scale span {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-border-paper);
+}
+.reflection-detail__scale .is-filled { background: var(--color-text-muted); }
+.reflection-detail__confidence {
+  color: var(--color-text-secondary);
+  font: 500 .8125rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
 .reflection-detail__content {
   flex: 1;
   min-height: 0;
@@ -87,7 +108,16 @@
 .reflection-detail__notes {
   flex: 4;
   padding: 1.25rem 1.75rem;
+  color: var(--color-text-secondary);
+  font: 400 .8125rem/1.6 var(--font-family-ui);
+  overflow-wrap: anywhere;
 }
+.reflection-detail__notes h3 {
+  margin: 0 0 .5rem;
+  font: inherit;
+  font-weight: 600;
+}
+.reflection-detail__notes p { margin: 0; }
 .reflection-reader--narrow .reflection-detail__content {
   display: block;
   overflow-y: auto;

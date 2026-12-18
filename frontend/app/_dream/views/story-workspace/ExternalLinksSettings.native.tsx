@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-12-18: name each record menu and reserve empty states for confirmed reads.
 // [Sync] 2026-11-13: copy/view/settings overlay and shared-access controls match the Web management flow.
 // [Sync] 2026-11-12: format display labels and counts as single strings for the original native typography adapter.
@@ -10,9 +11,9 @@ import {useTranslation} from 'react-i18next';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {openExternalLink} from '../../../../src/platform/externalLinks.native';
-import {useExternalLinks} from '../../hooks/useExternalLinks';
+import {useExternalLinks, type OpenShareSource} from '../../hooks/useExternalLinks';
 import {externalShareUrl, ShareApiError, type ExternalShare, type ShareKind} from '../../api/externalShareApi';
-interface Props {ownerId: string; origin: string; active: boolean; transport: typeof fetch; onBack: () => void; onSessionExpired: () => void; onOpenSource?: (share: ExternalShare) => Promise<void>}
+interface Props {ownerId: string; origin: string; active: boolean; transport: typeof fetch; onBack: () => void; onSessionExpired: () => void; onOpenSource?: OpenShareSource}
 export default function ExternalLinksSettings({ownerId, origin, active, transport, onBack, onSessionExpired, onOpenSource}: Props) {
   const {t, i18n} = useTranslation(), c = useInkColors(), model = useExternalLinks(ownerId, active, transport, onSessionExpired);
   const [settings, setSettings] = useState<string | null>(null), [accessOpen, setAccessOpen] = useState(false), [info, setInfo] = useState(false);
@@ -85,7 +86,7 @@ export default function ExternalLinksSettings({ownerId, origin, active, transpor
               {model.error && model.pending[selected.id] !== 'unknown' ? <InkLabel accessibilityRole="alert" style={{color: c['color-state-error']}}>{model.error}</InkLabel> : null}
               {model.pending[selected.id] === 'unknown' ? button(t('externalShare.refresh'), () => void model.refreshShare(selected)) : null}
               <View style={[s.actions, {borderTopWidth: 1, borderColor: c['color-border-paper'], paddingTop: 12}]}>
-                {onOpenSource ? button(t('externalShare.source'), () => {setSettings(null); void onOpenSource(selected).catch(() => model.setError(t('externalShare.openFailed')));}, !selected.source_available) : null}
+                {onOpenSource ? button(t('externalShare.source'), () => {setSettings(null); void model.openSource(selected, onOpenSource);}, !selected.source_available) : null}
                 {button(t('externalShare.details'), () => setInfo(!info))}
               </View>
               {info ? <View style={[s.card, {borderColor: c['color-border-paper']}]}>

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cover short-screen trait reading, scaled controls, resize and return without new tasks.
 // [Sync] 2026-12-18: check the compact dated header and original source target alongside the shared detail handle.
 // [Sync] 2026-11-01: verify native detail PanResponder snapping/cancel, independent scroll and task preservation.
 // [Sync] 2026-11-02: cover account-timezone aggregates, late preference reads and preserved task observation; execution pending after validation pause.
@@ -12,7 +13,7 @@
 import {expect,test,type Page} from '@playwright/test';
 import {createServer,transformWithEsbuild} from 'vite';
 import {fileURLToPath} from 'node:url';
-import {installReflectionFixtures,TASK_ID,AGENT_ID,CONNECTOR_ID,SNAPSHOT_VERSION,contentSummary,makeTask} from './fixtures/reflectionsHarness';
+import {installReflectionFixtures,TASK_ID,AGENT_ID,CONNECTOR_ID,SNAPSHOT_VERSION,contentSummary,makeTask,resultFor} from './fixtures/reflectionsHarness';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const entry=String.raw`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
@@ -258,6 +259,62 @@ test('native failed start reports the original error without a grace-timer resub
  await page.clock.runFor(1500);expect((await stateCalls(page)).filter(call=>call.path.endsWith('/start'))).toHaveLength(1);expect(f.createRequests).toHaveLength(1);expect(f.errors).toEqual([]);
 });
 
+
+test('native short-screen trait keeps one passage and its reading position as enlarged controls reflow',async({page})=>{
+  const fixture=await installReflectionFixtures(page,{seedReport:true});
+  const evidence='同一天的两条日记都记下了相同的细节。'.repeat(80);
+  fixture.reports[0].report_data.traits=[{...resultFor('traits'),evidence,confidence:'low'}];
+  await navigate(page,'?lang=zh');
+  await page.setViewportSize({width:320,height:460});
+  await page.addStyleTag({content:'[data-testid="reflection-reader"] * {font-size:24px !important;line-height:1.4 !important;}'});
+  const report=page.getByRole('button',{name:/打开创建于/}).first();
+  await report.click();
+  await page.getByRole('tab',{name:'性格折射',exact:true}).click();
+  const result=page.getByRole('button',{name:'Careful observer',exact:true});
+  await result.click();
+  const detail=page.getByTestId('reflection-detail');
+  const body=detail.getByTestId('reflection-detail-body');
+  const handle=detail.getByLabel('调整回顾详情高度',{exact:true});
+  const close=detail.getByRole('button',{name:'关闭',exact:true});
+  await expect(handle).toHaveAttribute('aria-valuenow','70');
+  await expect(handle).toBeInViewport({ratio:1});
+  await expect(close).toBeInViewport({ratio:1});
+  await expect(body.getByText(evidence,{exact:true})).toHaveCount(1);
+  await expect(body.getByText(evidence,{exact:true})).toHaveCSS('font-size','24px');
+  await expect(body.getByText('置信度 · 低',{exact:true})).toBeVisible();
+  const before=await body.evaluate(el=>{el.scrollTop=150;return {offset:el.scrollTop,width:el.clientWidth};});
+  expect(before.offset).toBe(150);
+  await page.setViewportSize({width:360,height:480});
+  await expect.poll(()=>body.evaluate(el=>el.clientWidth)).toBeGreaterThan(before.width);
+  await expect.poll(()=>body.evaluate(el=>el.scrollTop)).toBe(before.offset);
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  const box=(await handle.boundingBox())!;
+  const x=box.x+box.width/2,y=box.y+box.height/2;
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});
+  for(let i=1;i<=5;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+i*24,id:1}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(handle).toHaveAttribute('aria-valuenow','45');
+  await expect(handle).toBeInViewport({ratio:1});
+  await expect(close).toBeInViewport({ratio:1});
+  await expect.poll(()=>body.evaluate(el=>el.clientHeight)).toBeGreaterThanOrEqual(44);
+  await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await expect(body.getByRole('heading',{name:'相关笔记',exact:true})).toHaveCount(1);
+  const end=body.getByText('相关笔记功能即将推出',{exact:true});
+  await expect(end).toBeInViewport();
+  const [endBox,bodyBox]=await Promise.all([end.boundingBox(),body.boundingBox()]);
+  expect(endBox!.y+endBox!.height).toBeLessThanOrEqual(bodyBox!.y+bodyBox!.height+1);
+  await expect(handle).toHaveAttribute('aria-valuenow','45');
+  await close.click();
+  await expect(detail).toHaveCount(0);
+  await expect(result).toBeVisible();
+  await page.getByRole('button',{name:'← 历史回顾',exact:true}).click();
+  await expect(report).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+  await cdp.detach();
+});
 
 test('native saved report detail handle drags and snaps without taking over content scrolling or creating tasks', async ({page}, testInfo) => {
   const fixture = await installReflectionFixtures(page, {seedReport: true});

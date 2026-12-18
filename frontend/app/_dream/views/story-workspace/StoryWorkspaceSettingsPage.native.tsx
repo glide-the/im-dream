@@ -1,6 +1,7 @@
+// [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-11-12: add native external-link management using shared account/transport ownership.
 import ExternalLinksSettings from './ExternalLinksSettings.native';
-import type {ExternalShare} from '../../api/externalShareApi';
+import type {OpenShareSource} from '../../hooks/useExternalLinks';
 // [Input] Original Settings categories/search, App catalog/config callbacks and normal account actions.
 // [Output] Native seven-category Settings, Work tabs and original resource destinations with retained drafts.
 // [Pos] Settings navigation composition; BackendRuntimeManager, authentication and business APIs retain their owners.
@@ -26,7 +27,7 @@ import {filterStoryWorkspaceSettingsNavigation,STORY_WORKSPACE_SETTINGS_STATIC_S
 type Category='external-links'|'general'|'subscription'|'work'|'behavior'|'model'|'about';
 type WorkTab='deck'|'resources'|'plugins';
 export interface NativeSettingsNavigation {nonce:number;target:'menu'|'resources'}
-interface Props {onOpenShareSource?:(share:ExternalShare)=>Promise<void>;ownerId:string;origin:string;active:boolean;navigation:NativeSettingsNavigation;decks:Deck[];loading:boolean;error?:string;onRefreshDecks:()=>Promise<Deck[]>;onTryDeck:(deck:Deck,voice:Voice,input?:string)=>void;onBack:()=>void;onSessionExpired:()=>void;onConfigSaved:()=>void;logout:()=>Promise<void>;transport?:typeof fetch}
+interface Props {onOpenShareSource?: OpenShareSource;ownerId:string;origin:string;active:boolean;navigation:NativeSettingsNavigation;decks:Deck[];loading:boolean;error?:string;onRefreshDecks:()=>Promise<Deck[]>;onTryDeck:(deck:Deck,voice:Voice,input?:string)=>void;onBack:()=>void;onSessionExpired:()=>void;onConfigSaved:()=>void;logout:()=>Promise<void>;transport?:typeof fetch}
 export default function StoryWorkspaceSettingsPage({ownerId,origin,active,navigation,decks,loading,error,onRefreshDecks,onTryDeck,onBack,onSessionExpired,onConfigSaved,logout,transport=clientFetch,onOpenShareSource}:Props){
  const {t,i18n}=useTranslation(),c=useInkColors(),sessionExpired=useRef(onSessionExpired);sessionExpired.current=onSessionExpired;
  const [resources]=useState(()=>createNativeSettingsResources(ownerId,()=>sessionExpired.current(),transport));

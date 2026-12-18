@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Name navigation failures, accepted runs and confidence levels in both languages.
 // [Sync] 2026-12-18: Localize writing status and clipboard feedback.
 // [Sync] 2026-12-18: Name controls and recovery feedback across the UI v3.1 surfaces.
 // [Sync] 2026-11-27: 移除已中断输入要求返回原设备的提示。
@@ -102,6 +103,8 @@ const resources = {
   en: {
     translation: {
       writingFeedback: {
+        openFailed: "Couldn’t open that note. Your current note is unchanged. Please try again.",
+        openChanged: "Your note changed. Try opening the other note again.",
         changed: "Your note changed. Choose New Session again to start a new note.",
         saved: "Saved",
         saveFailed: "Save failed. Try saving again.",
@@ -284,6 +287,8 @@ const resources = {
         }
       },
       analysis: {
+        relatedNotes: {title:'Related Notes', placeholder:'Related notes coming soon'},
+        confidence: {high:'Confidence · high', medium:'Confidence · medium', low:'Confidence · low'},
         configurePrompts: "Configure prompts for {{title}}",
         previousResult: "Previous result",
         nextResult: "Next result",
@@ -904,7 +909,8 @@ const resources = {
         },
         dream: {
           selectAgent: 'Select an Agent in this Dream Kastention first.',
-          attachmentsUnsupported: 'Start the Dream with a text goal; attachments are not supported by the current launch contract.',
+          openAcceptedRun: 'Dream started. Open the workbench',
+          attachmentsUnsupported: 'Dream accepts text only. Remove attachments to send your goal.',
           launchFailed: 'Dream could not be started.',
           refresh: 'Refresh',
           listFailed: 'Dreams could not be loaded. Try again.',
@@ -1405,6 +1411,8 @@ const resources = {
   zh: {
     translation: {
       writingFeedback: {
+        openFailed: "日记打开失败，已保留当前日记。请重试。",
+        openChanged: "正文已有更新，请重新打开目标日记。",
         changed: "正文已有更新，已保留当前日记。请再次点击新建。",
         saved: "已保存",
         saveFailed: "保存失败，请重新保存。",
@@ -1587,6 +1595,8 @@ const resources = {
         }
       },
       analysis: {
+        relatedNotes: {title:'相关笔记', placeholder:'相关笔记功能即将推出'},
+        confidence: {high:'置信度 · 高', medium:'置信度 · 中', low:'置信度 · 低'},
         configurePrompts: "配置{{title}}提示词",
         previousResult: "上一条",
         nextResult: "下一条",
@@ -2206,7 +2216,8 @@ const resources = {
         },
         dream: {
           selectAgent: '请先在 Dream 卡片结构中选择一个 Agent。',
-          attachmentsUnsupported: '请先用文字目标发起 Dream；当前启动合同不接受附件。',
+          openAcceptedRun: 'Dream 已启动，打开工作台',
+          attachmentsUnsupported: 'Dream 暂不支持附件。请移除附件后发送文字目标。',
           launchFailed: 'Dream 发起失败。',
           refresh: '刷新',
           listFailed: 'Dream 列表加载失败，请重试。',
