@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Measure the existing non-collapsed viewport without changing the WebView or the draft.
 // [Sync] 2026-12-20: Allow a smaller viewport under keyboard pressure while retaining measured draft height.
 // [Sync] 2026-10-31: release the retained local editor's focus when its owning scene is hidden; keep its document and draft.
 // [Sync] 2026-10-29: expose the local editor to WebKit inspection in an RN debug build for native document failures.
@@ -7,10 +8,11 @@
 // [Pos] Native rich-editor leaf; RN owns composer controls, permissions, submission and runtime lifecycle.
 // [Sync] 2026-10-28: dispatch Skill and submit intents after draft commit; clear queued intents when the document ends.
 // [Sync] 2026-10-28: shrink the document viewport with its composer while retaining the measured natural draft height.
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Pressable,StyleSheet,View} from 'react-native';
 import {WebView,type WebViewMessageEvent} from 'react-native-webview';
 import {useTranslation} from 'react-i18next';
+import {DiagnosticsEditorTarget} from '../../../../src/components/useDiagnosticsEditor.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {composerDocumentUrl,readComposerEvent,type ComposerDocumentState} from './MarkdownInputDocument.protocol';
@@ -23,6 +25,7 @@ export interface NativeMarkdownInputEditorProps {
 }
 export default function MarkdownInputEditor({origin,value,placeholder,ariaLabel,disabled=false,theme:requestedTheme,active=true,onChange,onSubmit,onFocus,onBlur,skillMenuOpen=false,onSkillKey}:NativeMarkdownInputEditorProps) {
   const {t}=useTranslation();
+  const target=useContext(DiagnosticsEditorTarget);
   const preferredTheme=useNativeThemeMode(),theme=requestedTheme??preferredTheme,colors=useInkColors(theme);
   const view=useRef<WebView<object>>(null);
   const [url,setUrl]=useState(''),[error,setError]=useState(false),[ready,setReady]=useState(false),[height,setHeight]=useState(72);
@@ -53,7 +56,7 @@ export default function MarkdownInputEditor({origin,value,placeholder,ariaLabel,
     else if(message.type === 'blur')onBlur?.();
   }
   function failed() {documentId.current='';keys.current=[];setReady(false);setError(true);}
-  return <View style={{minHeight:44,height,flexShrink:1}}>
+  return <View ref={target?.ref} onLayout={target?.onLayout} collapsable={target?false:undefined} style={{minHeight:44,height,flexShrink:1}}>
     {/* Let the exact-URL veto handle every scheme; the package's whitelist fallback opens rejected origins through Linking. */}
     {url ? <WebView<object> ref={view} source={{uri:url}} originWhitelist={['*']} onShouldStartLoadWithRequest={request=>request.url === url}
       onMessage={receive} onLoadStart={()=>{documentId.current='';keys.current=[];setReady(false);}} onError={failed} onHttpError={failed} onContentProcessDidTerminate={failed}

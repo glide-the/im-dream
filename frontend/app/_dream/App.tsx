@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Identify each writing paragraph independently of its text or placeholder.
 // [Sync] 2026-12-19: Scope Calendar and voice sources to the account. Catalog ownership is independent of preference response order.
 // [Sync] 2026-12-18: Keep pending writing jumps and source reads with their visible page, account and unchanged editor.
 // [Sync] 2026-12-18: Scope writing feedback and More visibility to the active account, route and entry.
@@ -2084,6 +2085,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                             {/* Textarea for this cell */}
                             <textarea
                               className="writing-prose"
+                              aria-label={`${i18n.t('nav.writing')} ${idx + 1}`}
                               rows={mobileWriting ? 1 : undefined}
                               ref={createTextareaRef(cell.id)}
                               value={content}

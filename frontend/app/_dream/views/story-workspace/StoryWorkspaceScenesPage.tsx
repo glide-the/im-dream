@@ -1,6 +1,7 @@
 // [Input] Story Workspace scenes REST list and local search/filter/sort/page state.
 // [Output] Render the scenes route with associations and pending-only selection.
 // [Pos] /story-workspace/scenes page.
+// [Sync] 2026-12-20: Distinguish missing pages and unmatched conditions from an empty scene list.
 import { useEffect, useState } from 'react';
 import { batchReviewResources } from '../../api/storyWorkspaceReviewApi';
 import {
@@ -49,6 +50,7 @@ export function StoryWorkspaceScenesPage({ onReview, refreshNonce = 0 }: StoryWo
     perPage: 20,
   });
   const { refetch: refetchScenes } = scenes;
+  const hasConditions = debouncedQuery.trim() !== '' || reviewStatuses.length > 0;
 
   useEffect(() => {
     if (refreshNonce > 0) refetchScenes();
@@ -129,7 +131,13 @@ export function StoryWorkspaceScenesPage({ onReview, refreshNonce = 0 }: StoryWo
           {scenes.error.message}
         </div>
       ) : scenes.data.length === 0 ? (
-        <div className="story-workspace-table-message">还没有场景，等待 Agent 生成。</div>
+        <div className="story-workspace-table-message" role="status">
+          {scenes.pagination.total > 0 && scenes.pagination.page > 1
+            ? '本页暂无内容，请返回上一页。'
+            : hasConditions
+              ? '没有符合条件的场景。请修改搜索词或取消筛选。'
+              : '还没有场景，等待 Agent 生成。'}
+        </div>
       ) : (
         <StoryWorkspaceSceneTable
           items={scenes.data}

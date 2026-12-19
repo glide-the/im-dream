@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Limit editor avoidance to the uncovered Chat viewport, including the active side conversation.
 // [Sync] 2026-12-20: Fit Chat controls to the keyboard-adjusted viewport without changing the selected scene.
 // [Sync] 2026-12-20: Constrain the three main tabs to their shared width and keep selection visible at larger type sizes.
 // [Sync] 2026-12-19: Keep catalog notices in the active Deck scroll area and runtime/configuration notices in the shell.
@@ -267,7 +268,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     {session.remoteRunning && <Text accessibilityRole="text" style={{color:foreground}}>{t('chat.continuation.busy')}</Text>}
     {writingRecoveryBlocked || error || setupNotice || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setupNotice || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setupNotice)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
     <NativeBackView route={sideChatBack} android={false} onBack={dismissSideChat}
-      style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage compact={compactChat} showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
+      style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage diagnosticsViewport={section==='chat'&&!covered?viewportHeight:0} compact={compactChat} showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
       quickActions={buildDefaultLandingQuickActions(t)} quickActionsDisabled={!configLoaded} onSelectThread={id=>void selectThread(id)}
       onDeleteThread={deleteThread}
       onQuickAction={item=>{void session.send(item.prompt,[],'auto').catch(()=>setError(t('chat.history.createFailed')));}}

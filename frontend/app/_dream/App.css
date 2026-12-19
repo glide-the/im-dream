@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
 /* [Sync] 2026-12-18: Size account and decision surfaces within the visible viewport. */
 /* [Sync] 2026-11-25: Writing uses content line boxes on a plain paper surface. */
 /* [Sync] 2026-11-01: scope Writing typography, header and chooser scrolling to mobile surfaces; desktop values remain. */
@@ -377,6 +378,11 @@
 .writing-chooser-action:disabled { color: var(--color-text-muted); cursor: default; }
 .writing-page-header button:focus-visible,.writing-chooser-action:focus-visible {outline:2px solid var(--color-border-focus);outline-offset:2px;}
 .writing-page[data-mobile-layout='true'] .writing-mobile-tools {position:static !important;justify-content:flex-end;flex:0 0 auto;padding:4px 12px 8px;}
+.writing-page .writing-prose::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
 .writing-page[data-mobile-layout='true'] .writing-prose {
   display:block;box-sizing:border-box;padding:0;margin:0;
 }

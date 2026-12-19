@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Distinguish missing CPU support from sampling and keep chart labels readable in both themes.
 // [Sync] 2026-12-18: Retain chart series colors independently from status text.
 // [Input] Actual bounded performance samples from the original RuntimeSnapshot and a pause/resume action.
 // [Output] App CPU trends, measured OS-thread rankings and observed command/request activity bands.
@@ -28,10 +29,14 @@ export default function RuntimePerformanceCharts({state,onPause}:{state:Performa
   points.forEach((point,index)=>point.activities.forEach(activity=>byActivity.set(activity.id,{...activity,last:index})));
   const activities=[...byActivity.values()].sort((a,b)=>b.last-a.last||Number(b.kind==='command')-Number(a.kind==='command')||(b.cpuPercent??-1)-(a.cpuPercent??-1)).slice(0,PERFORMANCE_POLICY.displayActivities);
   const first=points[0]?.tick??0,span=Math.max(1,(last?.tick??first)-first);
-  return <View style={styles.section} testID="runtime-performance-section">
+  const heading=<>
     <View style={styles.heading}><InkLabel accessibilityRole="header" style={[styles.title,text]}>CPU与任务活动</InkLabel>
       <Pressable accessibilityRole="button" disabled={state.status==='unavailable'||state.status==='background'} onPress={()=>onPause(state.status!=='paused')} style={styles.button}><InkLabel style={text}>{state.status==='paused'?'恢复采样':'暂停采样'}</InkLabel></Pressable></View>
     <InkLabel accessibilityLiveRegion="polite" style={secondary}>{`${stateNames[state.status]}${state.error?` · ${state.error}`:''}`}</InkLabel>
+  </>;
+  if(state.status==='unavailable'&&!last)return <View style={styles.section} testID="runtime-performance-section">{heading}</View>;
+  return <View style={styles.section} testID="runtime-performance-section">
+    {heading}
     <InkLabel style={secondary}>{`每次读取后间隔${PERFORMANCE_POLICY.intervalMs/1000}秒，最多保留${PERFORMANCE_POLICY.maxSamples}个样本。仅在本页前台采样。`}</InkLabel>
     {!last?<InkLabel style={text}>尚无实际样本</InkLabel>:<>
       <InkLabel style={text}>{`App CPU ${pct(last.cpuPercent)} · 全设备核数归一 ${pct(last.devicePercent)} · ${last.cores}核`}</InkLabel>
@@ -47,13 +52,17 @@ export default function RuntimePerformanceCharts({state,onPause}:{state:Performa
         {last?.cpuPercent!=null?<Circle cx={8+(last.tick-(points[0]?.tick??last.tick))/Math.max(1,last.tick-(points[0]?.tick??last.tick))*304} cy={112-last.cpuPercent/maximum*100} r="3" fill={colors['color-text-primary']}/>:null}
         {series.map((item,index)=><Path key={item.id} d={path(points,point=>point.threads.find(thread=>thread.id===item.id)?.cpuPercent??null,maximum)} stroke={palette[index]} strokeWidth="1.5" fill="none"/>)}
       </Svg>
-      {!points.some(point=>point.cpuPercent!==null)?<InkLabel style={secondary}>等待两个连续实际样本建立区间，暂停或读取失败处保留断点。</InkLabel>:null}
-      <InkLabel style={text}>App总量</InkLabel>{series.map((item,index)=><InkLabel key={item.id} style={{color:palette[index]}}>{`${item.label} #${item.id}`}</InkLabel>)}
+      {state.status==='sampling'&&!points.some(point=>point.cpuPercent!==null)?<InkLabel style={secondary}>等待两个连续实际样本建立区间，暂停或读取失败处保留断点。</InkLabel>:null}
+      <InkLabel style={text}>App总量</InkLabel>
+      {series.map((item,index)=><View key={item.id} style={styles.legend}>
+        <View style={[styles.swatch,{backgroundColor:palette[index]}]}/>
+        <InkLabel style={[styles.legendLabel,text]}>{`${item.label} #${item.id}`}</InkLabel>
+      </View>)}
     </View>
     <InkLabel accessibilityRole="header" style={[styles.subtitle,text]}>OS线程区间排行</InkLabel>
     {ranked.map(item=><View key={item.id} style={styles.row}><InkLabel style={text}>{`${item.label} #${item.id} · ${pct(item.cpuPercent)}`}</InkLabel>
       <View style={[styles.track,{backgroundColor:colors['color-bg-paper']}]}><View style={{height:6,width:`${Math.min(100,item.cpuPercent!)}%`,backgroundColor:colors['color-voice-blue']}}/></View></View>)}
-    {!ranked.length?<InkLabel style={secondary}>{last?.threadsState==='unavailable'?'OS线程采样不可用，App总量继续显示。':'等待相同OS线程的连续计数。'}</InkLabel>:null}
+    {!ranked.length&&(last?.threadsState==='unavailable'||state.status==='sampling')?<InkLabel style={secondary}>{last?.threadsState==='unavailable'?'OS线程采样不可用，App总量继续显示。':'等待相同OS线程的连续计数。'}</InkLabel>:null}
     {last?.threadsTruncated?<InkLabel style={secondary}>线程明细为部分采样；新建、结束或未读取线程的CPU保持未归因。</InkLabel>:null}
     <InkLabel accessibilityRole="header" style={[styles.subtitle,text]}>原运行实例活动</InkLabel>
     <InkLabel style={secondary}>命令CPU仅对应原命令主执行OS线程，子线程未归因。请求条带表示采样时仍在等待或读取；共享Python/Node中的业务任务CPU未独立计量。</InkLabel>
@@ -73,4 +82,15 @@ export default function RuntimePerformanceCharts({state,onPause}:{state:Performa
     <InkLabel style={secondary}>热状态沿系统返回值显示，未测量摄氏温度，发热原因需要结合实际样本确认。</InkLabel>
   </View>;
 }
-const styles=StyleSheet.create({section:{gap:12},heading:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',justifyContent:'space-between',gap:8},title:{fontSize:22},subtitle:{fontSize:18},button:{minHeight:44,padding:10,justifyContent:'center'},row:{gap:5},track:{height:6,borderRadius:3,overflow:'hidden'}});
+const styles=StyleSheet.create({
+  section:{gap:12},
+  heading:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',justifyContent:'space-between',gap:8},
+  title:{fontSize:22,maxWidth:'100%'},
+  subtitle:{fontSize:18},
+  button:{minHeight:44,maxWidth:'100%',padding:10,justifyContent:'center'},
+  legend:{flexDirection:'row',alignItems:'center',gap:8},
+  swatch:{width:12,height:3},
+  legendLabel:{flexShrink:1,minWidth:0},
+  row:{gap:5},
+  track:{height:6,borderRadius:3,overflow:'hidden'},
+});

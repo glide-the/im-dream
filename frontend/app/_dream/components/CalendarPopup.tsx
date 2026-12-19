@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Only cancel pending catalog reads, and let the current editor finish its own loading state.
 // [Sync] 2026-12-19: Initialize the date on open, retain the selected month and retire old note reads and insertions.
 // [Sync] 2026-12-18: isolate scheduled receipts by calendar selection and forward confirmed deletions after dismissal.
 // [Sync] 2026-12-18: scope diary reads to the current account and selection, and preserve explicit model choices.
@@ -399,7 +400,11 @@ function ScheduledTaskCard({ task, triggers, onAction, onOpenThread, onOpenResul
       if (!callable.some(model => model.modelAlias === alias)) setAdvancedOpen(true);
     }).catch(() => {
       if (!request.signal.aborted) { setModelsError(true); setAdvancedOpen(true); }
-    }).finally(() => { if (!request.signal.aborted) setModelsLoading(false); });
+    }).finally(() => {
+      if (catalogRequest.current !== request) return;
+      catalogRequest.current = null;
+      if (!request.signal.aborted) setModelsLoading(false);
+    });
   };
   const openEditing = () => {
     const next = draftFromTask(task);

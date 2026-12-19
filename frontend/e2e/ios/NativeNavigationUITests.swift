@@ -1,9 +1,16 @@
+// [Sync] 2026-12-20: Measure the existing Thread after a tab return without assuming an accessory Done key.
+// [Sync] 2026-12-20: Check the floating hit area against the composer, user drag across tabs and same-Thread share restoration.
+// [Sync] 2026-12-20: Tap the previous overlap on the share close control and verify floating button restoration.
+// [Sync] 2026-12-20: Check continuous reading coverage for individual About rows taller than the viewport.
+// [Sync] 2026-12-20: Open a local Chat image preview and return through its choices to the unchanged draft.
+// [Sync] 2026-12-20: Traverse long accessibility-size timelines before verifying each heading and link.
+// [Sync] 2026-12-20: Check diagnostics reading bounds, floating button visibility and edge return after rotation.
 // [Sync] 2026-12-20: Check the opening wordmark stays intact, and both texts clear the default diagnostics control.
 // [Sync] 2026-12-20: Exercise the About reading order, resource recovery, and modal back gestures over a draft.
 // [Sync] 2026-12-20: Cover attachment choices over an active draft and all work categories above the same tab bar.
 // [Input] Explicitly installed .uitests Simulator copy with the isolated Chat recovery providers.
 // [Output] Single-tap, accessible geometry and edge navigation receipts at the device's current type size.
-// [Pos] Read-only native UI journeys using the ordinary app root. No account or configuration writes.
+// [Pos] Isolated simulator journeys through the ordinary app root. Only the controlled Chat fixture receives messages.
 // [Sync] 2026-12-20: Compare exposed and screen-saver-covered taps and restore the source through Settings.
 import XCTest
 
@@ -123,6 +130,20 @@ final class NativeNavigationUITests: XCTestCase {
         openDeckOnce(app)
     }
 
+    private func checkChatOverlay(_ app: XCUIApplication, editor: XCUIElement, at step: String) {
+        let floating = app.buttons["ink-runtime-diagnostics-button"]
+        XCTAssertTrue(floating.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        checkControl(floating, in: app)
+        let hit = floating.frame
+        let content = editor.frame
+        print("CHAT OVERLAY", step, "hit area", hit, "editor", content)
+        XCTAssertFalse(content.isEmpty)
+        XCTAssertTrue(hit.intersection(content).isEmpty, "\(step) floating control \(hit) covers editor \(content)")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { XCTAssertLessThanOrEqual(hit.maxY, keyboard.frame.minY) }
+    }
+
     func testComposerControlsAndUnsentDraftStayAboveTabs() throws {
         let app = try startOnChat()
         let zh = tab(app, "chat").label == "对话"
@@ -132,8 +153,13 @@ final class NativeNavigationUITests: XCTestCase {
         let send = app.buttons[zh ? "发送消息" : "Send message"]
         let editor = app.webViews.textViews.firstMatch
         let keyboard = app.keyboards.firstMatch
-        func controls(_ name: String) {
+        let floating = app.buttons["ink-runtime-diagnostics-button"]
+        let upload = app.buttons[zh ? "上传文件" : "Upload files"]
+        let sketch = app.buttons[zh ? "绘制草图" : "Draw a sketch"]
+        func controls(_ name: String, options: Bool = false) {
             capture(app, name)
+            checkChatOverlay(app, editor: editor, at: name)
+            let hit = floating.frame
             let limit = tab(app, "chat").frame.minY
             print("COMPOSER", name, "editor", editor.frame, "tabs at", limit)
             XCTAssertGreaterThanOrEqual(editor.frame.height, 44)
@@ -143,6 +169,7 @@ final class NativeNavigationUITests: XCTestCase {
                 let rect = control.frame
                 print("ACTION", control.label, rect)
                 continueAfterFailure = true
+                XCTAssertTrue(hit.intersection(rect).isEmpty, "\(name) floating control \(hit) covers \(control.label) \(rect)")
                 XCTAssertGreaterThanOrEqual(rect.minX, right)
                 XCTAssertGreaterThanOrEqual(rect.width, 44)
                 XCTAssertGreaterThanOrEqual(rect.height, 44)
@@ -154,14 +181,19 @@ final class NativeNavigationUITests: XCTestCase {
                 continueAfterFailure = false
                 right = rect.maxX
             }
+            if options {
+                for option in [upload, sketch] {
+                    XCTAssertTrue(option.waitForExistence(timeout: 5) && option.isHittable)
+                    XCTAssertTrue(hit.intersection(option.frame).isEmpty, "\(name) floating control covers \(option.label)")
+                }
+            }
         }
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         XCTAssertFalse(send.isEnabled)
         controls("empty-composer")
         addFile.tap()
-        let upload = app.buttons[zh ? "上传文件" : "Upload files"]
         XCTAssertTrue(upload.waitForExistence(timeout: 5) && upload.isHittable)
-        capture(app, "attachment-options")
+        controls("attachment-options", options: true)
         addFile.tap()
         XCTAssertTrue(upload.waitForNonExistence(timeout: 5))
         editor.tap()
@@ -177,7 +209,7 @@ final class NativeNavigationUITests: XCTestCase {
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         capture(app, "editing-attachments")
         XCTAssertTrue(upload.isHittable)
-        controls("editing-with-options")
+        controls("editing-with-options", options: true)
         editor.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         XCTAssertTrue(upload.waitForNonExistence(timeout: 5))
@@ -191,15 +223,44 @@ final class NativeNavigationUITests: XCTestCase {
         tab(app, "more").tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(tab(app, "more").isSelected)
+        XCTAssertTrue(floating.waitForExistence(timeout: 5) && floating.isHittable)
+        print("MORE OVERLAY before manual movement", floating.frame)
+        capture(app, "long-draft-more")
         tab(app, "chat").tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertTrue((editor.value as? String)?.contains(draft) == true)
         XCTAssertEqual(editor.value as? String, longDraft)
         XCTAssertFalse(keyboard.exists)
         controls("returned-composer")
+
+        // Only move the isolated .uitests copy. An explicit drag back into the editor would override avoidance.
+        XCTContext.runActivity(named: "Move diagnostics and retain the draft across tabs") { _ in
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let initial = floating.frame
+            let x = app.frame.minX + app.frame.width * (initial.midX > app.frame.midX ? 0.15 : 0.85)
+            let y = min(initial.midY, editor.frame.minY - initial.height / 2 - 8)
+            let start = floating.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let target = origin.withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+            start.press(forDuration: 0.1, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.2)
+            let moved = floating.frame
+            XCTAssertGreaterThan(abs(moved.midX - initial.midX), initial.width)
+            XCTAssertLessThanOrEqual(moved.maxY, editor.frame.minY)
+            controls("dragged-composer")
+            tab(app, "more").tap()
+            XCTAssertTrue(tab(app, "more").isSelected)
+            XCTAssertTrue(floating.isHittable)
+            XCTAssertEqual(floating.frame, moved)
+            capture(app, "dragged-more")
+            tab(app, "chat").tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            XCTAssertEqual(editor.value as? String, longDraft)
+            XCTAssertFalse(keyboard.exists)
+            controls("dragged-returned-composer")
+            XCTAssertEqual(floating.frame, moved)
+        }
     }
 
-    private func reveal(_ item: XCUIElement, in app: XCUIApplication) {
+    private func reveal(_ item: XCUIElement, in app: XCUIApplication, observe: ((CGRect) -> Void)? = nil) {
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         // The keyboard's suggestion strip exposes a separate scroll view above the app.
         let scroll = app.scrollViews.containing(NSPredicate(format: "label == %@", item.label)).firstMatch
@@ -211,6 +272,7 @@ final class NativeNavigationUITests: XCTestCase {
         let attempts = max(8, Int(ceil(distance / max(1, viewport.height * 0.5))) + 2)
         for attempt in 0...attempts {
             let rect = item.frame
+            observe?(rect)
             let tall = rect.height > viewport.height
             if viewport.minY <= rect.minY && rect.minY < viewport.maxY { reachedTop = true }
             let visible = tall ? reachedTop && rect.maxY <= viewport.maxY : viewport.contains(rect)
@@ -234,6 +296,97 @@ final class NativeNavigationUITests: XCTestCase {
             .withOffset(CGVector(dx: 8, dy: 0))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    // The recovery fixture returns the input in uppercase. Stay on the local
+    // preview and leave both external publication and the system share sheet closed.
+    func testShareImagePreviewReturnsToTheUnsentDraft() throws {
+        let app = try startOnChat()
+        let zh = tab(app, "decks").label == "卡片结构"
+        let floating = app.buttons["ink-runtime-diagnostics-button"]
+        XCTAssertTrue(floating.waitForExistence(timeout: 5))
+        let editor = app.webViews.textViews.firstMatch
+        checkChatOverlay(app, editor: editor, at: "share-empty")
+        editor.tap()
+        editor.typeText("Sunrise hike")
+        let send = app.buttons[zh ? "发送消息" : "Send message"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10) && send.isEnabled)
+        send.tap()
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SUNRISE HIKE")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 45))
+        // Sending can leave a keyboard with no accessory action. A real tab
+        // round trip gives us the same conversation and a keyboard-free frame.
+        tab(app, "more").tap()
+        XCTAssertTrue(tab(app, "more").isSelected)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        tab(app, "chat").tap()
+        XCTAssertTrue(tab(app, "chat").isSelected)
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        checkChatOverlay(app, editor: editor, at: "share-thread")
+        let restingFrame = floating.frame
+        capture(app, "share-thread-resting")
+        let draft = "Evening walk"
+        editor.tap()
+        editor.typeText(draft)
+        let original = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(original.contains(draft))
+        let more = app.buttons.matching(NSPredicate(format: "label == %@", zh ? "更多" : "More"))
+            .allElementsBoundByIndex.filter { $0.frame.midY < app.frame.midY && $0.isHittable }
+        XCTAssertEqual(more.count, 1)
+        try XCTUnwrap(more.first).tap()
+        let share = app.buttons[zh ? "分享" : "Share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        let image = app.buttons[zh ? "导出图片" : "Export as image"]
+        XCTAssertTrue(image.waitForExistence(timeout: 10))
+        let close = app.buttons[zh ? "关闭" : "Close"]
+        XCTAssertTrue(floating.waitForNonExistence(timeout: 5))
+        checkControl(close, in: app)
+        capture(app, "share-choices")
+        image.tap()
+        let download = app.buttons[zh ? "下载图片" : "Download image"]
+        XCTAssertTrue(download.waitForExistence(timeout: 45))
+        checkControl(download, in: app)
+        checkControl(close, in: app)
+        XCTAssertFalse(floating.exists)
+        capture(app, "share-preview")
+        edgeBack(app)
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        XCTAssertFalse(download.exists)
+        XCTAssertFalse(floating.exists)
+        checkControl(close, in: app)
+        let overlap = close.frame.intersection(restingFrame)
+        print("SHARE CLOSE", close.frame, "RESTING OVERLAY", restingFrame, "INTERSECTION", overlap)
+        if app.frame.width == 375 && app.frame.height == 667 {
+            XCTAssertFalse(overlap.isEmpty, "The small-phone regression must exercise the former intersection")
+        }
+        if overlap.isEmpty {
+            close.tap()
+        } else {
+            let point = CGVector(dx: overlap.midX - close.frame.minX, dy: overlap.midY - close.frame.minY)
+            close.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+        }
+        XCTAssertTrue(image.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, original)
+        // Dismissing the sheet can restore the WebView keyboard. Verify the
+        // draft before and after expanding the small phone's message viewport.
+        if app.keyboards.firstMatch.exists {
+            capture(app, "share-restored-keyboard")
+            checkChatOverlay(app, editor: editor, at: "share-restored-keyboard")
+            let hide = app.buttons.matching(NSPredicate(format: "label IN %@",
+                ["Done", "完成", "Hide keyboard", "收起键盘", "隐藏键盘"])).firstMatch
+            XCTAssertTrue(hide.waitForExistence(timeout: 5) && hide.isHittable)
+            hide.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
+        capture(app, "share-retained-draft")
+        XCTAssertTrue(floating.waitForExistence(timeout: 5))
+        XCTAssertEqual(floating.frame, restingFrame)
+        checkChatOverlay(app, editor: editor, at: "share-returned")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, original)
     }
 
     func testSearchAndActivityReturnToDraftAfterRotation() throws {
@@ -356,11 +509,44 @@ final class NativeNavigationUITests: XCTestCase {
             let item = scroll.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 5), name)
             if let previous { XCTAssertGreaterThanOrEqual(item.frame.minY, previous.frame.maxY, name) }
-            reveal(item, in: app)
+            // A large-type timeline can exceed 200 viewports. Travel quickly only
+            // across long gaps, then read each milestone with the usual fine drag.
+            let viewport = scroll.frame
+            while item.frame.minY - viewport.maxY > viewport.height * 5 {
+                let oldY = item.frame.minY
+                scroll.swipeUp(velocity: XCUIGestureVelocity(rawValue: 7200))
+                if item.frame.minY >= oldY { break }
+            }
+            // For an oversized row, both ends must be readable inside the
+            // scroll view and consecutive visible segments must overlap.
+            let height = item.frame.height
+            var readThrough: CGFloat = 0
+            reveal(item, in: app) { rect in
+                guard height > viewport.height, rect.intersects(viewport) else { return }
+                let visible = rect.intersection(viewport)
+                XCTAssertEqual(rect.height, height)
+                XCTAssertEqual(visible.width, rect.width)
+                XCTAssertGreaterThanOrEqual(visible.minY, header.maxY)
+                XCTAssertLessThanOrEqual(visible.maxY, bottom)
+                let start = visible.minY - rect.minY
+                if readThrough == 0 && start > 0 { return }
+                XCTAssertLessThanOrEqual(start, readThrough, name)
+                if start == 0 { self.capture(app, "about-start-\(index)-\(Int(visible.height))") }
+                if start > 0 && visible.maxY < rect.maxY { self.capture(app, "about-middle-\(index)-\(Int(start))") }
+                readThrough = max(readThrough, visible.maxY - rect.minY)
+                print("ABOUT READ", name, start, readThrough, height)
+            }
             XCTAssertEqual(back.frame, header)
             XCTAssertEqual(app.frame, window)
             XCTAssertLessThanOrEqual(item.frame.maxY, bottom)
-            XCTAssertGreaterThanOrEqual(item.frame.minY, header.maxY)
+            if height > viewport.height {
+                XCTAssertEqual(readThrough, height, name)
+                XCTAssertLessThanOrEqual(item.frame.maxY, viewport.maxY)
+                capture(app, "about-end-\(index)")
+            } else {
+                XCTAssertGreaterThanOrEqual(item.frame.minY, header.maxY)
+                XCTAssertTrue(viewport.contains(item.frame), name)
+            }
             if targets.contains(name) {
                 XCTAssertEqual(item.elementType, .link)
                 checkControl(item, in: app)
@@ -375,6 +561,120 @@ final class NativeNavigationUITests: XCTestCase {
         XCTAssertEqual(search.value as? String, query)
         checkTabs(app, selected: "more")
         capture(app, "about-back-to-search")
+    }
+
+    // Run at standard and maximum accessibility sizes on the isolated SE.
+    // Only refresh the displayed snapshot. Never invoke the system pasteboard.
+    func testDiagnosticsReadingAndActionsAfterRotation() throws {
+        let app = try startOnChat()
+        let zh = tab(app, "decks").label == "卡片结构"
+        enterSettings(app, zh: zh)
+        let search = app.textFields[zh ? "搜索设置" : "Search settings"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("about")
+        let query = try XCTUnwrap(search.value as? String)
+        let about = app.buttons[zh ? "关于" : "About"]
+        reveal(about, in: app)
+        about.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let entry = app.scrollViews.buttons["开发者控制页"]
+        reveal(entry, in: app)
+        checkControl(entry, in: app)
+        let floating = app.buttons["ink-runtime-diagnostics-button"]
+        XCTAssertTrue(floating.waitForExistence(timeout: 5))
+        let originalButton = floating.frame
+        entry.tap()
+
+        let status = app.staticTexts["启动状态"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        capture(app, "diagnostics-opening")
+        XCTAssertTrue(floating.waitForNonExistence(timeout: 5), "A second diagnostics entry obscures the open page")
+        let body = app.scrollViews.containing(.staticText, identifier: "启动状态").firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        let back = app.buttons["返回"]
+        let refresh = app.buttons["刷新"]
+        let copy = app.buttons["复制诊断摘要"]
+        // React Native announces a heading as either a header or a static text.
+        // The native floating button in the other window has the same accessible name.
+        func heading(_ title: String) -> XCUIElement {
+            let text = app.staticTexts[title]
+            return text.exists ? text : app.otherElements[title]
+        }
+
+        func read(_ item: XCUIElement) {
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            let content = body.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", item.label)).firstMatch
+            let scrolls = content.exists
+            if scrolls {
+                // The live process charts can span dozens of large-type screens.
+                // Fling in one direction, then use the ordinary fine-grained reveal.
+                let up = item.frame.minY < body.frame.minY
+                for _ in 0..<12 {
+                    let viewport = body.frame
+                    let distance = up ? viewport.minY - item.frame.minY : item.frame.maxY - viewport.maxY
+                    if distance <= viewport.height { break }
+                    if up { body.swipeDown(velocity: .fast) } else { body.swipeUp(velocity: .fast) }
+                }
+                reveal(item, in: app)
+            }
+            let rect = item.frame
+            let viewport = scrolls ? body.frame.intersection(app.frame) : app.frame
+            print("DIAGNOSTIC", item.label, rect, "VIEWPORT", viewport)
+            XCTAssertFalse(rect.isEmpty)
+            XCTAssertTrue(viewport.contains(rect), "Clipped \(item.label) \(rect) in \(viewport)")
+            XCTAssertFalse(rect.intersects(back.frame), "Back button overlaps \(item.label)")
+            XCTAssertLessThanOrEqual(rect.maxY, tab(app, "more").frame.minY)
+            if item.elementType == .button { checkControl(item, in: app) }
+        }
+
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (index, orientation) in [UIDeviceOrientation.portrait, .landscapeLeft, .portrait].enumerated() {
+            XCUIDevice.shared.orientation = orientation
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == (orientation == .landscapeLeft)
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
+            XCTAssertFalse(floating.exists)
+            checkControl(back, in: app)
+            XCTAssertGreaterThan(body.frame.height, 0)
+            let title = heading("开发者控制页")
+            read(title)
+            checkHeading(title, nextTo: back, in: app)
+            let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            frame.name = "diagnostics-title-\(index)"
+            frame.lifetime = .keepAlways
+            add(frame)
+            read(status)
+            read(app.staticTexts["本地服务已就绪"])
+            if index == 2 { break }
+            read(heading("错误日志"))
+            read(app.staticTexts["本页读取时间"])
+            read(refresh)
+            refresh.tap()
+            read(app.staticTexts["状态已刷新"])
+            read(copy)
+            XCTAssertFalse(copy.frame.intersects(refresh.frame))
+            checkControl(back, in: app)
+            let actions = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            actions.name = "diagnostics-actions-\(index)"
+            actions.lifetime = .keepAlways
+            add(actions)
+        }
+
+        edgeBack(app)
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(floating.waitForExistence(timeout: 5))
+        XCTAssertEqual(floating.frame.midX, originalButton.midX, accuracy: 1)
+        XCTAssertEqual(floating.frame.midY, originalButton.midY, accuracy: 1)
+        XCTAssertFalse(status.exists || search.exists)
+        edgeBack(app)
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, query)
+        XCTAssertFalse(entry.exists)
+        checkTabs(app, selected: "more")
+        capture(app, "diagnostics-restored-settings")
     }
 
     // Run with the read-only --work-resources fixture on a freshly launched Simulator host.

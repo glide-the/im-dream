@@ -1,3 +1,6 @@
+<!-- [Sync] 2026-12-20: 补充原生 Chat 输入文档的技能菜单按键归属、组合输入和迟到状态处理。 -->
+<!-- [Sync] 2026-12-20: 补充分享卡片与业务诊断页分别控制浮动入口可见性的时序与清理规则。 -->
+<!-- [Sync] 2026-12-20: 对话长图导出区分初次等待、文档就绪和明确中断后的显式重试。 -->
 <!-- [Sync] 2026-12-19: 原生端登记页面级手势、系统返回与侧聊窗口分发。 -->
 <!-- [Sync] 2026-12-19: 说明关于页有序仓库导航及原生按行恢复。 -->
 <!-- [Sync] 2026-11-01: 移动应用PRD迁至docs/prd/mobile-app/mobile-app.md，更新现行引用，保留历史回执。 -->
@@ -902,9 +905,9 @@ stateDiagram-v2
 | 编辑`eventCount` | 文档每次真实Markdown变更递增，RN回传已接收值 | 旧确认的文字退出覆盖条件；已确认的外部预填及清空更新编辑器，程序更新保持`emitUpdate:false` |
 | 本机运行库 | App级`BackendRuntimeManager`及原生单例 | 编辑器接收地址，生命周期与重试仅涉及局部文档 |
 
-局部文档只输出ready、change、height、focus、blur及submit意图；实际发送继续由RN调用原业务回调。文档退出认证、文件上传、工具批准和HTTP业务接口职责。字体声明复制原`App.css`两套字体范围，文档透明样式只匹配`data-native-composer`。原72px至320px首选编辑高度范围保持，RN按文档自然内容高度设置首选尺寸，输入槽、输入卡与文档视口允许收缩。局部文档仅对`data-native-composer`内的编辑区应用`max-height:min(20rem,100dvh)`，长文本在原编辑区内滚动；ResizeObserver及内容MutationObserver合并到单个动画帧读取自然高度，视口扩大后恢复首选尺寸。原Web编辑器CSS及输入流程保持。
+局部文档输出 ready、change、height、focus、blur、技能菜单 keydown 和 submit 意图。实际发送继续由 RN 调用原业务回调。文档退出认证、文件上传、工具批准和HTTP业务接口职责。字体声明复制原`App.css`两套字体范围，文档透明样式只匹配`data-native-composer`。原72px至320px首选编辑高度范围保持，RN按文档自然内容高度设置首选尺寸，输入槽、输入卡与文档视口允许收缩。局部文档仅对`data-native-composer`内的编辑区应用`max-height:min(20rem,100dvh)`，长文本在原编辑区内滚动。ResizeObserver及内容MutationObserver合并到单个动画帧读取自然高度，视口扩大后恢复首选尺寸。原Web编辑器CSS及输入流程保持。
 
-导航由`onShouldStartLoadWithRequest`逐次匹配完整文档URL；所有scheme交给该检查，避免第三方默认whitelist拒绝后自动调用`Linking.openURL`。消息按当前文档URL、documentId及编辑序号校验；JSON通过序列化传给`MessageEvent`，正文保持代码字符串之外。文档加载或Web内容进程失败显示原重试入口，RN已接收草稿保持。附件粘贴、Skill菜单、原生页面接线和完整iOS真实输入验收仍为实施项。
+导航由`onShouldStartLoadWithRequest`逐次匹配完整文档URL。所有scheme交给该检查，避免第三方默认whitelist拒绝后自动调用`Linking.openURL`。消息按当前文档URL、documentId及编辑序号校验。JSON通过序列化传给`MessageEvent`，正文保持代码字符串之外。文档加载或Web内容进程失败显示原重试入口，RN已接收草稿保持。技能菜单按键沿用下方规则。附件粘贴与完整 iOS 真实输入按平台单独验收。
 
 ```mermaid
 sequenceDiagram
@@ -936,6 +939,88 @@ sequenceDiagram
     RN->>Doc: 恢复RN最近已接收草稿
   end
 ```
+
+#### 技能菜单与键盘输入
+
+**背景与问题**　原生 Chat 收起技能菜单后，输入文档已接收新状态，编辑器下一次渲染前的按键处理仍可能读取旧菜单状态，把 Enter 报为菜单按键。问题范围是按键归属。按界面规范第 8、15、16 页检查输入、恢复和键盘操作。
+
+**目标与边界**　推迟按键或等待编辑器刷新会增加输入延迟，刷新时机也无法保证按键顺序。`MarkdownInputDocument` 接受当前文档较新状态时同步更新按键判断使用的 `disabled` 和 `skillMenuOpen`，正文与外观仍走原渲染。保留原文档协议、草稿所有权与原生端发送校验。
+
+**概念与规则**　仅接受当前 `documentId` 且 `revision` 严格递增的有效状态。缺省菜单按关闭处理。较旧的 `eventCount` 只能阻止正文覆盖本地新编辑，当前有效版本的按键配置仍生效。禁用、输入法组合期间或按键标记为组合输入时，文档不发出菜单或提交意图。输入法选词沿用系统按键。非组合输入下，收到禁用状态后立即拦截 Enter 和 Shift+Enter 的默认编辑动作，保留 Tab 焦点导航。组合期间只保留当前文档最高有效版本，结束时再次校验并应用。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant D as MarkdownInputDocument
+    participant E as MarkdownInputEditor.native
+    participant C as AIInputDock.native
+    participant S as useComposerSkills
+    participant F as useComposerDraft
+    E->>D: 当前文档的较新状态
+    D->>D: 同步更新禁用状态和菜单开关
+    U->>D: 编辑器刷新前按键
+    alt 禁用或组合输入
+        D->>D: 保留当前编辑状态，不上报按键
+    else 菜单打开
+        D-->>E: 仅转发 ArrowUp、ArrowDown、Enter、Tab 或 Escape 的 keydown
+        E->>C: 草稿更新后调用 onSkillKey
+        C->>S: 按当前匹配项处理按键
+        S-->>C: 移动、填入技能、收起或未处理
+    else 菜单关闭
+        alt Enter
+            D-->>E: 一次 submit
+            E->>C: 草稿更新后调用 onSubmit
+            C->>S: 复核当前菜单对 Enter 的处理
+        else Shift+Enter
+            D->>D: 原编辑器换行
+        end
+    end
+    opt 原生端仍启用且复核时菜单未处理 Enter
+        C->>F: 沿用 handleSend 和当前提交条件
+    end
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant D as MarkdownInputDocument
+    participant E as MarkdownInputEditor.native
+    U->>D: 开始组合输入并选择候选词
+    E->>D: 菜单或禁用状态连续变化
+    alt 文档不符或版本过旧
+        D->>D: 保留当前和待应用状态
+    else 当前文档较新版本
+        D->>D: 仅保留最高有效版本，按键交给输入法
+    end
+    U->>D: 结束组合输入
+    D->>D: 应用最新有效按键配置，按编辑确认序号保护草稿
+    opt 输入文档失效
+        E->>E: 清除旧文档待处理按键，保留已接收草稿
+        U->>E: 选择重新加载
+        D-->>E: 新文档 ready
+        E->>D: 同步现有草稿与当前配置
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    state Resolve <<choice>>
+    [*] --> Disabled
+    Disabled --> Resolve: 接受新状态
+    Menu --> Resolve: 接受新状态
+    Editing --> Resolve: 接受新状态
+    Resolve --> Disabled: 已禁用
+    Resolve --> Menu: 已启用且菜单开启
+    Resolve --> Editing: 已启用且菜单关闭
+    Editing --> Composing: 开始组合
+    Menu --> Composing: 开始组合
+    Composing --> Composing: 保留最高有效版本
+    Composing --> Resolve: 组合结束
+```
+
+**验收**　连续下发菜单打开、关闭和禁用状态后立即按键，核对菜单事件、单次提交意图和换行互斥。覆盖组合选词、同版或过期状态、其他文档、较旧正文确认与重载恢复。原生端在派发时复核禁用状态，只有菜单未处理 Enter 时才沿原稿提交路径继续。
+
+#### 输入区共用提交规则
 
 | 原字段或条件 | 共用规则 |
 | --- | --- |
@@ -1498,6 +1583,75 @@ stateDiagram-v2
 
 已有HTTP入口保持：`GET /api/claude-agent/threads/{thread_id}/messages`显式完整历史，`GET /api/workspace/files/content?sessionId=...&path=...`读取原Thread所属图片。服务端认证、权限和路径校验继续生效。局部文档的Workspace图片需求由RN绑定冻结Thread，经原`WorkspaceResources.acquire`读取，再以image-only句柄提供字节。Node/Next、Python及Claude的实例归属保持原端侧运行库合同。
 
+**首次导出与恢复**　按界面规范第 8、9、15 页保留一次操作、进度、失败反馈和原位重试。常驻文档尚未送达 `ready` 时发起重载，两个实例的就绪回执可能交错，导致正在读取的任务失效。禁用首次导出会增加等待。沿用原导出入口，让文档准备与完整历史读取独立完成，双方齐备后向当前文档发送一次 `render`。等待期间关闭卡片仅切换可见性。
+
+文档的可用性独立于分享任务。`onError`、`onHttpError` 或 `onContentProcessDidTerminate` 标记文档失效。有任务时中止该任务并回显失败提示。无任务时保留失效状态，不打开卡片、不读取历史。关闭卡片或切换对话只按原规则清理分享任务，保留文档状态。下一次用户选择导出时，仍失效的文档重载一次，重载失败保留重试入口。若已收到新文档的 `ready`，直接使用当前可用文档。普通历史读取失败沿用可用文档。
+
+已发送 `render` 的任务收到不同 `documentId` 的就绪通知时，终止旧任务并提示导出失败。新文档可供下次显式导出使用，旧任务不自动重发。旧任务的历史和图片回执继续按所属对话与任务校验。
+
+### iOS 分享卡片与诊断浮动入口
+
+**背景与问题**　375 点宽的模拟器截图中，分享选项与长图预览右上角的关闭按钮均与诊断浮标重叠。`DiagnosticsOverlayWindow` 按浮标的整个 44 × 44 点按钮区域接收触摸，关闭图标仍可见时，其右侧触控区可能已被占用。按界面规范第 6、8、9、15、16 页检查安全区、完整触控区、弹窗返回与恢复。
+
+**目标与边界**　固定偏移只适配某一浮标位置，拖动、旋转、键盘变化或预览高度变化均可能再次重叠。沿用[当前业务页对浮动入口的控制](mobile-startup-interaction.md#关于页内的开发者入口)，分享卡片显示、生成或下载期间临时隐藏浮标。关闭按钮保持原位与 44 × 44 点触控区，业务页无需调整卡片宽度、布局或安全区。保留链接、长图、系统面板和原有返回流程。网页及没有该浮标的平台沿用原交互。
+
+**概念与规则**　业务子树复用同一个可见性 Hook。`RuntimeDiagnostics` 在 `active` 时申请隐藏，`ChatShareSurface.native` 在 `open || exporting || downloading` 为真时独立申请。每个实例只持有一份申请。诊断页失活、分享的三个条件全部结束、切换对话清理旧任务或对应实例卸载时，只释放本实例的申请，重复清理不影响其他实例。常驻捕获文档和未显示的诊断页不单独占用入口。
+
+生成中关闭卡片后，用户可重新打开分享查看进度。此间恢复浮标会允许用户打开独立诊断窗口，分享自动回显后调用 `NativeDiagnosticsOverlay.setEnabled(false)` 又会关闭该窗口。分享层从准备、捕获、局部预览到完整预览或失败回显连续保留同一份申请。下载与系统交付期间沿用此规则。预览返回选项、复制失败、下载失败或系统取消后卡片仍显示时继续隐藏。任务结束且卡片未再显示时释放。
+
+`SessionGate` 在申请或释放时统一核对当前状态。已登录或正在展示原生登录、启动诊断页未打开、业务子树所有申请均已释放时，才允许显示原浮动入口。主题变化仅更新配色。退出登录、会话失效或卸载时，旧实例释放不得重新启用入口。启动诊断层与独立 `RuntimeDiagnosticsWindow` 沿用各自的显示和返回流程，不参与业务申请。iOS 继续由原场景窗口保留拖动位置并调整键盘与安全区。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant S as ChatShareSurface.native
+    participant D as RuntimeDiagnostics
+    participant G as SessionGate
+    participant N as NativeDiagnosticsOverlay
+    U->>S: 打开对话分享
+    S->>G: 卡片显示，申请隐藏入口
+    G->>N: 收起浮动按钮
+    S-->>U: 保留原关闭区域、分享选项和预览操作
+    opt 生成中关闭后同一对话回显
+        U->>S: 关闭卡片，保留导出任务
+        S->>S: 保留当前申请，生成继续
+        opt 用户主动重开
+            U->>S: 查看原任务进度
+        end
+        S-->>U: 同一任务回显预览或失败提示，浮标保持隐藏
+    end
+    opt 当前业务诊断页同时可见
+        D->>G: 独立申请隐藏入口
+    end
+    S->>G: 卡片关闭且无任务、切换对话或卸载，释放分享申请
+    alt 业务诊断页仍可见
+        G->>N: 保持隐藏
+        D->>G: 诊断页失活或卸载，释放本页申请
+    else 当前登录资格已失效
+        G->>N: 保持隐藏
+    end
+    G->>N: 仅在全部释放且当前仍有资格时恢复入口
+```
+
+分享实例按下图维护自身的隐藏申请。释放后由 `SessionGate` 核对其他实例与当前会话。
+
+```mermaid
+stateDiagram-v2
+    state "未申请" as Idle
+    state "分享卡片可见，保持申请" as Visible
+    state "卡片收起，任务仍在执行" as Pending
+    [*] --> Idle
+    Idle --> Visible: 打开分享
+    Visible --> Pending: 生成或下载中关闭
+    Pending --> Visible: 主动重开或自动回显
+    Pending --> Idle: 任务结束且未回显
+    Visible --> Idle: 已关闭且无任务
+    Visible --> Idle: 切换对话或卸载
+    Pending --> Idle: 切换对话或卸载
+```
+
+**验收**　按 375 点宽屏幕核对分享选项和长图预览，点按关闭按钮中心及原重叠区域应只关闭分享。移动浮标后重新打开，复查横竖屏、键盘收起和恢复、预览返回与失败重试。生成或下载中关闭后检查浮标持续隐藏，覆盖主动重开、自动回显和任务结束时卡片仍关闭。分别按两种顺序释放业务诊断页与分享层，核对最后一项释放前始终隐藏。补查切换对话、卸载、会话失效与重新登录后的当前资格，核对草稿和原对话保留。
+
 ### 正常业务时序
 
 ```mermaid
@@ -1512,12 +1666,19 @@ sequenceDiagram
     participant System as UIActivityViewController
     User->>App: 更多 / 分享对话
     App->>Share: open 当前Thread
+    User->>Share: 导出图片
     Share->>Share: 冻结当前消息、权限展示和待确认内容
-    Share->>API: fetchFullClaudeThreadMessages 完整历史
-    API->>Python: GET threads/{thread_id}/messages
-    Python-->>Share: 原Thread所属历史
-    Share->>Share: mergeCompleteHistoryWithLive / 原导出投影
-    Share->>DOM: documentId + requestId + render DTO
+    par 读取完整历史
+        Share->>API: fetchFullClaudeThreadMessages 完整历史
+        API->>Python: GET threads/{thread_id}/messages
+        Python-->>Share: 原Thread所属历史
+        Share->>Share: mergeCompleteHistoryWithLive / 原导出投影
+    and 等待常驻文档
+        opt 当前文档仍在加载
+            DOM-->>Share: ready 与 documentId
+        end
+    end
+    Share->>DOM: 向当前文档发送一次 render 与 requestId
     opt 长图包含Workspace图片
         DOM->>Share: 匹配job的Workspace URI
         Share->>Files: WorkspaceResources.acquire 原content GET
@@ -1551,25 +1712,51 @@ sequenceDiagram
     participant DOM as ChatImageDocument
     participant API as 原完整历史与Workspace接口
     participant Files as 原生文件store / 系统面板
-    User->>Share: 打开分享
+    opt 无任务时预加载失败
+        DOM-->>Share: 文档加载错误或内容进程终止
+        Share->>Share: 保留文档失效状态，保持当前页面
+    end
+    User->>Share: 打开分享并选择导出图片
+    opt 文档仍失效
+        Share->>DOM: 用户选择导出时重载一次
+    end
     Share->>API: 读取完整历史
     alt 读取失败或登录失效
         API-->>Share: 原HTTP错误
         Share-->>User: 原导出失败反馈 / 401刷新原会话
         User->>Share: 导出图片重试
         Share->>API: 当前Thread显式重读
-    else 生成中关闭卡片
-        Share->>DOM: 同一job继续捕获
+    else 准备或生成中关闭卡片
         User->>Share: 关闭
         Share->>Share: 隐藏卡片并保留当前job
+        Share->>DOM: 文档与历史齐备后同一任务继续捕获
         DOM-->>Share: 完整PNG
         Share-->>User: 同一Thread回显预览
-    else 切换Thread或文档进程结束
+    else 文档加载失败或内容进程终止
+        DOM-->>Share: 文档失效
         Share->>API: 取消旧读取
-        Share->>DOM: clear / 废弃旧documentId
+        Share-->>User: 显示导出失败和原导出入口
+        User->>Share: 再次选择导出图片
+        Share->>DOM: 重载已失效的文档一次
+        alt 重载失败
+            DOM-->>Share: 加载错误
+            Share-->>User: 保留失败反馈及原导出入口
+        else 重载成功
+            DOM-->>Share: 新文档 ready
+            Share->>DOM: 本次历史齐备后发送一次 render
+            DOM-->>Share: 当前任务完整 PNG
+            Share-->>User: 显示可下载的预览
+        end
+    else 已发送渲染请求后文档被替换
+        DOM-->>Share: 不同 documentId 的 ready
+        Share->>Share: 终止旧任务，登记新文档
+        Share-->>User: 失败提示，等待用户再次导出
+    else 切换Thread
+        Share->>API: 取消旧读取
+        Share->>DOM: 向原文档 clear 旧 requestId，保留有效文档
         DOM-->>Share: 旧job迟到结果
         Share->>Files: 释放旧结果文件
-        Share-->>User: 当前对话保持 / 文档失败可显式重试
+        Share-->>User: 当前对话保持
     end
     opt 系统导出取消
         User->>Share: 下载图片
@@ -1585,16 +1772,15 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Reading: 已有Thread打开分享
-    Closed --> Options: 无Thread打开分享
+    Closed --> Options: 打开分享
     Options --> Reading: 用户显式导出且Thread可用
     Options --> Closed: 用户关闭
     Reading --> Capturing: 完整历史与文档就绪
-    Reading --> Failed: HTTP失败
+    Reading --> Failed: 历史读取失败或文档失效
     Capturing --> Partial: 原首段预览
     Partial --> Preview: 原完整PNG
     Capturing --> Preview: 无局部预览时完成
-    Capturing --> Failed: 捕获失败
+    Capturing --> Failed: 捕获失败或已接收请求的文档被替换
     Partial --> Failed: 后续捕获失败
     Hidden --> Failed: 同一Thread生成失败并回显
     Partial --> Capturing: 返回并等待完整图
@@ -1610,7 +1796,8 @@ stateDiagram-v2
     SystemSheet --> Closed: 导出完成 / 全部临时文件回收
     Preparing --> Preview: 准备或导入失败 / 保留预览及失败反馈
     SystemSheet --> Preview: 系统导出失败 / 保留预览及失败反馈
-    Failed --> Reading: 用户显式重试
+    Failed --> Reading: 用户显式重试，按需重载失效文档
+    Failed --> Closed: 关闭或切换对话
     Preview --> Closed: 空闲时关闭
     Reading --> Closed: 切换Thread / 卸载
     Capturing --> Closed: 切换Thread / 卸载
@@ -1620,6 +1807,7 @@ stateDiagram-v2
 ```
 
 - 分享job仅持有一次点击时的快照与Thread；读取失败保留原错误，退出空历史成功状态。documentId约束文档，requestId约束job，deliveryId约束一次系统导出。
+- 首次导出分别检查文档先就绪、历史先完成两种次序。关闭准备中的卡片后核对同一对话只读取一次、原文档无重载、仅一次捕获、完整预览恢复及源草稿保留。另查内容进程终止、显式重载失败、再次导出成功、迟到回执隔离和文件回收。浏览器内的原生组件与真实捕获文档联调、设备系统面板及进程行为分别验收。
 - 局部DOM文档常驻，原渲染按串行顺序执行；新job废弃旧回包，原Blob对象URL在替换/clear/卸载时释放。关闭卡片保留进度，iOS挂起遵循系统调度；原生后台常驻执行退出本次实现范围。
 - 原生预览PNG与系统交付PNG分别持有句柄。系统导出期间Swift持有lease与独立副本；取消、完成、失败均回收副本，取消保留原预览。App进程终止后预览退出临时状态，由用户重新打开原对话分享。
 - FileSidebar在主入口持续挂载，open只控制显示与reader；关闭保留原已发起的上传。活动、任务详情、文件和图片预览入口互斥，源输入区保持。

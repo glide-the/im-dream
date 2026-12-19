@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep the full close target clear while showing the sheet and preparing images.
+// [Sync] 2026-12-20: Wait for the initial capture document and reload only after a document failure.
 // [Sync] 2026-12-19: Return from the share preview to its choices without releasing images during an active download.
 // [Sync] 2026-11-12: add explicit shared-database link publication with the original native clipboard.
 import {useShareLink} from '../../hooks/useShareLink';
@@ -12,6 +14,7 @@ import {WebView,type WebViewMessageEvent} from 'react-native-webview';
 import {useTranslation} from 'react-i18next';
 import type {UIMessage} from 'ai';
 import NativeBackView from '../../../../src/components/NativeBackView.native';
+import {useBlockDiagnosticsOverlay} from '../../../../src/components/useBlockDiagnosticsOverlay.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport.native';
@@ -37,9 +40,14 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
  const {t,i18n}=useTranslation(),colors=useInkColors(),theme=useNativeThemeMode(),{width,height}=useWindowDimensions();
  const text={color:colors['color-text-primary']},muted={color:colors['color-text-muted']};
  const view=useRef<WebView<object>>(null),documentId=useRef(''),active=useRef(true),job=useRef<Job|null>(null),previewRef=useRef<Preview|null>(null),exportingRef=useRef(false),downloadingRef=useRef(false),imageReads=useRef(new Set<AbortController>()),receipts=useRef(Promise.resolve());
+ // The capture document outlives individual exports and Thread changes.
+ const reloadRequired=useRef(false);
  const observedThread=useRef(threadId);
  const latest=useRef({threadId,title,availability,snapshot,resources,transport,onSessionExpired,t,theme,language:i18n.resolvedLanguage??i18n.language});latest.current={threadId,title,availability,snapshot,resources,transport,onSessionExpired,t,theme,language:i18n.resolvedLanguage??i18n.language};
  const [open,setOpen]=useState(false),[exporting,setExporting]=useState(false),[downloading,setDownloading]=useState(false),[failed,setFailed]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[progress,setProgress]=useState<{done:number;total:number}|null>(null);
+ // A dismissed export can reopen the sheet. Reopen before clearing its busy
+ // flag so that even unbatched native callbacks never expose the button in between.
+ useBlockDiagnosticsOverlay(open || exporting || downloading);
  const link=useShareLink({sourceId:open?(threadId??''):'',origin,requirePublicOrigin:true,transport,onSessionExpired,copyText:text=>runtime.copyText(text),create:(key,signal)=>publishChatShare(threadId!,key,transport,signal)});
  let url='';try{url=chatImageDocumentUrl(origin);}catch{/* Runtime readiness remains the origin owner. */}
  function post(message:ChatImageCommand){view.current?.injectJavaScript(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(JSON.stringify(message))}}));true;`);}
@@ -56,11 +64,18 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
   reset();const owner:Job={id:requestId(),threadId:latest.current.threadId,theme:latest.current.theme,controller:new AbortController()};job.current=owner;exportingRef.current=true;setExporting(true);setFailed(false);setOpen(true);Keyboard.dismiss();
   const frozen=latest.current.snapshot(),sourceTitle=latest.current.title,translate=latest.current.t;
   try{
+   if(reloadRequired.current){
+    const document=view.current;
+    if(!document){documentFailed();return;}
+    reloadRequired.current=false;
+    try{document.reload();}catch{documentFailed();return;}
+    if(!valid(owner))return;
+   }
    const stored=await fetchFullClaudeThreadMessages(owner.threadId,owner.controller.signal,latest.current.transport);if(!valid(owner))return;
    const messages=mergeCompleteHistoryWithLive(stored.messages,frozen.messages).map(message=>toExportChatMessage(message,frozen.toolChoice,translate)).filter(message=>message!==null);
    if(!messages.length)throw new Error('SHARE_EMPTY');
    owner.options={threadId:owner.threadId,title:sourceTitle,messages,pendingConfirmation:buildExportPendingConfirmation(frozen.pendingConfirmation,translate),labels:{you:translate('chat.share.you'),assistant:translate('chat.share.assistant'),footer:translate('chat.share.footer'),thinking:translate('chat.share.thinking'),truncated:translate('chat.share.truncated'),workspaceImageUnavailable:translate('chat.share.workspaceImageUnavailable')}};sendRender(owner);
-  }catch(error){if(valid(owner)){if(error instanceof ClaudeThreadHydrationUnknownError&&error.httpStatus===401)latest.current.onSessionExpired?.();exportingRef.current=false;setExporting(false);setFailed(true);setOpen(true);}}
+  }catch(error){if(valid(owner)){if(error instanceof ClaudeThreadHydrationUnknownError&&error.httpStatus===401)latest.current.onSessionExpired?.();setOpen(true);exportingRef.current=false;setExporting(false);setFailed(true);}}
  }
  function backFromPreview(){
   if(!previewRef.current||downloadingRef.current)return;
@@ -86,7 +101,7 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
   if(message.type==='preview'){
    if(!exportingRef.current)return;const files=await importImages(message.images,owner);if(!valid(owner)){releaseNativeFiles(files.map(file=>file.id));return;}
    replacePreview({images:files,fileName:message.fileName,partial:message.partial});
-   if(!message.partial){exportingRef.current=false;setExporting(false);setOpen(true);}return;
+   if(!message.partial){setOpen(true);exportingRef.current=false;setExporting(false);}return;
   }
   if(!downloadingRef.current||message.deliveryId!==owner.deliveryId)return;
   let files:Preview['images']=[];
@@ -97,7 +112,9 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
  function receive(event:WebViewMessageEvent){
   if(event.nativeEvent.url!==url)return;const message=readChatImageEvent(event.nativeEvent.data);if(!message)return;
   if(message.type==='ready'){
-   if(documentId.current&&documentId.current!==message.documentId)documentFailed();documentId.current=message.documentId;
+   if(documentId.current&&documentId.current!==message.documentId)documentFailed();
+   reloadRequired.current=false;
+   documentId.current=message.documentId;
    const owner=job.current;if(owner)sendRender(owner);return;
   }
   const owner=job.current;if(!owner||!valid(owner)||message.documentId!==documentId.current||message.requestId!==owner.id)return;
@@ -105,13 +122,20 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
   if(message.type==='workspaceImage'){void workspaceImage(message,owner);return;}
   if(message.type==='failed'){
    if(message.deliveryId&&message.deliveryId!==owner.deliveryId)return;
-   if(message.deliveryId){downloadingRef.current=false;setDownloading(false);}else{exportingRef.current=false;setExporting(false);}setFailed(true);setOpen(true);return;
+   setOpen(true);
+   if(message.deliveryId){downloadingRef.current=false;setDownloading(false);}else{exportingRef.current=false;setExporting(false);}setFailed(true);return;
   }
-  receipts.current=receipts.current.catch(()=>{}).then(()=>apply(message,owner)).catch(()=>{if(valid(owner)){exportingRef.current=false;downloadingRef.current=false;setExporting(false);setDownloading(false);setFailed(true);setOpen(true);}});
+  receipts.current=receipts.current.catch(()=>{}).then(()=>apply(message,owner)).catch(()=>{if(valid(owner)){setOpen(true);exportingRef.current=false;downloadingRef.current=false;setExporting(false);setDownloading(false);setFailed(true);}});
  }
- function documentFailed(){documentId.current='';const pending=Boolean(job.current);reset();if(pending){setFailed(true);setOpen(true);}}
+ function documentFailed(){
+  reloadRequired.current=true;
+  documentId.current='';
+  const pending=Boolean(job.current);
+  if(pending)setOpen(true);
+  reset();
+  if(pending)setFailed(true);
+ }
  function download(){const owner=job.current;if(!owner||!previewRef.current||previewRef.current.partial||downloadingRef.current||!documentId.current)return;downloadingRef.current=true;setDownloading(true);setFailed(false);owner.deliveryId=requestId();post({type:'prepare',documentId:documentId.current,requestId:owner.id,deliveryId:owner.deliveryId});}
- function retry(){if(!documentId.current)view.current?.reload();void start();}
  const button=(label:string,onPress:()=>void,disabled=false)=><Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={[styles.button,{borderColor:colors['color-border-paper'],opacity:disabled?0.5:1}]}><InkLabel style={text}>{label}</InkLabel></Pressable>;
  const cardWidth=Math.max(1,Math.min(preview?384:344,width-32)),imageWidth=Math.max(1,cardWidth-40.4);
  return <>
@@ -128,7 +152,7 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
       {preview.images.map(file=><Image key={file.id} source={{uri:file.uri}} accessibilityLabel={t('chat.share.previewTitle')} style={{width:imageWidth,height:imageWidth*file.height/file.width}} resizeMode="contain"/>)}
      </ScrollView>:<View style={styles.content}>{exporting?<><ActivityIndicator color={colors['color-text-muted']}/><InkLabel style={text}>{t('chat.share.preparingPreview')}</InkLabel></>:<>
       {button(t(link.busy?'noteShare.creating':link.copied?'noteShare.copied':'chat.share.copyLink'),()=>void link.copy(),link.busy||!threadId)}<InkLabel style={muted}>{t('externalShare.linkHint')}</InkLabel>{link.url?<InkLabel selectable style={text}>{link.url}</InkLabel>:null}{link.error?<InkLabel accessibilityRole="alert" style={{color:colors['color-state-error']}}>{link.error}</InkLabel>:null}
-      {button(t('chat.share.exportImage'),retry,!threadId||!url||link.busy)}<InkLabel style={muted}>{t('chat.share.exportImageHint')}</InkLabel>
+      {button(t('chat.share.exportImage'),()=>void start(),!threadId||!url||link.busy)}<InkLabel style={muted}>{t('chat.share.exportImageHint')}</InkLabel>
      </>}</View>}
      {preview?<InkLabel numberOfLines={1} style={[muted,{fontSize:11.52,marginTop:8.8}]}>{preview.fileName+(!preview.partial&&preview.images.length>1?' · '+t('chat.share.partsInfo',{count:preview.images.length}):'')}</InkLabel>:null}
      {exporting&&progress?<View accessibilityRole="progressbar" accessibilityValue={{min:0,max:progress.total,now:progress.done}} style={styles.progress}><InkLabel style={muted}>{t('chat.share.rendering')+' '+Math.round(progress.done/progress.total*100)+'%'}</InkLabel></View>:null}

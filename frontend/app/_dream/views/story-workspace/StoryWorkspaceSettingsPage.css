@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
 /* [Sync] 2026-12-20: Keep active categories and work tabs within the touch viewport. */
 /* [Sync] 2026-12-18: Keep retry feedback inline and narrow horizontal navigation focus within the visible scrollport. */
 /* [Input] Story Workspace Settings structure, semantic theme tokens, and the shared 767px narrow-layout boundary. */
@@ -106,6 +107,12 @@
   border: 0;
   font: inherit;
   font-size: 13px;
+}
+
+.story-workspace-settings__sidebar input::placeholder,
+.model-config-section input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
 }
 
 .story-workspace-settings__sidebar input:focus-visible {

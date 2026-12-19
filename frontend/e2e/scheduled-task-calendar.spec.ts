@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Distinguish finished catalog reads from cancellation of a pending editor request and its late response.
 // [Sync] 2026-12-19: Identify the model combobox by its accessible name independently of its selected option.
 // [Sync] 2026-12-18: retain unknown run identities across dates, and isolate delayed mutations and conflict reads.
 // [Sync] 2026-12-18: require explicit model recovery without changing the user's task draft.
@@ -503,9 +504,44 @@ test('edit changes a task to every ten minutes through the production DTO', asyn
 });
 
 for (const alias of [null, 'retired-model']) {
-  test(`scheduled editor preserves ${alias ?? 'legacy null'} during catalog failures until an explicit model choice`, async ({page}) => {
+  test(`scheduled editor preserves ${alias ?? 'legacy null'} during catalog failures until an explicit model choice`, async ({page}, testInfo) => {
     const fixture = await installFixtures(page, {savedModelAlias: alias, firstEditConflict:false});
     const {dialog} = await openCalendar(page);
+    const reads = await page.evaluateHandle(() => {
+      type Read = { status: number | 'pending' | 'rejected'; abort: 'pending' | 'settled' | 'missing signal' | null };
+      const records: Read[] = [];
+      const fetch = window.fetch.bind(window);
+      let hold = false;
+      let release: ((response: Response) => void) | undefined;
+      window.fetch = (input, init) => {
+        const request = input instanceof Request ? input : null;
+        const url = new URL(request?.url ?? String(input), location.href);
+        if (url.pathname !== '/api/gateway/models' || (init?.method ?? request?.method ?? 'GET') !== 'GET') {
+          return fetch(input, init);
+        }
+        const signal = init?.signal ?? request?.signal;
+        const read: Read = {status:'pending', abort:signal ? null : 'missing signal'};
+        records.push(read);
+        const aborted = () => { read.abort = read.status === 'pending' ? 'pending' : 'settled'; };
+        if (signal?.aborted) aborted();
+        else signal?.addEventListener('abort', aborted, {once:true});
+        // Forward the original request and promise unmodified. The single held
+        // read below exercises late delivery without aborting a browser request.
+        const result = hold ? new Promise<Response>(resolve => { release = resolve; }) : fetch(input, init);
+        hold = false;
+        void result.then(response => { read.status = response.status; }, () => { read.status = 'rejected'; });
+        return result;
+      };
+      return {
+        records,
+        holdNext() { hold = true; },
+        async deliverLateEmptyCatalog() {
+          if (!release) throw Error('Missing pending model catalog read');
+          release(Response.json({data:[],defaultModelAlias:null}));
+          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        },
+      };
+    });
     let catalog: 'offline' | 'empty' | 'ready' = 'offline';
     await page.route('**/api/gateway/models', route => {
       if (catalog === 'offline') return route.fulfill({status:503,json:{detail:'unavailable'}});
@@ -545,6 +581,33 @@ for (const alias of [null, 'retired-model']) {
     await editor.getByRole('button',{name:'高级',exact:true}).click();
     await expect(model).toHaveValue('dream-fast');
     await expect(save).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+
+    await reads.evaluate(trace => trace.holdNext());
+    await edit.click();
+    await expect(editor.getByLabel('标题')).toBeFocused();
+    await expect(save).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    expect(await reads.evaluate(trace => trace.records.at(-1))).toEqual({status:'pending',abort:'pending'});
+
+    await edit.click();
+    await editor.getByRole('button',{name:'高级',exact:true}).click();
+    await expect(save).toBeEnabled();
+    await reads.evaluate(trace => trace.deliverLateEmptyCatalog());
+    await expect(model).toHaveValue('dream-fast');
+    await expect(save).toBeEnabled();
+    await expect(editor.getByRole('alert')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    expect(fixture.getEditBodies()).toHaveLength(1);
+    const records = await reads.evaluate(trace => trace.records);
+    await testInfo.attach('calendar-model-read-lifecycle', {body:JSON.stringify(records),contentType:'application/json'});
+    expect(records).toEqual([
+      {status:503,abort:null}, {status:200,abort:null}, {status:200,abort:null}, {status:200,abort:null},
+      {status:200,abort:'pending'}, {status:200,abort:null},
+    ]);
     expect(fixture.getUnexpected()).toEqual([]);
   });
 }

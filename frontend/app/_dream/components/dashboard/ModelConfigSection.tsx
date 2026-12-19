@@ -1,8 +1,10 @@
+// [Sync] 2026-12-20: Associate model controls with visible headings and name temporary fields by purpose and row.
 // [Sync] 2026-12-19: Keep the inactive sandbox network choice legible and allow the control to grow with text.
 // [Sync] 2026-10-29: consume shared model-settings lifecycle; original Web DOM, CSS and business controls remain.
 // [Input] Shared Settings model/configuration state and original dashboard design tokens.
 // [Output] Original Web model, prompt, workspace, approval and tool environment controls.
 // [Pos] Browser renderer for canonical Settings model configuration.
+import { useId } from 'react';
 import useModelConfig,{parseSandboxNetworkDomains,parseSandboxFsWritePaths} from '../../hooks/useModelConfig';
 import {imageModelAvailabilityMessage,type GatewayModel} from '../../api/gatewayModelsApi';
 export type {SandboxNetworkMode} from '../../hooks/useModelConfig';
@@ -47,6 +49,7 @@ function ModelChoices({ models, selected, kind, disabled, defaultAlias, onChange
 }
 
 export default function ModelConfigSection() {
+  const fieldId = useId();
   const {
     systemPrompt,setSystemPrompt,workspaceMode,sandboxNetworkMode,sandboxNetworkDomains,sandboxNetworkSaving,
     sandboxNetworkStatus,sandboxNetworkAddingDomain,setSandboxNetworkAddingDomain,sandboxNetworkNewDomain,setSandboxNetworkNewDomain,sandboxFsPaths,
@@ -79,7 +82,7 @@ export default function ModelConfigSection() {
   const sandboxFsPathsList = parseSandboxFsWritePaths(sandboxFsPaths);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+    <div className="model-config-section" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       {/* Model */}
       <div>
         <p style={{ margin: '0 0 0.65rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
@@ -143,10 +146,11 @@ export default function ModelConfigSection() {
 
       {/* System Prompt */}
       <div>
-        <p style={{ margin: '0 0 0.65rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+        <p id={`${fieldId}-prompt`} style={{ margin: '0 0 0.65rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
           系统提示词 / System Prompt
         </p>
         <textarea
+          aria-labelledby={`${fieldId}-prompt`}
           value={systemPrompt}
           onChange={(event) => { setSystemPrompt(event.target.value); setDirty(true); }}
           rows={5}
@@ -185,7 +189,7 @@ export default function ModelConfigSection() {
       {/* Workspace mode */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
         <div>
-          <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+          <p id={`${fieldId}-workspace`} style={{ margin: 0, fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
             工作区模式 / Workspace Mode
           </p>
           <p style={{ margin: '0.2rem 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
@@ -195,6 +199,7 @@ export default function ModelConfigSection() {
         <button
           type="button"
           onClick={handleWorkspaceToggle}
+          aria-labelledby={`${fieldId}-workspace`}
           aria-pressed={workspaceMode}
           style={{
             flexShrink: 0,
@@ -278,11 +283,12 @@ export default function ModelConfigSection() {
         {sandboxNetworkEnabled ? (
           <div style={{ borderLeft: '3px solid var(--color-border-paper)', paddingLeft: '1.35rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <div>
-              <p style={{ margin: '0 0 0.55rem', fontSize: '0.88rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+              <p id={`${fieldId}-domains`} style={{ margin: '0 0 0.55rem', fontSize: '0.88rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                 域允许列表
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <select
+                  aria-labelledby={`${fieldId}-domains`}
                   value={sandboxNetworkMode === 'open' ? 'open' : 'allowlist'}
                   onChange={(event) => handleSandboxNetworkPolicySelect(event.target.value)}
                   style={{ ...fieldStyle, maxWidth: '24rem', height: '3.15rem', fontWeight: 700 }}
@@ -355,6 +361,7 @@ export default function ModelConfigSection() {
                           handleAddSandboxNetworkDomain();
                         }
                       }}
+                      aria-label="允许的域名"
                       placeholder="example.com 或 *.example.com"
                       autoFocus
                       style={{ ...fieldStyle, maxWidth: '24rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.82rem' }}
@@ -517,6 +524,7 @@ export default function ModelConfigSection() {
                     handleAddSandboxFsPath();
                   }
                 }}
+                aria-label="允许写入的绝对路径"
                 placeholder="/absolute/path"
                 autoFocus
                 style={{ ...fieldStyle, maxWidth: '24rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.82rem' }}
@@ -625,6 +633,7 @@ export default function ModelConfigSection() {
             <div key={i} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               <input
                 type="text"
+                aria-label={`环境变量名 ${i + 1}`}
                 placeholder="KEY"
                 value={ev.key}
                 onChange={(e) => handleUpdateEnvVar(i, 'key', e.target.value)}
@@ -632,6 +641,7 @@ export default function ModelConfigSection() {
               />
               <input
                 type="password"
+                aria-label={`环境变量值 ${i + 1}`}
                 placeholder="value"
                 value={ev.value}
                 onChange={(e) => handleUpdateEnvVar(i, 'value', e.target.value)}
@@ -639,6 +649,7 @@ export default function ModelConfigSection() {
               />
               <button
                 type="button"
+                aria-label={`移除环境变量 ${i + 1}`}
                 onClick={() => handleRemoveEnvVar(i)}
                 style={{
                   flexShrink: 0,

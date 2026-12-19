@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
 /* [Input] The available width of an independent story, character or scene review page. */
 /* [Output] Responsive search, status filters, sorting, bulk actions and pagination. */
 /* [Pos] Story Workspace review tables. Horizontal data scrolling belongs to the table shell. */
@@ -68,6 +69,11 @@
   border-radius: 999px;
   font: inherit;
   font-size: 14px;
+}
+
+.story-workspace-toolbar__search::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
 }
 
 .story-workspace-toolbar__search:focus,

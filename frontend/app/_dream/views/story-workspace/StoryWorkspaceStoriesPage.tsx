@@ -1,6 +1,7 @@
 // [Input] Story Workspace stories REST list and local search/filter/sort/page state.
 // [Output] Render the stories route with pending-only selection and table controls.
 // [Pos] /story-workspace/stories page.
+// [Sync] 2026-12-20: Separate missing pages, unmatched story conditions and generated-file sync guidance.
 import { useEffect, useState } from 'react';
 import { batchReviewResources } from '../../api/storyWorkspaceReviewApi';
 import {
@@ -53,6 +54,7 @@ export function StoryWorkspaceStoriesPage({ onReview, refreshNonce = 0 }: StoryW
     perPage: 20,
   });
   const { refetch: refetchStories } = stories;
+  const hasConditions = debouncedQuery.trim() !== '' || reviewStatuses.length > 0 || storyTypes.length > 0;
 
   useEffect(() => {
     if (refreshNonce > 0) refetchStories();
@@ -138,8 +140,12 @@ export function StoryWorkspaceStoriesPage({ onReview, refreshNonce = 0 }: StoryW
           {stories.error.message}
         </div>
       ) : stories.data.length === 0 ? (
-        <div className="story-workspace-table-message">
-          PostgreSQL 中暂无故事索引；已生成文件请在对应 Dream 执行页检查同步状态。
+        <div className="story-workspace-table-message" role="status">
+          {stories.pagination.total > 0 && stories.pagination.page > 1
+            ? '本页暂无内容，请返回上一页。'
+            : hasConditions
+              ? '没有符合条件的故事。请修改搜索词或取消筛选。'
+              : '故事列表暂时为空。若已生成文件，请在对应的 Dream 执行页检查同步状态。'}
         </div>
       ) : (
         <StoryWorkspaceStoryTable

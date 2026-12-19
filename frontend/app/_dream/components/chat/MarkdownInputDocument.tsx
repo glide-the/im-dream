@@ -1,4 +1,5 @@
 'use client';
+// [Sync] 2026-12-20: Route keys by the latest accepted native state, including before the editor rerenders.
 // [Input] A local native editor state and the unchanged production Tiptap MarkdownInputEditor.
 // [Output] Rich Markdown changes, keyboard submit intent, focus and measured editor height.
 // [Pos] DOM-only editor document embedded inside the RN composer; no application shell or business API calls.
@@ -18,6 +19,7 @@ export default function MarkdownInputDocument() {
   const container=useRef<HTMLDivElement>(null);
   const composing=useRef(false);
   const deferred=useRef<ComposerDocumentState|null>(null);
+  const keyboard=useRef({disabled:true,skillMenuOpen:false});
   function emit(event:ComposerDocumentPayload) {
     window.ReactNativeWebView?.postMessage(JSON.stringify({...event,documentId:identity.current}));
   }
@@ -28,6 +30,8 @@ export default function MarkdownInputDocument() {
       if (next.documentId !== identity.current || next.revision <= revision.current) return;
       if (composing.current) {if(!deferred.current || next.revision > deferred.current.revision)deferred.current=next;return;}
       revision.current=next.revision;
+      // A key can arrive after the bridge message but before React commits the new props.
+      keyboard.current={disabled:next.disabled,skillMenuOpen:next.skillMenuOpen===true};
       setState(current=>({...next,value:next.eventCount >= editCount.current ? next.value : current.value}));
       if (next.theme === 'system') document.documentElement.removeAttribute('data-theme');
       else document.documentElement.dataset.theme=next.theme;
@@ -63,8 +67,13 @@ export default function MarkdownInputDocument() {
       onChange={value=>{editCount.current+=1;setState(current=>({...current,value}));emit({type:'change',value,eventCount:editCount.current});}}
       onFocus={()=>emit({type:'focus'})} onBlur={()=>emit({type:'blur'})}
       onKeyDown={event=>{
-        if(state.disabled || event.nativeEvent.isComposing || composing.current)return;
-        if(state.skillMenuOpen && ['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();emit({type:'keydown',key:event.key as 'ArrowDown'|'ArrowUp'|'Enter'|'Tab'|'Escape'});return;}
+        if(event.nativeEvent.isComposing || composing.current)return;
+        const {disabled,skillMenuOpen}=keyboard.current;
+        if(disabled){
+          if(event.key==='Enter')event.preventDefault();
+          return;
+        }
+        if(skillMenuOpen && ['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();emit({type:'keydown',key:event.key as 'ArrowDown'|'ArrowUp'|'Enter'|'Tab'|'Escape'});return;}
         if(shouldSendMessageOnKeyDown({key:event.key,shiftKey:event.shiftKey,isComposing:false})){event.preventDefault();emit({type:'submit'});}
       }} />
   </div>;

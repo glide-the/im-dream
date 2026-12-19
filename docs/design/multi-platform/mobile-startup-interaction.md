@@ -1,3 +1,7 @@
+<!-- [Sync] 2026-12-20: 定义 iOS 诊断浮标与当前输入框相交时的临时避让、手动定位和清理。 -->
+<!-- [Sync] 2026-12-20: 浮动入口按当前可见的诊断页与原生分享任务共同决定是否恢复。 -->
+<!-- [Sync] 2026-12-20: 关于页的诊断内容按栏目可见性收起重复入口，原独立窗口继续管理自身展示。 -->
+<!-- [Sync] 2026-12-20: 定义开发者页受限高度、安全区、操作反馈与采样空状态。 -->
 <!-- [Sync] 2026-11-04: 角色渲染采用共享v4.2组件；保留历史呼吸图，开屏展示计时保持原规则。 -->
 <!-- [Sync] 2026-11-03: 诊断浮动按钮复用启动页同源StartupArtwork深浅色SVG资源；原触摸、拖动、层级与诊断返回流程保持。 -->
 <!-- [Sync] 2026-11-03: 同场景RCTAlertController窗口采用精确层级适配，原确认与系统窗口所有权保持。 -->
@@ -52,11 +56,93 @@ Python已由`EmbeddedDreamBackend`在后台启动。用户需要前端在准备�
 
 两页产品骨架直接位于[独立PRD](../../prd/mobile-app/mobile-startup.md#页面设计)。原登录弹窗由现有`presentLogin`处理，开发者页不改登录提交或关闭次序。
 
+### 开发者页布局与采样反馈
+
+#### 背景与问题
+
+最大辅助字号下，返回和页名并排挤压，页名有字超出屏幕。横屏或按钮换行后，固定首尾挤占日志阅读区。缺少采样能力时，空图仍提示等待连续计数。线程名称沿用图线颜色时，部分浅色图例难读。
+
+#### 目标与边界
+
+按[应用规范](../../prd/Kastention-App-UI-Guidelines-v3.1.pdf)第 6 至 8、15 至 16 页和[开发者页骨架](../../prd/mobile-app/mobile-startup.md#开发者页)，保留系统文字缩放和完整原文。固定首尾方便阅读时直接操作，全页滚动方便矮屏阅读。高度充足时采用原固定操作区，剩余空间不足时将标题和操作并入原滚动区，返回持续固定。沿用单一 `RuntimeDiagnostics`、原订阅与 `NativeBackView`，启动、身份、采样预算、错误内容和摘要格式保持原合同。
+
+#### 概念与规则
+
+- `SessionGate` 的绝对覆盖层独立使用安全区。`AboutView` 沿用业务页安全区和底栏，iOS 独立诊断窗口沿用宿主约束。各入口仅处理一次安全区。
+- 依据页面实际高度、操作换行和系统文字缩放预留阅读与反馈空间。常规页头标题在返回右侧换行。受限时标题移至正文首部，刷新与复制移至同一个 `ScrollView` 末尾。文字按宽度换行，长日志可选择。反馈沿用按钮下方的实时提示，反馈文本变化不切换布局或主动滚动。
+- `RuntimePerformanceCharts` 按 `status` 和现有样本判断。无采样能力且无历史时只保留区标题、禁用的暂停按钮与原因。采样中等待连续样本，失败和暂停保留已有历史。趋势线和色标共享系列颜色，线程名称和编号使用主文字色。
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as RuntimeDiagnostics
+  participant Manager as BackendRuntimeManager
+  participant Clipboard as InkRuntime
+  User->>Page: 从启动页、关于或浮动入口打开
+  Page->>Manager: 读取快照并观察前台状态
+  Manager-->>Page: 启动、采样和错误原文
+  Page-->>User: 固定返回，按可用空间安排正文和操作
+  User->>Page: 阅读日志并刷新
+  Page->>Manager: getSnapshot()
+  Manager-->>Page: 现有结果
+  Page-->>User: 原位提示状态已刷新
+  User->>Page: 复制诊断摘要
+  Page->>Clipboard: copyText(当前摘要)
+  Clipboard-->>Page: 写入成功
+  Page-->>User: 原位提示诊断摘要已复制
+  User->>Page: 返回
+  Page->>Manager: 解除本页观察
+  Page-->>User: 回到原页面或原弹窗
+```
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as RuntimeDiagnostics
+  participant Chart as RuntimePerformanceCharts
+  participant Clipboard as InkRuntime
+  Page->>Chart: 传入采样状态和已有样本
+  alt 采样能力不可用且无历史
+    Chart-->>User: 说明原因，禁用暂停
+  else 读取失败且有历史
+    Chart-->>User: 显示读取失败和原图时间
+    Page->>Chart: 后续成功样本建立新基线
+    Chart-->>User: 连续计数后恢复趋势，保留断点
+  end
+  User->>Page: 复制诊断摘要
+  Page->>Clipboard: copyText(当前摘要)
+  Clipboard-->>Page: 写入失败
+  Page-->>User: 提示复制失败，保留日志和位置
+  User->>Page: 再次点按复制
+  Page->>Clipboard: copyText(本次摘要)
+  Clipboard-->>Page: 写入成功
+  Page-->>User: 原位更新反馈
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Measure
+  Measure --> Fixed: 阅读空间充足
+  Measure --> Scroll: 剩余高度不足
+  Fixed --> Scroll: 可用高度降低或文字放大后空间不足
+  Scroll --> Fixed: 可用空间恢复
+  Fixed --> Fixed: 刷新或复制结果
+  Scroll --> Scroll: 刷新或复制结果
+  Fixed --> [*]: 返回原入口
+  Scroll --> [*]: 返回原入口
+```
+
+| 检查入口与条件 | 可观察结果 |
+| --- | --- |
+| 启动错误、普通字号、长日志 | 操作固定，复制失败重试保留原文和位置，每次点按至多一次写入，无额外启动或会话请求 |
+| 关于及独立窗口、窄屏大字与矮横屏、明暗外观 | 标题完整、返回常驻、末尾操作与反馈可达，切换布局保留原观察，退出后回到原入口 |
+| 无采样能力、首次采样、失败后恢复、前后台切换 | 空状态与采样能力一致，恢复后保留历史和断点，图例名称和编号使用正文色 |
+
 ### Android 宿主与诊断复制
 
 [Android 宿主](../../../frontend/android/app/src/main/java/com/inkmemory/mobile/MainActivity.kt)通过 `ReactActivity` 继承 `AppCompatActivity`。原系统 Material 主题缺少 AppCompat 窗口属性。[应用主题](../../../frontend/android/app/src/main/res/values/styles.xml)沿用 `Theme.InkMemory` 标识，父主题采用已有依赖提供的 `Theme.AppCompat.DayNight.NoActionBar`，匹配系统明暗模式，保留原系统栏配置和单个应用页头。系统栏图标对比度、首帧颜色与底部操作可达性按明暗两种模式分别检查。
 
-[开发者控制页](../../../frontend/src/components/RuntimeDiagnostics.native.tsx)支持长按选择单项错误，固定按钮负责复制完整摘要。原 Android 宿主缺少该按钮调用的 `copyText`。在 [InkRuntime](../../../frontend/android/app/src/main/java/com/inkmemory/mobile/InkRuntimePackage.kt) 补齐共享方法，复用原按钮和反馈位置。诊断、对话、工具、插件、图表、写作和链接分享沿用各自原有的文本来源与触发条件。启动失败时只开放原诊断路径，业务入口仍由启动结果和会话控制。
+[开发者控制页](../../../frontend/src/components/RuntimeDiagnostics.native.tsx)支持长按选择单项错误，操作区按钮负责复制完整摘要。原 Android 宿主缺少该按钮调用的 `copyText`。在 [InkRuntime](../../../frontend/android/app/src/main/java/com/inkmemory/mobile/InkRuntimePackage.kt) 补齐共享方法，复用原按钮和反馈位置。诊断、对话、工具、插件、图表、写作和链接分享沿用各自原有的文本来源与触发条件。启动失败时只开放原诊断路径，业务入口仍由启动结果和会话控制。
 
 #### 复制正常时序
 
@@ -513,7 +599,7 @@ sequenceDiagram
 
 ### 概念与规则
 
-SessionGate只将原已登录或loggingIn状态及主题投影给configureDiagnosticsOverlay，原账户刷新、beforeRelease、children和注销接口保持。折叠窗口只命中按钮；打开时在原bridge按需挂载InkRuntimeDiagnostics叶子，继续使用RuntimeDiagnostics的原快照、日志、刷新、复制与前后台观察。
+SessionGate依据原已登录或loggingIn状态、当前诊断页可见性及主题调用configureDiagnosticsOverlay，原账户刷新、beforeRelease、children和注销接口保持。折叠窗口只命中按钮；打开时在原bridge按需挂载InkRuntimeDiagnostics叶子，继续使用RuntimeDiagnostics的原快照、日志、刷新、复制与前后台观察。
 
 浮动入口使用启动页的透明角色图形。`StartupArtwork.native.tsx`读取`src/assets/startup-artwork.json`；现有`sync-startup-artwork.mjs`从同一数据生成iOS `StartupArtwork.imageset`深浅色SVG，系统启动页和诊断按钮共用该资源集。按钮通过原生UIImage加载资源并保留原始蓝白填充及主题线稿色，在原44点按钮内等比完整展示。诊断入口保持静态，启动页与屏保的v4.2动效由共享StartupArtwork组件所有。原无障碍名称、可见性、点击、拖动、窗口层级、安全区和业务返回流程保持。
 
@@ -613,6 +699,130 @@ stateDiagram-v2
 ```
 
 AppState后台暂停与前台重读沿RuntimeDiagnostics原生命周期执行，展示状态与原业务任务状态分别维护。
+
+### 关于页内的开发者入口
+
+**背景与问题**　从关于进入开发者控制页后，登录后的浮动按钮仍可再次打开同一内容。系统最大辅助字号下，浮动按钮遮住标题中的“控”。因为按钮可以拖动，给标题预留固定右边距仍会遮盖其他位置的内容。
+
+**目标与边界**　[开发者页](../../prd/mobile-app/mobile-startup.md#开发者页)可见期间收起重复入口，保留原窗口、按钮位置、诊断数据和业务现场。独立窗口自身使用 `setEnabled(false)` 会关闭其诊断视图。登录后业务子树中的诊断页与[原生分享卡片](react-native-web-project-structure.md#ios-分享卡片与诊断浮动入口)分别申请隐藏，`SessionGate` 统一决定入口状态。启动页沿原 `diagnostics` 状态，独立 `RuntimeDiagnosticsWindow` 沿原窗口开关。
+
+**概念与规则**　`StoryWorkspaceSettingsPage` 将当前栏目状态经 `AboutView` 的 `active` 传给 `RuntimeDiagnostics`。业务诊断页在此页处于当前栏目时申请隐藏，失活或卸载时释放自身的申请。分享卡片、长图生成或下载仍在进行时继续隐藏。全部申请释放后恢复原资格判断。`SessionGate` 根据最新会话、登录展示状态和启动诊断状态重新计算 `enabled`。主题变化沿用当前可见性。iOS 在同一场景复用原 `NativeDiagnosticsOverlay`，保留原拖动位置与安全区调整。该状态变化只影响入口展示。
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as RuntimeDiagnostics
+  participant Gate as SessionGate
+  participant Runtime as InkRuntime
+  User->>Page: 从关于打开控制页
+  Page->>Gate: 报告业务子树中的诊断页可见
+  Gate->>Runtime: 隐藏浮动入口
+  User->>Page: 切换栏目或返回关于
+  Page->>Gate: 释放可见状态
+  alt 全部业务申请已释放且原入口当前可用
+    Gate->>Runtime: 恢复原入口和当前位置
+  else 仍有分享申请或原入口不可用
+    Gate->>Runtime: 保持隐藏
+  end
+  opt 切回仍保留控制页的栏目
+    Page->>Gate: 再次报告可见
+    Gate->>Runtime: 隐藏浮动入口
+  end
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Floating: 会话有效且原入口可用
+  Floating --> AboutDiagnostics: 从关于进入控制页，隐藏重复入口
+  AboutDiagnostics --> Floating: 切换栏目或返回且全部申请释放、原资格仍有效
+  AboutDiagnostics --> Sharing: 切换栏目或返回，分享仍在进行
+  Floating --> Sharing: 分享卡片打开
+  Sharing --> Floating: 全部申请释放且原资格仍有效
+  Sharing --> AboutDiagnostics: 分享结束时业务诊断页仍可见
+  Sharing --> Hidden: 退出登录或原入口不可用
+  Floating --> AboutDiagnostics: 切回控制页所在栏目
+  AboutDiagnostics --> Hidden: 会话失效或退出登录
+  Hidden --> Floating: 登录窗口展示或会话恢复，原入口可用
+  Floating --> SeparateWindow: 点击浮动按钮
+  SeparateWindow --> Floating: 原窗口返回
+  SeparateWindow --> Hidden: 取消登录或会话失效
+```
+
+异常与恢复沿用上方“展示失败与恢复”时序。组件验证应覆盖切换栏目、返回关于、会话失效、主题切换、启动页和独立窗口，核对原登录流程、草稿、订阅与请求次数。模拟器另验大字标题无遮挡，返回后按钮在原可用位置。
+
+### 输入框与浮动入口
+
+**背景与问题**　按规范第 6、8、15、16 页核对键盘、安全区、操作恢复与触控。375 点宽模拟器的长草稿返回画面中，浮动按钮位于 `(319, 176.75, 44, 44)`，输入框位于 `(25, 152, 325, 182)`，两者重叠 31 × 44 点。键盘收起后按钮和编辑框各自调整位置，失焦的原稿仍需可读。测量值仅用于复现场景。
+
+**目标与边界**　固定缩窄输入框会改变换行与光标位置，按草稿长度隐藏会让用户在编辑期间失去入口。采用当前可见输入框的实际窗口矩形，临时调整 iOS 原浮动按钮。保持现有登录与授权、分享及开发者页显示条件、草稿、发送和停止路径。网页与其他平台沿用原布局。
+
+**概念与规则**
+
+1. 已登录业务子树只报告当前可见的原生 Chat 编辑区。外层区域移动时，即使编辑框自身尺寸相同也重新测量。对话首页与已有对话共用输入框，侧边聊天显示时采用侧边输入框。布局、激活、键盘与窗口尺寸变化后重新测量。失活、离开、卸载或更换账户时撤销对应矩形。旧实例的迟到测量和清理均不得覆盖新实例。
+2. `SessionGate` 沿用 `configureDiagnosticsOverlay` 传递当前矩形与原显示资格。只传窗口坐标与尺寸。缺少有效矩形时按原规则定位。分享、生成、下载、业务诊断页或启动诊断要求隐藏时继续隐藏。矩形变化不触发登录、关闭独立诊断窗口或提交业务数据。
+3. `DiagnosticsOverlayController` 按当前安全区、键盘与原归一化位置计算按钮完整 44 × 44 点触控区。在同一坐标系与输入框求交，仅相交时优先向上避让，保留横向位置。上方空间不足时优先检查左右侧可用位置。仍受限时在安全范围内尽量减少相交，避免把按钮推到下方发送区。保留完整命中范围与拖动能力。
+4. 临时位置只参与当前布局。用户拖动或使用读屏定位时以主动操作为准，保留原移动能力。输入框离开或恢复空间后按用户位置重新布局。键盘动画、旋转与主题变化保持同一窗口。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as 原生对话输入框
+    participant G as SessionGate
+    participant R as InkRuntime
+    participant O as DiagnosticsOverlayController
+    U->>C: 编辑草稿、收起键盘或返回对话
+    C->>G: 当前可见编辑区的窗口矩形
+    G->>R: configureDiagnosticsOverlay 同步矩形与原显示资格
+    R->>O: 入口可用时按当前窗口布局
+    alt 按钮触控区与输入框相交
+        O->>O: 优先向上临时避让，保留用户位置
+    else 没有相交
+        O->>O: 沿用用户位置
+    end
+    opt 用户拖动或读屏定位
+        U->>O: 选择新位置
+        O->>O: 按原规则更新归一化位置
+    end
+    C->>G: 离开对话，撤销本输入框的矩形
+    G->>R: 依据当前页面与资格更新浮标
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as 原生对话输入框
+    participant G as SessionGate
+    participant R as NativeDiagnosticsOverlay
+    alt 切换页面后旧测量迟到
+        C-->>G: 原输入框的延迟回执
+        G->>G: 仅保留当前有效输入框的矩形
+    else 空间不足
+        R->>R: 在安全区内尽量减少遮挡，保持入口可移动
+        U->>C: 收起键盘或旋转
+        C->>G: 重新测量
+        G->>R: 传递当前有效矩形并重新定位
+    else 分享、诊断页或会话状态要求隐藏
+        G->>R: 保持隐藏
+        C-->>G: 更新或撤销输入框矩形
+        G->>R: 仅在恢复显示资格后按当前布局定位
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Hidden
+    Hidden --> Placing: 原显示资格满足
+    state Placing <<choice>>
+    Placing --> Preferred: 无有效相交或用户主动定位
+    Placing --> Adjusted: 与当前编辑区相交
+    Preferred --> Placing: 布局或输入框变化
+    Adjusted --> Placing: 键盘、窗口或输入框变化
+    Adjusted --> Preferred: 离开对话或用户主动移动
+    Preferred --> Hidden: 失去显示资格
+    Adjusted --> Hidden: 失去显示资格
+```
+
+**验收与证据边界**　亮色、暗色与跟随系统分别检查空稿、长稿、键盘开合、返回、侧边聊天、横竖屏和空间受限场景。空间足够时核对浮标与输入框无相交，点按原遮挡处能编辑，发送及停止仍可用。拖动、读屏定位、打开诊断再返回时核对位置和草稿。另查分享关闭、隐藏期间回显、会话失效、输入框交接与卸载。组件测试覆盖矩形与显示条件，iOS 模拟器另核真实窗口几何、点按和拖动。真机、读屏与真实账户流程单独留证。
 
 ### 评审与验收状态
 
