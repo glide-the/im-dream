@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: verify bounded search pages, precise cursors and rejection of the legacy search capability.
 # [Sync] 2026-11-04: verify versioned creation origin through the exact consumer.
 # [Input] Actual typed Chat consumers and exact Admin DTO candidates with injected transport.
 # [Output] Named-wire, microsecond/nullable/JSON/final-projection and original-receipt checks without PG.
@@ -26,12 +27,13 @@ def config():
     return AdminDataConfig(base_url="https://admin.example", issuer="https://admin.example/api/auth", resource="https://dream.example/api", service_secret="s" * 32, service_client_id="dream-web")
 
 
-def client(config, handler):
+def client(config, handler, *, advertised=None):
     def transport(request):
         if request.url.path.endswith("/capabilities"):
             return httpx.Response(200, json={"request_id": request.headers["x-request-id"], "data": {
                 "version": "1", "auth": {"issuer": config.issuer, "jwks_uri": config.jwks_uri, "algorithm": "ES256", "resource": config.resource, "clients": {"browser": "dream-browser", "device": "dream-device"}, "scopes": ["dream:read", "dream:write"], "delegations": []},
-                "schema_capabilities": [CONTINUATION_SCHEMA.model_dump()], "operations": [operation.capability.model_dump() for operation in data.CHAT_OPERATIONS],
+                "schema_capabilities": [CONTINUATION_SCHEMA.model_dump()],
+                "operations": advertised if advertised is not None else [operation.capability.model_dump() for operation in data.CHAT_OPERATIONS],
             }})
         return handler(request)
     result = AdminDataClient(config, client=httpx.Client(transport=httpx.MockTransport(transport)), operations=data.CHAT_OPERATIONS)
@@ -39,11 +41,18 @@ def client(config, handler):
     return result
 
 
+SEARCH_INPUT = {
+    "deck_id": "owned-deck", "query": "saved phrase", "search_scope": "messages",
+    "min_score": 0.4, "limit": 25,
+    "before": {"id": "cursor-thread", "updated_at": "2026-09-14T00:00:00.123456Z"},
+}
+
+
 CASES = [
     (data.CREATE_THREAD, "create_thread", {"deck_id": None, "voice_id": None, "title": None}, {"thread_id": "owned-thread", "deck_id": None, "voice_id": None}),
     (data.GET_THREAD, "get_thread", {"thread_id": "owned-thread"}, {"thread": None}),
     (data.LIST_THREADS, "list_threads", {"deck_id": None, "limit": None, "offset": 0}, {"threads": []}),
-    (data.SEARCH_THREADS, "search_threads", {"deck_id": None}, {"threads": []}),
+    (data.SEARCH_THREADS, "search_threads", SEARCH_INPUT, {"threads": [], "has_more": False}),
     (data.DELETE_THREAD, "delete_thread", {"thread_id": "owned-thread"}, {"changed": False}),
     (data.BIND_DECK, "bind_deck", {"thread_id": "owned-thread", "deck_id": "owned-deck"}, {"changed": False}),
     (data.SELECT_VOICE, "select_voice", {"thread_id": "owned-thread", "deck_id": "owned-deck", "voice_id": "owned-voice", "expected_voice_id": None}, {"changed": False}),
@@ -80,6 +89,26 @@ def test_all_named_chat_consumers_use_exact_dto_and_explicit_actor(config, opera
 def test_actor_id_override_is_not_a_domain_input(operation, method, input_value, output):
     with pytest.raises(ValidationError):
         operation.input_dto.model_validate({**input_value, "user_id": "42"})
+
+
+@pytest.mark.parametrize("change", [
+    {"limit": 0}, {"limit": 101}, {"limit": None}, {"min_score": 1.1},
+    {"search_scope": "raw"}, {"before": {"id": "cursor", "updated_at": "yesterday"}},
+])
+def test_search_rejects_invalid_page_requests(change):
+    with pytest.raises(ValidationError):
+        data.SEARCH_THREADS.input_dto.model_validate({**SEARCH_INPUT, **change})
+
+
+def test_search_never_falls_back_to_legacy_full_history(config):
+    legacy = {**data.SEARCH_THREADS.capability.model_dump(), "name": "chat-thread.search",
+              "contract_sha256": "d9113d4abdcc5a8636a8ea38d1fb6b9f2b09867a4db616cb6db6d0c57b50ab0a"}
+    transport = client(config, lambda _: pytest.fail("Unexpected domain request"), advertised=[legacy])
+    with pytest.raises(AdminDataError) as failure:
+        data.AdminChatData(transport).search_threads(
+            data.SEARCH_THREADS.input_dto.model_validate(SEARCH_INPUT), "search-1", access_token="read-only",
+        )
+    assert failure.value.code == "ADMIN_CAPABILITY_UNAVAILABLE"
 
 
 def thread_value():

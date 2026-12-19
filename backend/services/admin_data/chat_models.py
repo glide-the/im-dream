@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: consume bounded search pages with precise update cursors and optional SQL scores.
 # [Sync] 2026-09-27: project owner-filtered task-session source/created navigation DTOs.
 # [Sync] 2026-09-27: project strict independent task-session create/get/launch DTOs.
 # [Sync] 2026-09-26: project strict queued input statuses, revisions and text previews.
@@ -10,6 +11,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import ceil
 import re
 from typing import Annotated, Literal
 
@@ -70,8 +72,26 @@ class ChatThreadDTO(ChatThreadSummaryDTO):
         return PrincipalDTO.validate_canonical_id(value)
 
 
+THREAD_SEARCH_PAGE_SIZE = 100
+THREAD_SEARCH_FUZZY_CHARS = 8192
+THREAD_SEARCH_TEXT_BUDGET = 128 * 1024
+THREAD_SEARCH_EXCERPT_CHARS = 512
+
+
+def thread_search_page_size(query: str, min_score: float) -> int:
+    """Reserve space for JSON escaping and summaries in the Admin response budget."""
+    # 2 * len(query) / (len(query) + len(text)) bounds character similarity.
+    width = THREAD_SEARCH_FUZZY_CHARS
+    if min_score:
+        upper = len(query) * (2 - min_score) / min_score
+        width = ceil(min(width, upper))
+    return min(THREAD_SEARCH_PAGE_SIZE, THREAD_SEARCH_TEXT_BUDGET // max(width, THREAD_SEARCH_EXCERPT_CHARS))
+
+
 class ChatThreadSearchItemDTO(ChatThreadSummaryDTO):
-    messages_text: str
+    messages_text: str = Field(max_length=THREAD_SEARCH_TEXT_BUDGET)
+    message_score: float | None = Field(ge=0, le=1)
+    more_text: bool
 
 
 class ChatMessageDTO(ChatStrictDTO):
@@ -116,8 +136,20 @@ class ThreadListInputDTO(ChatStrictDTO):
     offset: NonnegativeSafeInteger
 
 
+class ThreadSearchBeforeDTO(PresentFieldsDTO):
+    id: EntityId
+    updated_at: str | None
+    text_offset: PositiveSafeInteger | None = None
+    _timestamp = field_validator("updated_at")(validate_timestamp_text)
+
+
 class ThreadSearchInputDTO(ChatStrictDTO):
     deck_id: str | None
+    query: str = Field(pattern=r"^[^\x00]*$")
+    search_scope: Literal["all", "messages", "title"]
+    min_score: float = Field(ge=0, le=1)
+    limit: int = Field(ge=1, le=THREAD_SEARCH_PAGE_SIZE)
+    before: ThreadSearchBeforeDTO | None
 
 
 class ThreadBindDeckInputDTO(ThreadIdInputDTO):
@@ -305,7 +337,14 @@ class ThreadListResultDTO(ChatStrictDTO):
 
 
 class ThreadSearchResultDTO(ChatStrictDTO):
-    threads: list[ChatThreadSearchItemDTO]
+    threads: list[ChatThreadSearchItemDTO] = Field(max_length=THREAD_SEARCH_PAGE_SIZE)
+    has_more: bool
+
+    @model_validator(mode="after")
+    def validate_progress(self) -> ThreadSearchResultDTO:
+        if self.has_more and not self.threads:
+            raise ValueError("Missing search cursor")
+        return self
 
 
 class ChangedResultDTO(ChatStrictDTO):
