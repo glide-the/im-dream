@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Present Notion loading and retry without inferring a source count before a successful read.
 // [Sync] 2026-12-19: Hand native back to the active resource detail and refresh its source list on return.
 // [Sync] 2026-12-18: Use lightweight resource rows and expose status and availability to native readers.
 // [Input] Account-scoped resource owner, original summary state and caller-owned Settings navigation.
@@ -27,11 +28,15 @@ export default function ConnectorSettingsSection({ownerId,resources,active,focus
  return <View style={s.fill}>
   <ScrollView style={[s.fill,detail!==null?s.hidden:undefined]} contentContainerStyle={s.content} accessibilityElementsHidden={!enabled||detail!==null} importantForAccessibility={enabled&&detail===null?'auto':'no-hide-descendants'}>
    <InkLabel accessibilityRole="header" style={[text,{fontSize:22}]}>资源链接</InkLabel>
-   {summary.loading?<ActivityIndicator color={c['color-text-primary']}/>:null}{summary.error?<View>
+   {summary.loadingLabel?<View style={s.row}>
+    <ActivityIndicator color={c['color-text-primary']}/>
+    <InkLabel style={secondary}>{summary.loadingLabel}</InkLabel>
+   </View>:null}
+   {summary.error?<View>
     <InkLabel accessibilityRole="alert" style={{color:c['color-state-error']}}>{summary.error}</InkLabel>
     <Pressable accessibilityRole="button" style={{minHeight:44,justifyContent:'center'}} onPress={()=>void summary.loadConnectors()}><InkLabel style={{color:c['color-action-link']}}>重试</InkLabel></Pressable>
    </View>:null}
-   {card('Notion',`在详情页管理账号授权、数据库、页面和索引同步。${summary.notionConnector?`最近交互 ${summary.notionLastInteraction}`:'暂无交互'} · ${summary.notionConnector?.sources.length??0} 个来源`,summary.notionStatusLabel,()=>{setNotionVisited(true);setDetail('notion');})}
+   {card('Notion',`在详情页管理账号授权、数据库、页面和索引同步。${summary.notionDetail}`,summary.notionStatusLabel,()=>{setNotionVisited(true);setDetail('notion');})}
    {card('飞书','飞书资源连接开放后，可从这里管理已授权知识源。','占位 · 暂不可用')}
    <ClaudeMcpResourceSection api={resources.mcp} active={enabled&&detail===null} remember={resources.remember} forget={resources.forget} onAuthorize={resources.authorize} onOpenServerDetail={name=>{setServer(name);setDetail('mcp');}}/>
    {card('CLI 执行器','本地 CLI 连接沿现有资源开放范围。','暂不可用')}

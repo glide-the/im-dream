@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Keep read errors and retry beside Notion without interrupting MCP or keyboard navigation.
 // [Sync] 2026-12-18: Display directory rows on the Settings paper and restore the exact connector trigger after detail navigation.
 // [Sync] 2026-11-13: Settings owns connections/auth; Chat owns per-Thread tool selection.
 // [Sync] 2026-10-29: share original actor-scoped resource summary state; preserve Web render tree and focus behavior.
@@ -172,10 +173,10 @@ function ConnectorOptionCard({
         <p style={{ margin: '0.32rem 0 0', fontSize: '0.78rem', lineHeight: 1.55, color: 'var(--color-text-secondary)' }}>
           {subtitle}
         </p>
-        <div style={{ marginTop: '0.42rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+        {detail && <div style={{ marginTop: '0.42rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
           <IconClock style={{ width: '0.82rem', height: '0.82rem' }} />
           {detail}
-        </div>
+        </div>}
       </div>
 
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', justifySelf: 'end', color: disabled ? 'var(--color-text-muted)' : 'var(--color-action-link)' }}>
@@ -194,7 +195,7 @@ export default function ConnectorSettingsSection({
   onOpenClaudeMcpDetail,
 }: ConnectorSettingsSectionProps) {
   const { user, isAuthenticated } = useAuth();
-  const {loading,error,loadConnectors,notionConnector,notionStatusLabel,notionStatusTone,notionLastInteraction}=useConnectorSummary({ownerId:user?.id??null,authenticated:isAuthenticated,focusNonce});
+  const {loadingLabel,error,loadConnectors,notionDetail,notionStatusLabel,notionStatusTone}=useConnectorSummary({ownerId:user?.id??null,authenticated:isAuthenticated,focusNonce});
   const sectionRef=useRef<HTMLElement>(null);
   const handledNonce = useRef<number | null>(null);
   const restoreTrigger = useCallback(() => {
@@ -277,12 +278,24 @@ export default function ConnectorSettingsSection({
               icon={<IconDatabase style={{ width: '1rem', height: '1rem' }} />}
               title="Notion"
               subtitle="在 Notion 详情页管理账号授权、数据库、页面和索引同步。"
-              detail={`${notionConnector ? `最近交互 ${notionLastInteraction}` : '暂无交互'} · ${notionConnector?.sources.length ?? 0} 个来源`}
+              detail={notionDetail}
               statusLabel={notionStatusLabel}
               tone={notionStatusTone}
               actionLabel="管理"
               onAction={onOpenNotionDetail && (() => { remember(null); onOpenNotionDetail(); })}
             />
+            {loadingLabel && (
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--color-text-muted)', fontSize: '0.82rem' }}>
+                <IconLoader style={{ width: '0.9rem', height: '0.9rem' }} />
+                {loadingLabel}
+              </div>
+            )}
+            {error && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <span role="alert" style={{ fontSize: '0.82rem', color: 'var(--color-state-error)' }}>{error}</span>
+                <button type="button" className="story-workspace-settings__theme-button" onClick={() => void loadConnectors()}>重试</button>
+              </div>
+            )}
             <ConnectorOptionCard
               icon={<IconSettings style={{ width: '1rem', height: '1rem' }} />}
               title="飞书"
@@ -325,19 +338,6 @@ export default function ConnectorSettingsSection({
           />
         </section>
 
-        {loading ? (
-          <div role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--color-text-muted)', fontSize: '0.78rem' }}>
-            <IconLoader style={{ width: '0.9rem', height: '0.9rem' }} />
-            刷新连接器状态中…
-          </div>
-        ) : null}
-
-        {error ? (
-          <div>
-            <span role="alert" style={{ fontSize: '0.78rem', color: 'var(--color-state-error)' }}>{error}</span>
-            <button type="button" className="story-workspace-settings__theme-button" onClick={() => void loadConnectors()}>重试</button>
-          </div>
-        ) : null}
       </div>
     </section>
   );

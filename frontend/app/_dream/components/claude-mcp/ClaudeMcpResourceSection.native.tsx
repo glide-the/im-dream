@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Offer a read-only retry for failed directory requests and report counts only after success.
+// [Sync] 2026-12-20: Reuse the same empty-directory guidance as the Web resource list.
 // [Sync] 2026-12-19: Reuse the MCP sheet's close action for back without submitting the connection form.
 // [Sync] 2026-11-13: explain connection management and current-Thread Chat tool selection separately.
 // [Sync] 2026-11-13: connected counts and versioned service toggles share the Chat tools API.
@@ -14,11 +16,11 @@ import type {ClaudeMcpApi,ClaudeMcpOperation} from '../../api/claudeMcpApi';
 import useClaudeMcpResources from '../../hooks/useClaudeMcpResources';
 import {mcpServerToggleChanges} from './mcpServerToggle';
 import {canStartClaudeMcpAuth,claudeMcpAuthActionLabel} from './authPolicy';
-import {ACTIVE_STATES,SCOPE_LABELS,serverStatusLabel,canLogout,canDetectConnection,safeOperationError,messageForCapability,operationFor} from './mcpResourcePresentation';
+import {ACTIVE_STATES,SCOPE_LABELS,serverStatusLabel,canLogout,canDetectConnection,safeOperationError,EMPTY_MCP_DIRECTORY,messageForCapability,operationFor} from './mcpResourcePresentation';
 interface Props {api:ClaudeMcpApi;active:boolean;remember:(id:string)=>boolean;forget:(id?:string)=>void;onOpenServerDetail:(name:string)=>void;onAuthorize:(operation:ClaudeMcpOperation)=>Promise<void>}
 export default function ClaudeMcpResourceSection({api,active,remember,forget,onOpenServerDetail,onAuthorize}:Props){
  const c=useInkColors(),state=useClaudeMcpResources({api,active,remember,forget});
- const {capability,servers,operations,loading,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle}=state;
+ const {capability,servers,operations,loading,directoryError,directoryReady,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle}=state;
  const [authorizationError,setAuthorizationError]=useState<string|null>(null),[openingAuthorization,setOpeningAuthorization]=useState<string|null>(null);
  useEffect(()=>{if(!active)setAddDialogOpen(false);},[active]);
  const closeAddDialog=()=>setAddDialogOpen(false);
@@ -29,9 +31,13 @@ export default function ClaudeMcpResourceSection({api,active,remember,forget,onO
   <View style={s.row}><InkLabel accessibilityRole="header" style={[text,s.heading]}>MCP工具连接</InkLabel>{capability?.enabled?button('连接工具',()=>{setConfigurationError(null);setAddDialogOpen(true);}):null}</View>
   <InkLabel style={secondary}>配置服务连接与认证。当前对话使用的工具在Chat输入栏选择。</InkLabel>
   {loading?<View style={s.row}><ActivityIndicator color={c['color-text-primary']}/><InkLabel style={secondary}>读取 Claude MCP 状态…</InkLabel></View>:null}
+  {directoryError?<View style={s.row}>
+   <InkLabel accessibilityRole="alert" style={secondary}>{directoryError}</InkLabel>
+   {button('重新读取 MCP',()=>void load(),loading)}
+  </View>:null}
   {capability&&!capability.enabled?<InkLabel accessibilityRole="alert" style={secondary}>{messageForCapability(capability)}</InkLabel>:null}
-  {capability?.enabled&&!loading&&servers.length===0?<InkLabel style={secondary}>尚未配置 MCP 服务。添加后列表会立即返回；进入详情页后自动加载远端能力清单。</InkLabel>:null}
-  {capability?.enabled?<InkLabel style={secondary}>{`已连接 ${servers.filter(server=>server.state==='connected').length} · 已启用 ${servers.filter(server=>server.enabled).length}`}</InkLabel>:null}
+  {directoryReady&&!loading&&servers.length===0?<InkLabel style={secondary}>{EMPTY_MCP_DIRECTORY}</InkLabel>:null}
+  {directoryReady?<InkLabel style={secondary}>{`已连接 ${servers.filter(server=>server.state==='connected').length} · 已启用 ${servers.filter(server=>server.enabled).length}`}</InkLabel>:null}
   {servers.map(server=>{const operation=operationFor(operations,server),state=operation&&ACTIVE_STATES.includes(operation.state)?operation.state:server.state,busy=busyServer===server.name;return <View key={server.name} style={[s.card,{borderColor:c['color-border-paper'],backgroundColor:c['color-bg-surface-solid']}]}>
    {button(`管理与工具 ${server.name}`,()=>onOpenServerDetail(server.name))}<InkLabel style={secondary}>{`${serverStatusLabel(server,state)} · ${SCOPE_LABELS[server.config_scope||'unknown']}`}</InkLabel>
    {server.detail?<InkLabel selectable style={secondary}>{server.detail}</InkLabel>:null}

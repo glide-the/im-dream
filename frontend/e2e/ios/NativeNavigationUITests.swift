@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Check the opening wordmark stays intact, and both texts clear the default diagnostics control.
+// [Sync] 2026-12-20: Exercise the About reading order, resource recovery, and modal back gestures over a draft.
 // [Sync] 2026-12-20: Cover attachment choices over an active draft and all work categories above the same tab bar.
 // [Input] Explicitly installed .uitests Simulator copy with the isolated Chat recovery providers.
 // [Output] Single-tap, accessible geometry and edge navigation receipts at the device's current type size.
@@ -227,11 +229,214 @@ final class NativeNavigationUITests: XCTestCase {
         XCTFail("Unable to reveal \(item.label) within the active scroll view")
     }
 
-    private func edgeBack(_ app: XCUIApplication) {
+    private func edgeBack(_ app: XCUIApplication, distance: CGFloat = 165) {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.51))
             .withOffset(CGVector(dx: 8, dy: 0))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 165, dy: 0)),
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    func testSearchAndActivityReturnToDraftAfterRotation() throws {
+        let app = try startOnChat()
+        let zh = tab(app, "decks").label == "卡片结构"
+        let editor = app.webViews.textViews.firstMatch
+        let draft = "Evening walk"
+        editor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        editor.typeText(draft)
+        let original = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(original.contains(draft))
+        let activity = app.buttons[zh ? "活动视图" : "Activity view"]
+        checkControl(activity, in: app)
+        activity.tap()
+        let searchLabel = zh ? "搜索历史对话" : "Search chat history"
+        let search = app.buttons[searchLabel]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        checkControl(search, in: app)
+        search.tap()
+        let close = app.buttons[zh ? "关闭搜索" : "Close search"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        checkControl(close, in: app)
+        capture(app, "search-keyboard")
+        edgeBack(app, distance: 30)
+        XCTAssertTrue(close.isHittable && app.textFields[searchLabel].exists)
+        edgeBack(app)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let dismiss = app.buttons[zh ? "关闭活动" : "Close activity"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        checkControl(dismiss, in: app)
+        capture(app, "activity-after-search")
+        edgeBack(app)
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, original)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            let landscape = orientation == .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
+            checkTabs(app, selected: "chat")
+            checkControl(activity, in: app)
+            let send = app.buttons[zh ? "发送消息" : "Send message"]
+            checkControl(send, in: app)
+            XCTAssertLessThanOrEqual(send.frame.maxY, tab(app, "chat").frame.minY)
+            XCTAssertTrue(editor.isHittable)
+            XCTAssertEqual(editor.value as? String, original)
+            // XCUIApplication.screenshot() can crop a rotated scene to its original portrait bounds.
+            let screen = XCUIScreen.main.screenshot()
+            let size = screen.image.size
+            let attachment = XCTAttachment(screenshot: screen)
+            attachment.name = landscape ? "chat-landscape" : "chat-portrait"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            print("ROTATED SCREEN", size, "APP", app.frame)
+            XCTAssertEqual(size.width / size.height, app.frame.width / app.frame.height, accuracy: 0.005)
+        }
+    }
+
+    private func enterSettings(_ app: XCUIApplication, zh: Bool) {
+        tab(app, "more").tap()
+        let settings = app.buttons[zh ? "设置" : "Settings"]
+        reveal(settings, in: app)
+        settings.tap()
+    }
+
+    private func checkAboutIntro(_ app: XCUIApplication) {
+        let overlay = app.buttons["ink-runtime-diagnostics-button"]
+        XCTAssertTrue(overlay.waitForExistence(timeout: 5))
+        let scroll = app.scrollViews.containing(.button, identifier: "开发者控制页").firstMatch
+        let opening = scroll.descendants(matching: .any)
+        for label in ["Kastention", "A reflective writing companion that helps you capture thoughts and memories"] {
+            let text = opening.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 5), label)
+            let frame = text.frame
+            XCTAssertFalse(frame.isEmpty, label)
+            XCTAssertGreaterThanOrEqual(frame.minX, scroll.frame.minX)
+            XCTAssertLessThanOrEqual(frame.maxX, overlay.frame.minX, "\(label) \(frame) overlaps \(overlay.frame)")
+            if label == "Kastention" {
+                // A single Georgia wordmark is over four times as wide as its line box.
+                // A wrapped final letter reduced that ratio to about two on the SE.
+                XCTAssertGreaterThan(frame.width, 3 * frame.height, "Wrapped wordmark: \(frame)")
+            }
+        }
+    }
+
+    func testAboutReadingOrderAndRepositoryTargets() throws {
+        let app = try startOnChat()
+        let zh = tab(app, "decks").label == "卡片结构"
+        enterSettings(app, zh: zh)
+        let search = app.textFields[zh ? "搜索设置" : "Search settings"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("about")
+        let query = try XCTUnwrap(search.value as? String)
+        let about = app.buttons[zh ? "关于" : "About"]
+        reveal(about, in: app)
+        about.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let back = app.buttons[zh ? "返回" : "Back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        let header = back.frame
+        let bottom = tab(app, "more").frame.minY
+        let scroll = app.scrollViews.containing(.button, identifier: "开发者控制页").firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let window = app.frame
+        checkAboutIntro(app)
+        let targets = ["im-dream", "dream-im-platform", "ink-claude-code-dream", "ink-claude-dream-agent-sdk-python"]
+        let milestones = ["About the Project", "The Team", "glide-the", "Creator & Developer",
+                          "Development Timeline", zh ? "Chat 输入栏与 MCP 工具选择" : "Chat input and MCP tools",
+                          zh ? "日历与分析" : "Calendar & Analysis", "2025-10 · v1.3.0", "Links"]
+        var previous: XCUIElement?
+        for (index, name) in (milestones + targets).enumerated() {
+            let item = scroll.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), name)
+            if let previous { XCTAssertGreaterThanOrEqual(item.frame.minY, previous.frame.maxY, name) }
+            reveal(item, in: app)
+            XCTAssertEqual(back.frame, header)
+            XCTAssertEqual(app.frame, window)
+            XCTAssertLessThanOrEqual(item.frame.maxY, bottom)
+            XCTAssertGreaterThanOrEqual(item.frame.minY, header.maxY)
+            if targets.contains(name) {
+                XCTAssertEqual(item.elementType, .link)
+                checkControl(item, in: app)
+            }
+            if [0, 3, 5, 7].contains(index) || targets.contains(name) { capture(app, "about-item-\(index)") }
+            previous = item
+        }
+        XCTAssertEqual(scroll.links.allElementsBoundByIndex.map(\.label), targets)
+        XCTAssertEqual(scroll.staticTexts.matching(NSPredicate(format: "label == %@", "glide-the")).count, 1)
+        edgeBack(app)
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, query)
+        checkTabs(app, selected: "more")
+        capture(app, "about-back-to-search")
+    }
+
+    // Run with the read-only --work-resources fixture on a freshly launched Simulator host.
+    func testResourceFailureRetrySourcesAndEdgeReturn() throws {
+        let app = try startOnChat()
+        let zh = tab(app, "decks").label == "卡片结构"
+        enterSettings(app, zh: zh)
+        let work = app.buttons[zh ? "工作台" : "Work"]
+        reveal(work, in: app)
+        work.tap()
+        let resources = app.otherElements[zh ? "资源链接" : "Resource links"].firstMatch
+        reveal(resources, in: app)
+        resources.tap()
+        let retry = app.buttons["重试"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        reveal(retry, in: app)
+        capture(app, "work-retry")
+        let failure = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "未能读取 Notion 连接状态")).firstMatch
+        XCTAssertTrue(failure.exists)
+        XCTAssertFalse(app.staticTexts["Not Found"].exists)
+        checkControl(retry, in: app)
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        let notion = app.buttons["Notion"]
+        let manage = app.buttons["管理已挂载来源"]
+        for visit in 1...2 {
+            XCTAssertTrue(resources.isSelected)
+            reveal(notion, in: app)
+            checkControl(notion, in: app, scrollable: true)
+            capture(app, "work-success-\(visit)")
+            notion.tap()
+            XCTAssertTrue(app.buttons["← 资源"].waitForExistence(timeout: 5))
+            reveal(manage, in: app)
+            checkControl(manage, in: app)
+            manage.tap()
+            let back = app.buttons["← Notion"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            let content = app.scrollViews.descendants(matching: .any)
+            XCTAssertTrue(content["1 个来源"].firstMatch.waitForExistence(timeout: 5))
+            let source = content["工作台资料库 · 跨栏目阅读与导航记录"].firstMatch
+            reveal(source, in: app)
+            XCTAssertTrue(app.frame.contains(source.frame))
+            XCTAssertLessThanOrEqual(source.frame.maxY, tab(app, "more").frame.minY)
+            capture(app, "work-source-\(visit)")
+            edgeBack(app)
+            XCTAssertTrue(manage.waitForExistence(timeout: 5))
+            XCTAssertFalse(back.exists)
+            edgeBack(app)
+            XCTAssertTrue(notion.waitForExistence(timeout: 5))
+            XCTAssertFalse(manage.exists || retry.exists)
+        }
+        let empty = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "尚未配置 MCP 服务。")).firstMatch
+        reveal(empty, in: app)
+        XCTAssertTrue(empty.label.contains("连接工具"))
+        XCTAssertFalse(empty.label.contains("数据库"))
+        let connect = app.buttons["连接工具"]
+        reveal(connect, in: app)
+        checkControl(connect, in: app)
+        capture(app, "work-mcp-ready")
+        edgeBack(app)
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        checkTabs(app, selected: "more")
     }
 
     func testWorkTabsLeaveRoomForContent() throws {
@@ -321,6 +526,7 @@ final class NativeNavigationUITests: XCTestCase {
         let aboutBack = app.buttons[zh ? "返回" : "Back"]
         checkControl(aboutBack, in: app)
         capture(app, "06-about")
+        checkAboutIntro(app)
         checkHeading(app.otherElements[zh ? "关于" : "About"], nextTo: aboutBack, in: app)
         reveal(diagnostics, in: app)
         checkControl(diagnostics, in: app)

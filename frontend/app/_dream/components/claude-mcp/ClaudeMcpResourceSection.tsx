@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Offer a read-only retry for failed directory requests and report counts only after success.
+// [Sync] 2026-12-20: Describe MCP availability and the next action without exposing deployment details.
 // [Sync] 2026-12-18: Let Resources restore focus only after the authenticated service list has settled.
 // [Sync] 2026-11-13: distinguish Settings connection/auth operations from Chat Thread tool choices.
 // [Sync] 2026-11-13: connected-service cards and shared revision-aware quick enable/disable.
@@ -46,7 +48,7 @@ import { IconCheck, IconChevronRight, IconDatabase, IconLoader, IconPlus, IconX 
 import Modal from '../chat/Modal';
 import './ClaudeMcpResourceSection.css';
 
-import {OPERATION_POLL_INTERVAL_MS,CAPABILITY_RETRY_INTERVAL_MS,CAPABILITY_UNAVAILABLE,ACTIVE_STATES,STATE_LABELS,SCOPE_LABELS,AUTH_STATE_LABELS,authStateOf,serverStatusLabel,canLogout,canDetectConnection,safeApiErrorMessage,safeOperationError,messageForCapability,operationFor} from './mcpResourcePresentation';
+import {OPERATION_POLL_INTERVAL_MS,CAPABILITY_RETRY_INTERVAL_MS,CAPABILITY_UNAVAILABLE,ACTIVE_STATES,STATE_LABELS,SCOPE_LABELS,AUTH_STATE_LABELS,authStateOf,serverStatusLabel,canLogout,canDetectConnection,safeApiErrorMessage,safeOperationError,EMPTY_MCP_DIRECTORY,messageForCapability,operationFor} from './mcpResourcePresentation';
 import useClaudeMcpResources from '../../hooks/useClaudeMcpResources';
 import {mcpServerToggleChanges} from './mcpServerToggle';
 
@@ -70,7 +72,7 @@ export default function ClaudeMcpResourceSection({
   onDirectoryReady?: () => void;
   onOpenServerDetail?: (serverName: string) => void;
 }) {
-  const {capability,servers,operations,loading,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle}=useClaudeMcpResources();
+  const {capability,servers,operations,loading,directoryError,directoryReady,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle}=useClaudeMcpResources();
   const serverNameInputRef=useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!loading) onDirectoryReady?.();
@@ -111,9 +113,18 @@ export default function ClaudeMcpResourceSection({
         </div>
       ) : null}
 
+      {directoryError ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <span role="alert" style={{ color: 'var(--color-text-secondary)' }}>{directoryError}</span>
+          <button type="button" disabled={loading} onClick={() => void load()} style={{ ...actionButton(), minHeight: 44 }}>
+            重新读取 MCP
+          </button>
+        </div>
+      ) : null}
+
       {capability && !capability.enabled ? (
         <div role="status" style={{ border: '1px dashed var(--color-border-paper)', borderRadius: '1rem', padding: '0.9rem', background: 'var(--color-bg-surface)', color: 'var(--color-text-secondary)', fontSize: '0.78rem', lineHeight: 1.6 }}>
-          <strong style={{ color: 'var(--color-text-primary)' }}>安全门禁已关闭此能力</strong>
+          <strong style={{ color: 'var(--color-text-primary)' }}>MCP 工具连接暂不可用</strong>
           <div>{messageForCapability(capability)}</div>
         </div>
       ) : null}
@@ -222,13 +233,13 @@ export default function ClaudeMcpResourceSection({
         </form>
       </Modal>
 
-      {capability?.enabled && !loading && servers.length === 0 ? (
+      {directoryReady && !loading && servers.length === 0 ? (
         <div style={{ border: '1px dashed var(--color-border-paper)', borderRadius: '1rem', padding: '0.9rem', fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
-          尚未配置 MCP 服务。添加后列表会立即从数据库返回；进入详情页后自动加载远端能力清单。
+          {EMPTY_MCP_DIRECTORY}
         </div>
       ) : null}
 
-      {capability?.enabled ? <p style={{margin:0,color:'var(--color-text-secondary)',fontSize:'.8rem'}}>已连接 {servers.filter(server=>server.state==='connected').length} · 已启用 {servers.filter(server=>server.enabled).length}</p> : null}
+      {directoryReady ? <p style={{margin:0,color:'var(--color-text-secondary)',fontSize:'.8rem'}}>已连接 {servers.filter(server=>server.state==='connected').length} · 已启用 {servers.filter(server=>server.enabled).length}</p> : null}
       <div className="claude-mcp-resource__cards">
         {servers.map((server) => {
           const operation = operationFor(operations, server);

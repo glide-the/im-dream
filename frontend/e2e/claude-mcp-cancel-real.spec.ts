@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Reject both current and legacy disabled-management notices.
 // [Sync] 2026-11-13: align resource heading and connect action with the reviewed card UI; modal submit keeps its original label.
 // [Input] Named existing actor/Deck, normal services, one public OAuth MCP URL, and one server-owned stdio profile.
 // [Output] Visible OAuth-operation cancel and live Agent-turn stop receipts with temporary Server cleanup and preserved Thread evidence.
@@ -139,7 +140,7 @@ async function openResources(page: Page, token: string): Promise<void> {
   }, token);
   await page.goto(`${WEB_BASE}/story-workspace/settings/work?tab=resources`);
   await expect(page.getByRole('heading', { name: 'MCP工具连接' })).toBeVisible();
-  await expect(page.getByText('安全门禁已关闭此能力')).toHaveCount(0);
+  await expect(page.getByText(/安全门禁已关闭此能力|MCP 工具连接暂不可用/)).toHaveCount(0);
 }
 
 test('real actor visibly cancels an OAuth operation without creating a credential', async ({ page }) => {

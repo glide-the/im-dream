@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [Sync] 2026-12-20: optionally add read-only Work directory responses to the isolated Simulator copy.
 # [Sync] 2026-12-18: give the Simulator copy its own app and extension IDs, without OAuth schemes.
 # [Sync] 2026-12-18: reuse the isolated storage adapter with production Service execution.
 # [Input] The freshly built Simulator app, a new output path and an isolated loopback port.
@@ -17,6 +18,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("app", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--port", type=int, required=True)
+parser.add_argument("--work-resources", action="store_true",
+                    help="Fail the first connector read, then serve one mounted source in the QA app")
 args = parser.parse_args()
 source = args.app.resolve(strict=True)
 target = args.output.resolve()
@@ -49,11 +52,15 @@ shutil.copy2(here.parents[2] / "backend/tests/ios_chat_recovery_fixture.py",
              target / "app/ios_chat_recovery_fixture.py")
 shutil.copy2(here.parents[2] / "backend/tests/fixtures/continuation_persistence.py",
              target / "app/ios_recovery_storage.py")
+provider = "ios_chat_recovery_fixture"
+if args.work_resources:
+    provider = "ios_work_resources_fixture"
+    shutil.copy2(here / f"{provider}.py", target / "app" / f"{provider}.py")
 with (target / "app/mobile_runtime/ios.py").open("a") as composition:
-    composition.write("""
+    composition.write(f"""
 async def _bind_runtime(endpoint):
     try:
-        from ios_chat_recovery_fixture import bind
+        from {provider} import bind
         await bind(endpoint)
     except Exception:
         import traceback

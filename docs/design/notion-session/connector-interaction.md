@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 说明资源目录首读、同账户刷新、切换账户和读取重试的独立状态。 -->
 <!-- [Sync] 2026-10-13: actor/version-bound worker observations cover claim rejection; Settings reads due/outcome state without writes or draft replacement. -->
 <!-- [Sync] 2026-10-07: frozen ownership and accepted snapshots pass isolated technical validation; four current Mermaid diagrams pass parse/render; normal release pending. -->
 <!-- [Sync] 2026-10-06: Calendar consumes selected canonical index; only snapshot-today updates receive metadata verification. -->
@@ -15,6 +16,83 @@
 > 2026-10-06 现行补充：[日历日期文档](../claude-agent/calendar-right-panel-tabs-ui-design.md)使用连接器当前索引与当前选择的交集；历史读取当日创建，今天先显示快照，再仅校验快照当天更新项的元数据。日历不执行 Search、同步、选择或正文读取。现有同步需保留上游 created_time/last_edited_time，并对选中独立页面读取元数据更新轻量索引；pages 始终为空。新文档及未记录变化依赖原连接器同步。原完整正文保存在[connector-interaction 历史](./connector-interaction-pre-snapshot-20261006-history.md)。
 
 产品规则见 [`../../prd/notion-session/resource-connector.md`](../../prd/notion-session/resource-connector.md)，界面稿见 [`../../prd/notion-session/resource-connector-ui-design.md`](../../prd/notion-session/resource-connector-ui-design.md)。本文只说明交互如何映射到现有架构，不重新定义产品状态。
+
+## 资源目录的状态与恢复
+
+**背景与问题**　Web 和原生的 `ConnectorSettingsSection` 共享 `useConnectorSummary`。初值空数组会提前生成未连接和零来源。首读失败时，底层错误与这组信息同时出现。依据 UI v3.1 第 9、14、15 页及[资源目录规则](../../prd/notion-session/resource-connector.md#62-设置中的资源目录)处理。
+
+**目标与边界**　仅调整摘要与读取反馈。目录整页切换到错误页会阻断独立的 MCP 和管理入口。改用 Notion 行相邻反馈，沿用已有按钮、颜色和滚动层。桌面保留键盘焦点恢复，窄屏提示换行，原生重试区域至少 44 点。详情内现有授权、范围、策略、保存与同步错误独立处理。
+
+**概念与规则**　已读取列表只属于当前登录身份和本次目录实例。首次没有结果、成功返回空列表和有结果后刷新失败分别表达。切换身份时立即撤下旧数据并取消读取。新一轮读取令先前结果失效。同账户刷新和重试期间保留已读值及其来源说明，登录过期或权限不足立即清除旧值。手动重试、可见性恢复和定时刷新共用读取入口。无新增存储。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant D as ConnectorSettingsSection
+    participant H as useConnectorSummary
+    participant A as listConnectors
+    U->>D: 设置进入工作台资源链接
+    D->>H: 绑定当前账户
+    H->>A: GET /api/connectors
+    A-->>H: 当前账户的连接列表
+    alt 含 Notion
+        H-->>D: 状态、最近交互和实际来源数
+    else 成功且未连接
+        H-->>D: 未连接、暂无交互和零个来源
+    end
+    U->>D: 管理并查看已挂载来源
+    U->>D: 返回详情后返回目录
+    D->>H: 复核当前账户列表
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant D as ConnectorSettingsSection
+    participant H as useConnectorSummary
+    participant A as listConnectors
+    A-->>H: 读取失败
+    alt 登录过期或权限不足
+        H-->>D: 撤下过期信息并指明登录或权限问题
+    else 首次无结果
+        H-->>D: 状态未知，省略时间与数量
+    else 当前账户已有结果
+        H-->>D: 保留上次值并说明刷新失败
+    end
+    D-->>U: Notion 读取反馈与重试
+    U->>D: 重试
+    D->>H: 发起新的只读请求
+    H->>A: GET /api/connectors
+    alt 账户切换或请求取消
+        H->>H: 丢弃迟到结果
+    else 当前请求成功
+        A-->>H: 列表
+        H-->>D: 更新行并撤下错误
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> 读取中: 当前账户进入
+    读取中 --> 未知: 失败
+    未知 --> 读取中: 重试
+    读取中 --> 已读取: 成功含空列表
+    已读取 --> 已读取: 刷新成功
+    已读取 --> 上次结果: 刷新失败
+    上次结果 --> 已读取: 重试成功
+    上次结果 --> 上次结果: 重试失败
+    已读取 --> 读取中: 更换账户
+    未知 --> 读取中: 更换账户
+    上次结果 --> 读取中: 更换账户
+    已读取 --> 未知: 登录过期或权限不足
+    上次结果 --> 未知: 登录过期或权限不足
+```
+
+| 场景 | 判据 |
+| --- | --- |
+| 桌面、窄屏和原生首读 | 读取中及首次失败均无零来源推断。反馈指出对象与下一步。重试后可以从管理进入来源，再逐层返回 |
+| 刷新和空列表 | 保留上次值并明确提示。成功空列表清除旧来源。读取期间无保存、授权及同步请求 |
+| 账户和返回 | 上一账户及取消请求的回执均无法覆盖可见行。401 与 403 均撤下快照，仅 401 走原生既有会话过期回调。原有焦点、状态观察和详情保存恢复路径继续生效 |
 
 ## 0. 背景、目标与概念
 

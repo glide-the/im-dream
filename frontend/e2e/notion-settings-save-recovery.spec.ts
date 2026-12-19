@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Exercise summary retry, focus refresh and actor changes before opening Notion details.
 // [Sync] 2026-12-19: Pre-scan the virtual Notion views in a worker-local cache to keep module URLs valid.
 // [Sync] 2026-12-18: Use Web Bearer in Next and retain the isolated Cookie contract in the standalone owner.
 // [Sync] 2026-12-18: Assert focus and scroll at both Notion return levels without changing saved resources or starting sync.
@@ -338,6 +339,77 @@ test.beforeAll(async ({}, testInfo) => {
   await server.listen(); standaloneBase = `http://127.0.0.1:${port}/settings-resource-owner`;
 });
 test.afterAll(async () => { await server?.close(); });
+
+test('Notion summary distinguishes a failed initial read, stale sources and a confirmed empty list', async ({ page }, info) => {
+  const f = await fixture(page, true);
+  f.holdRead();
+  await page.goto(`${standaloneBase}?summary=1`);
+  const row = page.locator('button[data-connector-trigger="notion"]');
+  const alert = page.getByRole('alert').filter({ hasText: /Notion|上次/ });
+  const retry = page.getByRole('button', { name: /重试/ });
+  await expect.poll(() => f.held.length).toBe(1);
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText(/未连接|暂无交互|0\s*个来源/);
+  await f.held[0].fulfill({ status: 503, json: { detail: 'Service Unavailable' } });
+  await expect(alert).toContainText('未能读取 Notion 连接状态');
+  await expect(page.getByText('Service Unavailable')).toHaveCount(0);
+  await expect(row).toBeEnabled();
+  await expect(row).toContainText('状态未知');
+  await expect(row).not.toContainText(/未连接|暂无交互|0\s*个来源/);
+  await info.attach('web-first-read', {body: await page.screenshot(), contentType: 'image/png'});
+  await retry.click();
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  await expect(alert).toHaveCount(0);
+
+  f.failRead();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(alert).toContainText('上次');
+  await info.attach('web-refresh', {body: await page.screenshot(), contentType: 'image/png'});
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  f.holdRead();
+  await retry.click();
+  await expect.poll(() => f.held.length).toBe(2);
+  await expect(row).toContainText(/1\s*个来源/);
+  await f.held[1].fulfill({ json: { connectors: [] } });
+  await expect(row).toContainText('未连接');
+  await expect(row).toContainText(/0\s*个来源/);
+  await expect(row).not.toContainText(/状态未知|上次/);
+  await expect(alert).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(row).toBeEnabled();
+  expect(f.calls.every(call => call.startsWith('GET '))).toBe(true);
+});
+
+test('Notion summary clears the prior account before a new owner read fails and retries', async ({ page }) => {
+  const f = await fixture(page, true);
+  await page.goto(`${standaloneBase}?summary=1`);
+  const row = page.locator('button[data-connector-trigger="notion"]');
+  await expect(row).toContainText(/1\s*个来源/);
+  f.holdRead();
+  f.actor('20260930');
+  f.identity('settings-notion-b', ['db-old', 'db-new']);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('settings-fixture-actor', { detail: '20260930' })));
+  await expect.poll(() => f.held.length).toBe(1);
+  await expect(row).not.toContainText(/已连接|未连接|最近交互|个来源/);
+  await f.held[0].fulfill({ status: 503, json: { detail: 'Service Unavailable' } });
+  await expect(row).toContainText('状态未知');
+  await expect(row).not.toContainText(/最近交互|个来源/);
+  const alert = page.getByRole('alert').filter({ hasText: /Notion/ });
+  await expect(alert).toContainText('未能读取 Notion 连接状态');
+  await expect(alert).not.toContainText('上次');
+  await page.getByRole('button', { name: /重试/ }).click();
+  await expect(row).toContainText(/2\s*个来源/);
+  await expect(alert).toHaveCount(0);
+  await row.click();
+  await page.getByRole('button', { name: /管理已挂载来源/ }).click();
+  await expect(page.getByText('新增范围', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Notion', exact: true }).click();
+  await page.getByRole('button', { name: '资源链接', exact: true }).click();
+  await expect(row).toContainText(/2\s*个来源/);
+  expect(f.calls.every(call => call.startsWith('GET '))).toBe(true);
+});
 
 test('missing server due observation reports connected with unavailable sync status', async ({ page }) => {
   const f = await fixture(page, true);

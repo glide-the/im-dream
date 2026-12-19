@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Check the exact recovery message, absence of management during the outage and restored actions.
 // [Sync] 2026-12-18: Require current Web Bearer for same-origin MCP writes and OAuth popups.
 // [Sync] 2026-12-18: Distinguish direct detail reload fallback from in-app service focus and scroll restoration.
 // [Sync] 2026-11-13: align resource heading and connect action with the reviewed card UI; modal submit keeps its original label.
@@ -38,9 +39,10 @@ test.beforeEach(async ({ context }) => {
 
 test.use({ channel: 'chrome' });
 
-test('Resources automatically recovers after a transient capability verification failure', async ({ page }) => {
+test('Resources automatically recovers after a transient capability verification failure', async ({ page }, info) => {
   let capabilityRequests = 0;
   let capabilityAvailable = false;
+  let listUnavailable = false;
   await page.context().route('**/api/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -75,7 +77,7 @@ test('Resources automatically recovers after a transient capability verification
       return;
     }
     if (request.method() === 'GET' && path === '/api/claude-mcp/servers') {
-      if (!capabilityAvailable) {
+      if (!capabilityAvailable || listUnavailable) {
         await route.fulfill({ status: 503, json: { error: { code: 'CLAUDE_MCP_SCHEMA_CAPABILITY_UNAVAILABLE', message: 'temporarily unavailable' } } });
       } else {
         await route.fulfill({ json: { servers: [] } });
@@ -125,13 +127,34 @@ test('Resources automatically recovers after a transient capability verification
   });
 
   await page.goto(`${WEB_BASE}/story-workspace/settings/work?tab=resources`);
-  await expect(page.getByText('Dream 暂时无法核验 PostgreSQL capability')).toBeVisible();
+  const mcp = page.getByRole('region', { name: 'MCP工具连接' });
+  const notice = mcp.getByRole('status').filter({ hasText: '自动重试' });
+  await expect(notice).toBeVisible();
+  await info.attach('mcp-unavailable', {body: await notice.screenshot(), contentType: 'image/png'});
+  await expect(notice).toContainText('暂时无法确认 MCP 工具连接状态，页面会自动重试。');
+  await expect(notice).not.toContainText(/PostgreSQL|Drizzle|capability|安全门禁/);
+  await expect(mcp.getByRole('button', { name: '连接工具' })).toHaveCount(0);
+  await expect(mcp.getByRole('button', { name: /retry|重试|刷新 inventory/i })).toHaveCount(0);
   const requestsAtGate = capabilityRequests;
   await expect.poll(() => capabilityRequests, { timeout: 10_000 }).toBeGreaterThan(requestsAtGate);
   capabilityAvailable = true;
   await expect(page.getByText('尚未配置 MCP 服务。')).toBeVisible({ timeout: 10_000 });
+  await expect(notice).toHaveCount(0);
+  await expect(mcp.getByRole('button', { name: '连接工具' })).toBeEnabled();
+  await expect(mcp).not.toContainText('从数据库返回');
   await expect(page.getByRole('button', { name: /retry|重试|刷新 inventory/i })).toHaveCount(0);
   expect(capabilityRequests).toBeGreaterThanOrEqual(2);
+  listUnavailable = true;
+  await page.reload();
+  await expect(mcp.getByRole('alert')).toContainText('未能读取 MCP 服务列表');
+  await expect(mcp).not.toContainText(/尚未配置|已连接\s*0|已启用\s*0/);
+  await info.attach('mcp-list-failed', {body: await mcp.screenshot(), contentType: 'image/png'});
+  const readsAtFailure = capabilityRequests;
+  listUnavailable = false;
+  await mcp.getByRole('button', {name: '重新读取 MCP'}).click();
+  await expect(mcp.getByText('尚未配置 MCP 服务。')).toBeVisible();
+  await expect(mcp.getByRole('alert')).toHaveCount(0);
+  expect(capabilityRequests).toBe(readsAtFailure + 1);
 });
 
 test('MCP OAuth callback submits automatically and keeps secrets out of page content and storage', async ({ page }) => {

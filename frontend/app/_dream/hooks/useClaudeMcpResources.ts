@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Distinguish unread directories from confirmed empty lists and retire stale automatic retries.
 // [Sync] 2026-11-13: connection mutation owner remains Settings; Chat reads through useChatMcpCatalog.
 // [Input] Original managed MCP index state and concrete platform HTTP/operation handoff.
 // [Output] One list, create form, operation recovery and mutation state for Web/native.
@@ -19,6 +20,8 @@ const {getClaudeMcpCapability,listClaudeMcpServers,getClaudeMcpServer,getClaudeM
   const [servers, setServers] = useState<ClaudeMcpServer[]>([]);
   const [operations, setOperations] = useState<Record<string, ClaudeMcpOperation>>({});
   const [loading, setLoading] = useState(true);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const directoryRead = useRef(0);
   const [busyServer, setBusyServer] = useState<string | null>(null);
   const [serverName, setServerName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
@@ -30,6 +33,7 @@ const {getClaudeMcpCapability,listClaudeMcpServers,getClaudeMcpServer,getClaudeM
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const read = ++directoryRead.current;
     setLoading(true);
     setError(null);
     try {
@@ -37,33 +41,54 @@ const {getClaudeMcpCapability,listClaudeMcpServers,getClaudeMcpServer,getClaudeM
         getClaudeMcpCapability(),
         listClaudeMcpServers(),
       ]);
-      if (capabilityResult.status === 'rejected') throw capabilityResult.reason;
+      if (read !== directoryRead.current) return;
+      const denied = [capabilityResult, serversResult].find(result =>
+        result.status === 'rejected' && result.reason instanceof ClaudeMcpApiError &&
+        (result.reason.status === 401 || result.reason.status === 403));
+      if (denied?.status === 'rejected' || capabilityResult.status === 'rejected') {
+        setCapability(null);
+        setServers([]);
+        setAddDialogOpen(false);
+        if (denied?.status === 'rejected') {
+          setDirectoryError(denied.reason.status === 401 ? '请重新登录后查看 MCP 服务列表。' : '无权查看 MCP 服务列表。');
+        } else {
+          setDirectoryError('未能确认 MCP 工具连接状态。');
+        }
+        return;
+      }
       const nextCapability = capabilityResult.value;
       setCapability(nextCapability);
       if (!nextCapability.enabled) {
+        setDirectoryError(null);
         setServers([]);
         return;
       }
-      if (serversResult.status === 'rejected') throw serversResult.reason;
+      if (serversResult.status === 'rejected') {
+        setDirectoryError('未能读取 MCP 服务列表。');
+        return;
+      }
+      setDirectoryError(null);
       const nextServers = serversResult.value;
       setServers(nextServers);
       const activeIds = nextServers
         .map((server) => server.active_operation_id)
         .filter((id): id is string => Boolean(id));
       const recovered = await Promise.all(activeIds.map(getClaudeMcpOperation));
+      if (read !== directoryRead.current) return;
       setOperations((current) => ({
         ...current,
         ...Object.fromEntries(recovered.map((operation) => [operation.id, operation])),
       }));
     } catch (cause) {
-      setError(safeApiErrorMessage(cause, 'Claude MCP 状态读取失败'));
+      if (read === directoryRead.current) setError(safeApiErrorMessage(cause, 'Claude MCP 状态读取失败'));
     } finally {
-      setLoading(false);
+      if (read === directoryRead.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (active) void load();
+    return () => { directoryRead.current += 1; };
   }, [active, load]);
 
   useEffect(() => {
@@ -223,5 +248,6 @@ const {getClaudeMcpCapability,listClaudeMcpServers,getClaudeMcpServer,getClaudeM
     } finally {toggling.current=false;setBusyServer(null);}
   };
 
-return {capability,servers,operations,loading,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle};
+  const directoryReady = capability?.enabled === true && !directoryError;
+return {capability,servers,operations,loading,directoryError,directoryReady,busyServer,serverName,setServerName,serverUrl,setServerUrl,serverTransport,setServerTransport,stdioProfileKey,setStdioProfileKey,addDialogOpen,setAddDialogOpen,configuring,configurationError,setConfigurationError,error,load,start,configure,cancel,logout,remove,toggle};
 }

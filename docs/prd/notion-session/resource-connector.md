@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 资源目录按当前账户区分首读、上次结果和成功空列表，补充返回和重试骨架。 -->
 <!-- [Sync] 2026-10-13: distinguish due plans, worker claim failures and saved strategy; local capabilities and reviewed execution config are active; normal worker synchronization resumed after authorized service restart. -->
 <!-- [Sync] 2026-10-07: frozen ownership and saved-scope recovery pass isolated technical journeys; normal capability publication and service cutover remain blocked. -->
 <!-- [Sync] 2026-10-06: Calendar consumes selected canonical index; only snapshot-today updates receive metadata verification. -->
@@ -176,6 +177,33 @@ Calendar弹窗 │ 左月历 │ 互斥Notion栏（读取接受索引，打开No
 失败消息紧邻操作；Retry-After仅使既有按钮暂不可用
 Calendar：沿用现行窄屏月历和互斥栏目滚动骨架
 ```
+
+### 6.2 设置中的资源目录
+
+**背景与问题**　首次读取失败时展示“未连接”和“0 个来源”，用户可能误以为需要重新授权。刷新失败时，用户需要知道哪些信息来自上次读取。
+
+**目标与边界**　工作台的资源链接目录说明 Notion 连接状态、来源数和恢复操作。管理入口保持可用。授权、断开、选择、同步和保存仍在原有详情页执行。
+
+**概念与规则**　首次进入显示读取进度。当前账户尚无读取结果时，失败显示“状态未知”和可重试提示，省略最近交互和数量。仅在成功读取后按返回的连接和来源展示结果。成功返回空列表时显示“未连接”“暂无交互”和“0 个来源”。同一账户在目录内刷新遇到临时故障，保留上次结果并标明来源。切换账户或退出登录立即撤下旧信息。
+
+```text
+桌面
+设置导航 / 搜索    工作台标题与分类    卡片结构  [资源链接]  插件
+                  内容区纵滚          远程资源 → Notion 状态、摘要、管理
+                                      读取失败说明、重试
+                                      飞书、MCP、本地资源
+                  管理 → Notion 详情 → 已挂载来源 → 逐级返回原入口
+
+窄屏
+安全区 / 返回 / 工作台
+分类导航可横向或分区滚动，当前项为资源链接
+正文纵滚   Notion 状态、摘要、管理、相邻失败说明与重试
+           其他资源
+管理 → 详情 → 来源，逐层返回，原生详情占用原分类区域
+原生底栏 / 底部安全区
+```
+
+登录过期或权限不足时撤下先前结果，提示重新登录或核对账户权限。目录无需输入。通过搜索进入后，原生收起搜索键盘。重试在当前页面完成，无新增弹窗。长提示和来源名称可换行，放大文字时保留可触达的操作区。正常和失败路径见[连接器交互设计](../../design/notion-session/connector-interaction.md#资源目录的状态与恢复)。
 
 ## 7. 状态定义
 
