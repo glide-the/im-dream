@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 记录报告渐变文字与插件目录重试后焦点恢复。 -->
 <!-- [Sync] 2026-12-20: 补充小屏大字时的三栏、页头、输入区域与逐层返回，补充关于标题换行和原生对话输入区的操作与恢复。 -->
 <!-- [Sync] 2026-12-20: 补充工作台审阅列表与设置栏目可见范围。 -->
 <!-- [Sync] 2026-12-19: 明确侧会话历史归并、旧任务回执与焦点恢复。 -->
@@ -1358,3 +1359,61 @@ stateDiagram-v2
 ```
 
 验收覆盖反复触摸、临近到期时重新输入、前后台往返和关闭后继续操作。异步检查的迟到结果不得遮住键盘或新弹窗。屏保关闭后保留原页面、草稿、任务和滚动位置。时钟指针及动态表现沿用 v4.2。
+
+### 焦点与报告可读性
+
+**背景与问题**　ReflectionBlogPage 的半透明年份在渐变浅端对比不足，统计和详情将分隔符画成边框色。ActionDialog 初次聚焦后，重新加载会卸载当前按钮，Escape 事件随焦点离开弹窗。
+
+**目标与边界**　按[现行页面需求](../../prd/mobile-app/mobile-app.md#回顾阅读与插件目录的键盘操作)及规范第 8 至 10、13、15 至 16 页，只调整文字前景与弹窗焦点。保留报告纸面、栏目、日期格式、保存恢复和插件权限。整块调暗封面会改变其他文字层级。全局监听 Escape 会影响叠层窗口。采用局部文字颜色和原弹窗内的焦点恢复。
+
+**概念与规则**　日期年份沿用日号的反色文字，分隔符沿用所在行的文字色。弹窗打开按原逻辑定位指定操作或首个可用控件。内容替换导致原焦点落在文档主体或控件失效时，在本弹窗重新选择可用控件。已在可操作控件上时保持原位置。关闭沿用原创建按钮恢复焦点。重试只重读目录。
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant View as AnalysisView
+  participant Reader as ReflectionBlogPage
+  participant Dialog as ActionDialog
+  User->>View: 键盘打开历史报告
+  View->>Reader: 原报告与来源条目
+  Reader-->>User: 封面日期、统计、正文和详情
+  User->>Reader: 关闭详情并返回
+  Reader->>View: 恢复历史条目焦点
+  User->>Dialog: 从设置创建菜单打开插件目录
+  Dialog-->>User: 焦点位于弹窗可用操作
+  User->>Dialog: Escape
+  Dialog-->>User: 返回创建入口
+```
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Dialog as ActionDialog
+  participant Page as ClaudePluginAdminPage
+  Page-->>Dialog: 目录读取失败
+  Dialog-->>User: 错误提示和重新加载
+  User->>Dialog: 回车重试
+  Dialog->>Page: 重新读取目录
+  Dialog-->>User: 原控件消失时在弹窗内恢复焦点
+  alt 读取成功
+    Page-->>Dialog: 展示目录和安装状态
+  else 再次失败
+    Page-->>Dialog: 保留错误和重试操作
+  end
+  User->>Dialog: Escape
+  Dialog-->>User: 关闭并恢复创建入口焦点
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Loading: 打开目录
+  Loading --> Failed: 失败
+  Failed --> Loading: 用户重试
+  Loading --> Browse: 读取完成
+  Failed --> Closed: 关闭
+  Browse --> Closed: 关闭
+  Loading --> Closed: 关闭
+  Closed --> [*]: 焦点返回创建
+```
+
+按实际文字绘制位置配对原图与去字底图。可见文本排除遮挡、禁用和无法还原的组合透明度，单列排除原因。普通文字对比度至少 4.5∶1，大字至少 3∶1。封面日期须分别命中，报告详情在小屏可滚动至末尾。插件核对 Tab、Escape、焦点归属和重复写入，保留原安装与结果确认。

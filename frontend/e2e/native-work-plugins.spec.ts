@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Validate the separate workflow list with the actual authenticated permission fields.
 // [Sync] 2026-12-19: Use the existing isolated Web OAuth fixture for the packaged Work page.
 // [Input] Production Web/native Work plugin components and the same intercepted API/CSRF contracts.
 // [Output] Provider-free permissions, catalog revision confirmation, install/result, retry and polling cleanup receipts.
@@ -76,8 +77,10 @@ test('production Next Work retains Web plugin DOM and one initial read batch aft
  const origin=process.env.E2E_WEB_BASE;test.skip(!origin,'Explicit built production Next origin required');
  const harness=await installCalendarHarness(page);let reads=0;
  await page.addInitScript(()=>localStorage.setItem('ink-language','zh'));
- await page.route('**/api/deck-plugins/installations',route=>route.fulfill({json:{installations:[],permissions:{canManage:false,canInstallLocal:false,canForcePurge:false}}}));
+ await page.route('**/api/deck-plugins/installations',route=>route.fulfill({json:{installations:[],permissions:{can_manage:true,can_install_local:false,can_force_purge:false}}}));
  await page.route('**/api/claude-plugins/**',route=>{const path=new URL(route.request().url()).pathname;reads++;if(path==='/api/claude-plugins/installations')return route.fulfill({json:{installations:[],permissions:{can_manage_shared_plugins:false}}});if(path==='/api/claude-plugins/operations')return route.fulfill({json:{operations:[]}});return route.fulfill({status:501,json:{error:{code:'UNEXPECTED_PLUGIN_HTTP'}}});});
- await page.goto(origin+'/story-workspace/settings/work?tab=plugins');const heading=page.getByRole('heading',{name:'Claude Code Plugins',exact:true});await expect(heading).toBeVisible();await expect(page.getByText('尚未安装任何插件',{exact:true})).toBeVisible();expect(reads).toBe(2);
+ await page.goto(origin+'/story-workspace/settings/work?tab=plugins');
+ await expect(page.getByRole('button',{name:'安装工作流',exact:true})).toBeEnabled();
+ const heading=page.getByRole('heading',{name:'Claude Code Plugins',exact:true});await expect(heading).toBeVisible();await expect(page.getByText('尚未安装任何插件',{exact:true})).toBeVisible();expect(reads).toBe(2);
  await page.getByRole('button',{name:'创建',exact:true}).last().click();await expect(page.getByRole('menu',{name:'Claude 插件创建操作',exact:true})).toBeVisible();await page.keyboard.press('Escape');expect(reads).toBe(2);expect(harness.getUnexpected()).toEqual([]);
 });

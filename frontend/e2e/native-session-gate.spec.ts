@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: cover Android capability rejection, explicit diagnostic writes, legacy copy failure, foreground and system back at the RN component boundary.
 // [Sync] 2026-12-18: cover short-screen session failure, retry and sign-in with enlarged text.
 // [Sync] 2026-10-31: await document departure on logout/session loss while retaining original public authentication semantics.
 // [Input] Production SessionGate, original public session DTO and explicit HTTP/native completion boundaries.
@@ -18,11 +19,22 @@ import {mkdirSync} from 'node:fs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const entry=String.raw`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
+import {BackHandler,NativeModules,Platform} from 'react-native';
 import SessionGate from '/src/platform/SessionGate.native.tsx';
 import AboutView from '/app/_dream/components/AboutView.native.tsx';
 import {RuntimeDiagnosticsWindow} from '/src/components/RuntimeDiagnostics.native.tsx';
 import {BackendRuntimeManager} from '/src/runtime/BackendRuntimeManager.ts';
 import i18n from '/app/_dream/i18n.ts';await i18n.changeLanguage('zh');
+if(new URLSearchParams(location.search).get('platform')==='android'){
+  // Reuse the Settings fixture's hardware event source in this isolated page.
+  const android=await import('/e2e/native/settings-platform-web-boundary.ts');
+  Platform.OS=android.Platform.OS;
+  BackHandler.addEventListener=android.BackHandler.addEventListener;
+  const writer=NativeModules.InkRuntime.copyText;
+  const attempts=window.__sessionPlatform.copyAttempts=[];
+  if(new URLSearchParams(location.search).has('legacy-no-copy'))delete NativeModules.InkRuntime.copyText;
+  else NativeModules.InkRuntime.copyText=value=>{attempts.push(value);return writer(value);};
+}
 window.__startupManager=BackendRuntimeManager;
 window.__mountDiagnosticsLeaf=()=>{const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;display:flex;flex-direction:column';document.body.append(host);const leaf=createRoot(host);window.__sessionPlatform.onDiagnosticsDismiss=()=>{leaf.unmount();host.remove();delete window.__sessionPlatform.onDiagnosticsDismiss;};leaf.render(<RuntimeDiagnosticsWindow/>);};
 const documents=window.__releaseDocuments={calls:0,hold:false,pending:[]};async function releaseDocuments(){documents.calls++;if(documents.hold)await new Promise(resolve=>documents.pending.push(resolve));}
@@ -195,6 +207,106 @@ test('failed startup exposes the original native cause without automatic restart
  await page.getByRole('button',{name:'返回',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('本地服务启动失败，请关闭后重新打开应用。');await expect(page.getByRole('button',{name:'重试',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'重新登录',exact:true})).toHaveCount(0);
  await page.evaluate(()=>(window as any).__sessionPlatform.active());expect(await page.evaluate(()=>(window as any).__sessionPlatform.starts)).toBe(1);expect(facts.get(page)!.reads).toBe(0);
 });
+
+for(const legacy of [false,true]){
+test('Android unavailable runtime keeps the session unread through diagnostics, foreground and system back'+(legacy?' (legacy host without copyText)':''),async({page},testInfo)=>{
+ const f=facts.get(page)!;
+ f.authenticated=true; // Any unintended session read would expose the fixture account.
+ await freezeEntryClock(page);
+ await page.setViewportSize({width:320,height:568});
+ await page.goto(base+'?platform=android&hold-runtime'+(legacy?'&legacy-no-copy':''));
+ const button=(name:string)=>page.getByRole('button',{name,exact:true});
+ const diagnostics=page.getByRole('heading',{name:'开发者控制页',exact:true});
+ const back=()=>page.evaluate(()=>(window as any).__settingsBack.press());
+ const clipboard=()=>page.evaluate(()=>{
+  const {copyAttempts,copies}=(window as any).__sessionPlatform;
+  return {attempts:copyAttempts as string[],writes:copies as string[]};
+ });
+ const failure='当前端侧运行能力尚未就绪。';
+ const assertBlocked=async()=>{
+  await expect(page.getByRole('alert')).toHaveText(failure);
+  await expect(button('开发者控制页')).toBeInViewport({ratio:1});
+  await expect(page.getByRole('button',{name:/^(登录|重新登录|重试)$/})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Native home'})).toHaveCount(0);
+  expect(await page.evaluate(()=>{
+   const {starts,presented}=(window as any).__sessionPlatform;
+   const {state,errorCode,sessionRead}=(window as any).__startupManager.getSnapshot();
+   return {starts,presented,state,errorCode,sessionRead:!!sessionRead,backHandlers:(window as any).__settingsBack.count};
+  })).toEqual({starts:1,presented:0,state:'failed',errorCode:'CAPABILITY_UNAVAILABLE',sessionRead:false,backHandlers:0});
+  expect(f.httpStatuses).toEqual([]);
+ };
+ await expect(page.getByTestId('startup-screen')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>!!(window as any).__sessionPlatform.runtimePending)).toBe(true);
+ await page.evaluate(()=>(window as any).__sessionPlatform.settleRuntime({
+  code:'CAPABILITY_UNAVAILABLE',message:'Android 端侧 Python 和 Claude 运行库等待资格验证。',
+ }));
+ await page.clock.runFor(1000);
+ await assertBlocked();
+ if(!legacy)await testInfo.attach('android-component-startup-unavailable',{body:await page.screenshot(),contentType:'image/png'});
+ await button('开发者控制页').click();
+ await expect(diagnostics).toBeVisible();
+ await expect(page.getByText('启动失败',{exact:true})).toBeVisible();
+ await expect(page.getByText('CAPABILITY_UNAVAILABLE',{exact:true})).toBeVisible();
+ const cause=page.getByText(/Android 端侧 Python 和 Claude 运行库等待资格验证/);
+ await expect(cause).toBeVisible();
+ const copy=button('复制诊断摘要');
+ await button('刷新').click();
+ await expect(page.getByText('状态已刷新',{exact:true})).toBeVisible();
+ await page.evaluate(()=>(window as any).__sessionPlatform.change('background'));
+ await expect(button('刷新')).toBeDisabled();
+ await expect(copy).toBeDisabled();
+ await page.clock.runFor(5000);
+ await page.evaluate(()=>(window as any).__sessionPlatform.active());
+ await expect(button('刷新')).toBeEnabled();
+ await expect(diagnostics).toBeVisible();
+ await expect(copy).toBeEnabled();
+ expect(await clipboard()).toEqual({attempts:[],writes:[]});
+ await cause.scrollIntoViewIfNeeded();
+ const position=()=>cause.evaluate(el=>el.getBoundingClientRect().top);
+ const initialPosition=await position();
+ const original=await cause.textContent();
+ expect(original).toContain('\n');
+ if(!legacy)await page.evaluate(()=>{(window as any).__sessionPlatform.copyFails=true;});
+ await copy.click();
+ await expect(page.getByText('复制失败，请重试。',{exact:true})).toBeVisible();
+ await expect(page.getByText('诊断摘要已复制',{exact:true})).toHaveCount(0);
+ expect(await position()).toBe(initialPosition);
+ expect(await cause.textContent()).toBe(original);
+ const rejected=await clipboard();
+ expect(rejected.writes).toEqual([]);
+ expect(rejected.attempts).toHaveLength(legacy?0:1);
+ if(!legacy){
+  const [summary]=rejected.attempts;
+  expect(summary).toContain('启动状态: failed\n');
+  expect(summary).toContain('启动错误码: CAPABILITY_UNAVAILABLE\n原会话读取: 未观测\n');
+  expect(summary).toContain('[startup]\n'+original);
+  await page.evaluate(()=>{(window as any).__sessionPlatform.copyFails=false;});
+  await page.clock.runFor(5000);
+  expect(await clipboard()).toEqual(rejected);
+  await copy.click();
+  await expect(page.getByText('诊断摘要已复制',{exact:true})).toBeVisible();
+  await expect(page.getByText('复制失败，请重试。',{exact:true})).toHaveCount(0);
+  expect(await clipboard()).toEqual({attempts:[summary,summary],writes:[summary]});
+  expect(await position()).toBe(initialPosition);
+  expect(await cause.textContent()).toBe(original);
+ }
+ const beforeReturn=await clipboard();
+ await testInfo.attach(legacy?'android-component-legacy-copy-failure':'android-component-copy-retry',{body:await page.screenshot(),contentType:'image/png'});
+ expect(await page.evaluate(()=>(window as any).__settingsBack.count)).toBe(1);
+ expect(await back()).toBe(true);
+ await expect(diagnostics).toHaveCount(0);
+ await expect(page.getByTestId('startup-screen')).toBeVisible();
+ await page.clock.runFor(1000);
+ await assertBlocked();
+ expect(await back()).toBe(false);
+ await button('开发者控制页').click();
+ await expect(diagnostics).toBeVisible();
+ await button('返回').click();
+ await expect(diagnostics).toHaveCount(0);
+ await assertBlocked();
+ expect(await clipboard()).toEqual(beforeReturn);
+});
+}
 
 test('error logs preserve Error message, stack and cause and retain only the latest error per source',async({page})=>{
  await open(page);await page.getByRole('button',{name:'开发者控制页',exact:true}).click();

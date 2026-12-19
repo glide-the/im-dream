@@ -18,6 +18,7 @@
 <!-- [Sync] 2026-11-03: 原生加载占位透明铺满，每次进入展示时钟与原准备、会话并行。 -->
 
 <!-- [Sync] 2026-11-03: 增加原控制台的单次CPU采集、线程/原命令映射、活动条带、有限采样及三类业务图。 -->
+<!-- [Sync] 2026-12-20: 补齐 Android 宿主主题、启动能力未就绪与诊断摘要写入的交互合同。 -->
 # 移动端异步启动与开发者页交互设计
 
 当前应用称谓与展示范围见[名称交互设计](app-brand-interaction.md)；默认品牌为Kastention，中文应用称谓为卡片结构。
@@ -50,6 +51,78 @@ Python已由`EmbeddedDreamBackend`在后台启动。用户需要前端在准备�
 | `RuntimeDiagnostics.native.tsx` | 启动视图与原`AboutView`进入同一只读页；刷新、复制 | 读取原JavaScript启动结果；原位置成功/失败提示；返回保留底层实例 |
 
 两页产品骨架直接位于[独立PRD](../../prd/mobile-app/mobile-startup.md#页面设计)。原登录弹窗由现有`presentLogin`处理，开发者页不改登录提交或关闭次序。
+
+### Android 宿主与诊断复制
+
+[Android 宿主](../../../frontend/android/app/src/main/java/com/inkmemory/mobile/MainActivity.kt)通过 `ReactActivity` 继承 `AppCompatActivity`。原系统 Material 主题缺少 AppCompat 窗口属性。[应用主题](../../../frontend/android/app/src/main/res/values/styles.xml)沿用 `Theme.InkMemory` 标识，父主题采用已有依赖提供的 `Theme.AppCompat.DayNight.NoActionBar`，匹配系统明暗模式，保留原系统栏配置和单个应用页头。系统栏图标对比度、首帧颜色与底部操作可达性按明暗两种模式分别检查。
+
+[开发者控制页](../../../frontend/src/components/RuntimeDiagnostics.native.tsx)支持长按选择单项错误，固定按钮负责复制完整摘要。原 Android 宿主缺少该按钮调用的 `copyText`。在 [InkRuntime](../../../frontend/android/app/src/main/java/com/inkmemory/mobile/InkRuntimePackage.kt) 补齐共享方法，复用原按钮和反馈位置。诊断、对话、工具、插件、图表、写作和链接分享沿用各自原有的文本来源与触发条件。启动失败时只开放原诊断路径，业务入口仍由启动结果和会话控制。
+
+#### 复制正常时序
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Gate as SessionGate
+  participant Manager as BackendRuntimeManager
+  participant Host as InkRuntime
+  participant Page as RuntimeDiagnostics
+  participant Clipboard as ClipboardManager
+  Gate->>Manager: ensureStarted()
+  Manager->>Host: ensureStarted()
+  Host-->>Manager: CAPABILITY_UNAVAILABLE
+  Manager-->>Gate: 保留失败快照，停止会话读取流程
+  User->>Gate: 打开开发者控制页
+  Gate->>Page: 展示已有启动结果
+  User->>Page: 复制诊断摘要
+  Page->>Host: copyText(formatRuntimeDiagnostics(snapshot))
+  Host->>Clipboard: setPrimaryClip 原文，Android 13 起标记敏感内容
+  Clipboard-->>Host: 写入调用完成
+  Host-->>Page: Promise 完成
+  Page-->>User: 诊断摘要已复制
+```
+
+#### 失败与恢复时序
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as RuntimeDiagnostics
+  participant Host as InkRuntime
+  participant Gate as SessionGate
+  User->>Page: 复制诊断摘要
+  Page->>Host: copyText 当前摘要
+  Host-->>Page: 剪贴板服务不可用或写入异常，拒绝 Promise
+  Page-->>User: 复制失败，请重试。保留当前快照和阅读位置
+  opt 用户再次点击
+    User->>Page: 复制诊断摘要
+    Page->>Host: copyText 点击时的摘要
+    Host-->>Page: 本次写入结果
+    Page-->>User: 原位置显示本次结果
+  end
+  User->>Page: 点击返回或触发系统返回
+  Page->>Gate: 关闭诊断视图并释放观察
+  Gate-->>User: 原启动失败提示
+```
+
+#### 复制状态与验收
+
+```mermaid
+stateDiagram-v2
+  [*] --> Ready: 查看启动失败结果
+  Ready --> Writing: 前台点击复制
+  Writing --> Writing: 忽略重复点击
+  Writing --> Copied: 写入完成
+  Writing --> Failed: 写入失败
+  Failed --> Writing: 用户重试
+  Copied --> Writing: 用户再次复制
+  Ready --> [*]: 返回
+  Writing --> [*]: 返回后忽略迟到提示
+  Copied --> [*]: 返回
+  Failed --> [*]: 返回
+```
+
+暂停观察或快照处于 `idle` 时禁用复制。写入只传入原文，Android 13 及更高版本在剪贴板描述中设置 `ClipDescription.EXTRA_IS_SENSITIVE`。复制操作不读取剪贴板，不在日志或网络中附带复制文本，不申请额外权限。按[启动需求](../../prd/mobile-app/mobile-startup.md#android-启动与诊断摘要)检查显式写入次数、拒绝后手动重试、后台恢复和两种返回路径。全程保持原 `CAPABILITY_UNAVAILABLE`，会话读取、登录和自动重启次数均为零。
 
 ### v4.2一体化角色（现行）
 
@@ -293,7 +366,7 @@ stateDiagram-v2
 | 前端呈现 | [SessionGate](../../../frontend/src/platform/SessionGate.native.tsx)先渲染准备视图，effect内等待启动结果 | 准备视图与开发者页保持可操作；启动成功继续原会话读取 |
 | 本地服务 | [iOS组合根](../../../backend/mobile_runtime/ios.py)依原顺序装配适配、Factory、路由、HTTP与Next | 保留原完整ready条件，业务操作按依赖开放 |
 | 运行状态 | Native已有启动完成或拒绝结果 | 在原JavaScript启动管理器记录开始、结束、最后更新时间和原始错误；总耗时由单调时钟计算 |
-| 开发者页 | 原设置关于入口位于已登录业务内 | 关于增加同一只读叶页，准备视图提供同名入口；读取原JavaScript结果，无新Native方法 |
+| 开发者页 | 原设置关于入口位于已登录业务内 | 关于和准备视图复用同一只读叶页，读取原JavaScript结果。Android 宿主补齐共享的 `copyText` 方法 |
 | 公网连接 | 原登录和业务请求拥有各自传输结果 | 单独显示原会话读取结果，公网标为未单独观测；刷新不发探测请求 |
 
 启动结果中的ready继续表示原本地装配完成，账户、配置及业务请求继续原校验。JS管理器的状态随原Promise更新；刷新仅重读本地状态，错误按startup、session、config、catalog、login、registration、google来源分别保留最近一次原文与时间。读取成功保留最近错误，当前就绪及会话状态独立更新。页面离开释放观察，原运行实例继续其既有生命周期。

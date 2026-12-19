@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Keep cover years opaque and report separators at the surrounding text contrast.
 // [Sync] 2026-12-19: Keep report numbers at the full muted text contrast when not selected.
 // [Sync] 2026-12-19: Announce task failures once and keep report titles free of decorative arrows.
 // [Sync] 2026-12-19: keep unmodified Home and End in the focused narrow report detail.
@@ -1463,7 +1464,7 @@ export function ReflectionBlogPage({
       <div style={{ position: 'absolute', inset: 0, backgroundImage: 'repeating-linear-gradient(0deg, color-mix(in srgb, var(--color-border-paper) 5%, transparent) 0px, transparent 2px)', pointerEvents: 'none' }} />
       <span style={{ fontSize: size > 80 ? '11px' : '8px', letterSpacing: '3px', textTransform: 'uppercase', color: 'color-mix(in srgb, var(--color-bg-paper) 76%, transparent)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontWeight: 600, position: 'relative' }}>{monthStr}</span>
       <span style={{ fontSize: size > 80 ? '44px' : '24px', fontWeight: 300, fontFamily: 'Georgia, serif', lineHeight: 1, color: 'var(--color-bg-paper)', position: 'relative' }}>{dayStr}</span>
-      <span style={{ fontSize: size > 80 ? '11px' : '8px', color: 'color-mix(in srgb, var(--color-bg-paper) 68%, transparent)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', position: 'relative' }}>{yearStr}</span>
+      <span style={{ fontSize: size > 80 ? '11px' : '8px', color: 'var(--color-bg-paper)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', position: 'relative' }}>{yearStr}</span>
     </div>
   );
 
@@ -1556,9 +1557,9 @@ export function ReflectionBlogPage({
                 fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
               }}>
                 <span>{formatDaysLabel(report.stats?.days || 0)}</span>
-                {isMobile && <span style={{ color: 'var(--color-border-paper)' }}>·</span>}
+                {isMobile && <span>·</span>}
                 <span>{formatEntriesLabel(report.stats?.entries || 0)}</span>
-                {isMobile && <span style={{ color: 'var(--color-border-paper)' }}>·</span>}
+                {isMobile && <span>·</span>}
                 <span>{formatWordsLabel(report.stats?.words || 0)}</span>
               </div>
             </div>
@@ -1665,7 +1666,7 @@ export function ReflectionBlogPage({
               <div style={{ fontSize: '10px', letterSpacing: '2px', textTransform: 'uppercase', color: 'var(--color-text-muted)', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span>{activeSectionObj?.icon}</span>
                 <span>{t(`analysis.papers.${activeSection}.title`)}</span>
-                <span style={{ color: 'var(--color-border-paper)' }}>·</span>
+                <span>·</span>
                 <span>{selectedItemIdx! + 1} / {activeItems.length}</span>
               </div>
               <button type="button" className="reflection-control" aria-label={t('chat.history.close')} onClick={closeDetail}>×</button>
