@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Cover ordered GitHub destinations, keyboard traversal and per-repository native retries.
 // [Sync] 2026-12-19: Check the project introduction and the distinction between available tools and planned collaboration.
 // [Sync] 2026-12-19: Cover localized About history, keyboard scrolling and stable window geometry with fixed viewport fixtures.
 // [Sync] 2026-12-19: Require one exact About credit on Web and native, retaining the original link recovery checks.
@@ -154,10 +155,31 @@ async function openAbout(page:Page,query='') {
   }
 }
 
-test('Web About shows the sole creator credit and retains the repository link',async({page})=>{
+const repositories=['im-dream','dream-im-platform','ink-claude-code-dream','ink-claude-dream-agent-sdk-python'];
+const repositoryURLs=repositories.map(name=>'https://github.com/glide-the/'+name);
+
+async function expectRepositoryLinks(page:Page) {
+  const links=page.getByRole('link');
+  await expect(links).toHaveCount(repositories.length);
+  for(const [index,name] of repositories.entries()){
+    const link=links.nth(index);
+    await expect(link).toHaveAccessibleName(name);
+    await expect(link).toContainText(name);
+    expect(await link.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  }
+  return links;
+}
+
+test('Web About shows the sole creator credit and four ordered GitHub destinations',async({page})=>{
   await openAbout(page,'?web=1');
-  await expect(page.getByRole('link',{name:'GitHub Repository',exact:true}))
-    .toHaveAttribute('href','https://github.com/shuxueshuxue/ink-and-memory');
+  const links=await expectRepositoryLinks(page);
+  for(const [index,url] of repositoryURLs.entries()){
+    const link=links.nth(index);
+    await expect(link).toHaveAttribute('href',url);
+    await expect(link).toHaveAttribute('target','_blank');
+    await expect(link).toHaveAttribute('rel',/\bnoopener\b/);
+    await expect(link).toHaveAttribute('rel',/\bnoreferrer\b/);
+  }
 });
 
 test('native About shows the English project introduction above the credit',async({page})=>{
@@ -211,14 +233,23 @@ for(const {lang,viewport,first,last} of [
       await expect.poll(()=>timeline.evaluate(el=>el.scrollTop)).toBe(0);
       await expect(timeline.getByText(first,{exact:true})).toBeInViewport();
       expect(await timeline.boundingBox()).toEqual(bounds);
-      await page.keyboard.press('Tab');
-      await expect(page.getByRole('link',{name:'GitHub Repository',exact:true})).toBeFocused();
+      const links=await expectRepositoryLinks(page);
+      for(const [index] of repositories.entries()){
+        await page.keyboard.press('Tab');
+        const link=links.nth(index);
+        await expect(link).toBeFocused();
+        await expect(link).toBeInViewport();
+        expect(await link.evaluate(el=>{
+          const rect=el.getBoundingClientRect();
+          return rect.left>=0 && rect.right<=innerWidth;
+        })).toBe(true);
+      }
       expect(await geometry()).toEqual(initial);
     });
   });
 }
 
-test('native About shows the sole creator credit and retries the original repository link',async({page})=>{
+test('native About shows the sole creator credit and retries only the failed repository',async({page})=>{
   await openAbout(page);
   await expect(page.getByRole('button',{name:'开发者控制页',exact:true})).toBeVisible();
   for(const title of ['已完成分支','Chat 输入栏与 MCP 工具选择','早期项目记录','版本记录','日历与分析']){
@@ -227,14 +258,24 @@ test('native About shows the sole creator credit and retries the original reposi
     await expect(text).toBeInViewport();
   }
   await expect(page.getByText(/v1\.3\.0/)).toBeVisible();
-  const link=page.getByRole('link',{name:'GitHub Repository',exact:true});
+  const links=await expectRepositoryLinks(page);
+  const failed=links.last();
+  const rowError=failed.locator('..').getByRole('alert');
   await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=true);
-  await link.click();
-  await expect(page.getByRole('alert')).toContainText('链接暂时无法打开');
+  await failed.click();
+  await expect(rowError).toContainText('链接暂时无法打开');
+  await expect(page.getByRole('alert')).toHaveCount(1);
   await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=false);
-  await link.click();
+  for(let index=0;index<repositories.length-1;index++){
+    const other=links.nth(index);
+    await other.click();
+    await expect(other.locator('..').getByRole('alert')).toHaveCount(0);
+    await expect(rowError).toBeVisible();
+  }
+  await failed.click();
   await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(await page.evaluate(()=>(window as any).__settingsFixture.links)).toEqual(Array(2).fill('https://github.com/shuxueshuxue/ink-and-memory'));
+  expect(await page.evaluate(()=>(window as any).__settingsFixture.links))
+    .toEqual([repositoryURLs[repositoryURLs.length-1],...repositoryURLs]);
   expect((await calls(page)).filter(c=>!c.path.includes('/memory/behavior'))).toEqual([]);
   await page.screenshot({path:'/tmp/ink-native-settings-categories-20261029/native-about.png'});
 });

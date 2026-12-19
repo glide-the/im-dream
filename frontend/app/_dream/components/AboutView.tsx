@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Offer each GitHub repository as a named, focusable link in the existing reading order.
 // [Sync] 2026-12-19: Show all localized project paragraphs in the existing About section.
 // [Sync] 2026-12-19: Keep the full development history in a named, keyboard-scrollable list within the existing settings viewport.
 // [Sync] 2026-12-19: Render only the shared creator name and role in The Team.
@@ -12,12 +13,13 @@ import {useId} from 'react';
 import {useTranslation} from 'react-i18next';
 import './AboutView.css';
 import { BRAND_NAME } from '../constants/brand';
-import {ABOUT_CREATOR,developmentTimeline,ABOUT_REPOSITORY_URL,ABOUT_SUMMARY,ABOUT_DESCRIPTION} from './aboutPresentation';
+import {ABOUT_CREATOR,developmentTimeline,ABOUT_REPOSITORIES,GITHUB_MARK_PATH,ABOUT_SUMMARY,ABOUT_DESCRIPTION} from './aboutPresentation';
 
 export default function AboutView() {
   const {i18n} = useTranslation();
   const locale = i18n.language.startsWith('zh') ? 'zh' : 'en';
   const timelineId = useId();
+  const linksId = useId();
 
   return (
     <div style={{
@@ -127,53 +129,18 @@ export default function AboutView() {
           </div>
         </section>
 
-        {/* Links Section */}
-        <section style={{ marginBottom: 0 }}>
-          <h2 style={{
-            fontSize: 24,
-            fontWeight: 600,
-            color: 'var(--color-text-primary)',
-            marginBottom: 16,
-            fontFamily: 'Georgia, "Times New Roman", serif'
-          }}>
-            Links
-          </h2>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <a
-              href={ABOUT_REPOSITORY_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '12px 20px',
-                background: 'rgba(255, 255, 255, 0.5)',
-                border: '1px solid var(--color-border-paper)',
-                borderRadius: 8,
-                textDecoration: 'none',
-                color: 'var(--color-text-primary)',
-                fontSize: 15,
-                fontWeight: 500,
-                transition: 'all 0.2s',
-                fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-              }}
-              onMouseEnter={e => {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.8)';
-                e.currentTarget.style.borderColor = '#b0a490';
-              }}
-              onMouseLeave={e => {
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.5)';
-                e.currentTarget.style.borderColor = 'var(--color-border-paper)';
-              }}
-            >
-              <svg height="18" width="18" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
+        <nav className="about-repositories" aria-labelledby={linksId}>
+          <h2 id={linksId}>Links</h2>
+          {ABOUT_REPOSITORIES.map(({name, url}) => (
+            <a key={name} href={url} target="_blank" rel="noopener noreferrer">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d={GITHUB_MARK_PATH} />
               </svg>
-              GitHub Repository
+              <span>{name}</span>
+              <span aria-hidden="true">↗</span>
             </a>
-          </div>
-        </section>
+          ))}
+        </nav>
 
         {/* Bottom spacer */}
         <div style={{ height: 80 }} />

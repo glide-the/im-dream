@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 说明关于页有序仓库导航及原生按行恢复。 -->
 <!-- [Sync] 2026-11-01: 移动应用PRD迁至docs/prd/mobile-app/mobile-app.md，更新现行引用，保留历史回执。 -->
 <!-- [Sync] 2026-11-01: 写作排版、心情滚动与页头入口的最小实现归writing-mobile-layout；设备与浏览器资格分项。 -->
 <!-- [Sync] 2026-11-01: MoreNavigationContent统一Web窄屏和Native卡片布局及用途指引，平台宿主和原业务保持。 -->
@@ -2566,7 +2567,7 @@ stateDiagram-v2
 
 ### 目标与边界
 
-复用现有HTTP、Cookie/CSRF、权限、保存回执及订阅schema。记忆回应保留原配置项；订阅只显示原页面已经提供的套餐、额度、方案；关于保留原项目、团队、历史版本与仓库链接。新增依赖、后端接口、数据库表、购买入口及业务WebView为0。新增原生方法只有现有InkRuntime的randomUUID，供同次保存标识使用。
+复用现有HTTP、Cookie/CSRF、权限、保存回执及订阅schema。记忆回应保留原配置项；订阅只显示原页面已经提供的套餐、额度、方案；关于页显示项目介绍、署名、开发时间线与四个 GitHub 仓库入口。新增依赖、后端接口、数据库表、购买入口及业务WebView为0。新增原生方法只有现有InkRuntime的randomUUID，供同次保存标识使用。
 
 ### 判断依据与最小修改
 
@@ -2576,7 +2577,7 @@ stateDiagram-v2
 | 本地未确认保存记录 | [memoryBehavior.native](../../../frontend/src/platform/memoryBehavior.native.ts#L7)沿原ink-memory-behavior-pending-v1，JSON带owner、requestId、expected_revision和desired | iOS复用内置Settings；读取匹配当前owner；清除前匹配同一requestId；Web保留sessionStorage | 原生持久化跨进程资格独立验收；显示偏好三项键集合保持 |
 | 请求ID | [InkReactNative.swift](../../../frontend/ios/InkMemory/InkReactNative.swift#L37)、[ObjC导出](../../../frontend/ios/InkMemory/InkRuntimeModule.m#L13) | 原模块调用Foundation UUID；Web沿原crypto.randomUUID；重试复用原ID和请求体 | 新方法需目标编译和实际桥接检查 |
 | 订阅读取 | [原订阅Hook](../../../frontend/app/_dream/hooks/story-workspace/useStoryWorkspaceSubscription.ts#L116)、[Native页面](../../../frontend/app/_dream/views/story-workspace/StoryWorkspaceSubscriptionPage.native.tsx#L24) | 沿原Product API注入clientFetch；三栏信息/额度/方案、失败保留快照与显式重读保持 | 未新增开通、支付、续费按钮；真实账本写入退出本阶段范围 |
-| 关于展示 | [aboutPresentation](../../../frontend/app/_dream/components/aboutPresentation.ts#L5)、[Native About](../../../frontend/app/_dream/components/AboutView.native.tsx#L11) | 共用原静态文字和链接，标题Georgia、正文系统字体，用户点击时调用Linking.openURL | 历史版本文字按原静态内容展示；链接打开失败反馈重试 |
+| 关于展示 | [aboutPresentation](../../../frontend/app/_dream/components/aboutPresentation.ts)、[Native About](../../../frontend/app/_dream/components/AboutView.native.tsx) | 两端共用 ABOUT_REPOSITORIES。网页按顺序提供独立链接，原生 RepositoryLink 经 openExternalLink 调用 Linking.openURL | 每行独立记录打开状态，失败后重新选择同一行，其他行的结果保持 |
 | 平台兼容 | 原订阅Hook使用DOMException；Native Hook采用显式字段复制 | DOMException构造器先检查存在；配置复制保留字段和值，无Hermes structuredClone依赖 | Web分支与原HTTP行为保持 |
 
 取舍：保留原业务状态并仅替换呈现控件；独立重写保存状态机会增加revision和receipt分歧；整页设置WebView会扩大DOM承载范围；新增离线库、通用存储层或支付流程缺少本阶段用户任务。采用现有Hook、内置Settings和原InkRuntime的单方法扩展。

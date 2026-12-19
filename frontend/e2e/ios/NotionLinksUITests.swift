@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Scroll through the full About timeline to the first repository and preserve Safari handoff.
 // [Input] Explicit simulator fixture bundle and the original React Native link controls.
 // [Output] Before/after crash evidence, default Safari handoff and in-App failure recovery.
 // [Pos] Provider-free native UI test; the fixture contains no real account or authorization session.
@@ -27,12 +28,14 @@ final class NotionLinksUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["链接暂时无法打开，请重试。"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.state, .runningForeground)
         app.buttons["Test about"].tap()
-        let repository = app.links["GitHub Repository"]
-        for _ in 0..<10 {
-            if repository.isHittable { break }
-            app.swipeUp()
+        let about = app.scrollViews.firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 10))
+        let repository = app.links["im-dream"]
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline && !(repository.exists && repository.isHittable) {
+            about.swipeUp()
         }
-        XCTAssertTrue(repository.isHittable)
+        XCTAssertTrue(repository.exists && repository.isHittable, "The first project link must be reachable below the timeline")
         repository.tap()
         XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 15))
         app.activate()

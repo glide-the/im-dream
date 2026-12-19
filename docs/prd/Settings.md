@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 关于页 Links 提供四个 GitHub 仓库的同级导航入口。 -->
 <!-- [Sync] 2026-12-19: 关于页项目介绍按语言说明卡片结构、现有工具和协作规划。 -->
 <!-- [Sync] 2026-12-19: 关于页的开发时间线收录已完成分支及早期记录，滚动阅读时保持窗口大小。 -->
 <!-- [Sync] 2026-12-19: 统一关于页的创作者和开发者署名。 -->
@@ -318,14 +319,23 @@ SettingsView（position: fixed，overflow: auto）
 - [关于页](../design/multi-platform/app-brand-interaction.md)的署名区仅显示 `glide-the` 和 `Creator & Developer` 两行。各语言、桌面和移动端沿用相同拼写。
 
 ```text
-桌面　设置侧栏 → 关于 ｜ 项目介绍 → 署名 → 开发时间线［列表纵滚］→ 仓库链接
-窄屏　返回 ｜ 关于    ｜ 项目介绍 → 署名 → 开发时间线 → 仓库链接（正文纵滚）
+桌面　设置侧栏 → 关于 ｜ 项目介绍 → 署名 → 开发时间线［列表纵滚］→ 四个仓库入口
+窄屏　返回 ｜ 关于    ｜ 项目介绍 → 署名 → 开发时间线 → 四个仓库入口（正文纵滚）
                        原生页可从项目简介下方进入开发者控制页并返回
 ```
 
 开发时间线按已完成分支、早期项目记录、版本记录排列。每项展示标题和说明，按原记录补充合并请求编号或版本日期。设计稿、源码合并、发布和待验收事项分别表述。正文随应用语言显示，阅读历史记录无需登录 Notion。
 
 桌面和窄屏网页保留现有窗口大小。时间线标题下方的列表支持滚轮、触摸和键盘纵向滚动。到达边界后可继续浏览关于页的其他区域。原生端随关于页正文连续滚动。
+
+“Links”按以下顺序显示 GitHub 仓库。每行可直接打开一个仓库，长名称完整换行。
+
+1. [im-dream](https://github.com/glide-the/im-dream)
+2. [dream-im-platform](https://github.com/glide-the/dream-im-platform)
+3. [ink-claude-code-dream](https://github.com/glide-the/ink-claude-code-dream)
+4. [ink-claude-dream-agent-sdk-python](https://github.com/glide-the/ink-claude-dream-agent-sdk-python)
+
+网页在新标签页打开所选仓库。原生端交由系统打开，失败时在对应行提示，点按同一行即可重试。其余仓库仍可独立打开。
 
 ## 5. 色彩与视觉规范
 
