@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: stream authorized search pages without retrying legacy full-history reads.
 # [Sync] 2026-12-18: Reuse the authenticated continuation progress operation for a prior local Chat dispatch.
 # [Sync] 2026-11-04: record the creating execution end through versioned origin creation.
 # [Sync] 2026-09-27: bind returning task creation to Admin's separate operation without changing side-task defaults.
@@ -9,6 +10,10 @@
 # [Pos] Chat domain consumer; never accepts user IDs, database rows, SQL or remote transaction handles.
 # [Sync] 2026-09-14: pin actual 14 request/response candidates; production actor/delegation binding remains pending.
 from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
 
 from .client import AdminDataClient, DomainOperation
 from .models import OperationCapabilityDTO
@@ -35,9 +40,9 @@ LIST_THREADS = DomainOperation(
     dto.ThreadListInputDTO, dto.ThreadListResultDTO,
 )
 SEARCH_THREADS = DomainOperation(
-    OperationCapabilityDTO(name='chat-thread.search', kind='read', user_scope='dream:read',
+    OperationCapabilityDTO(name='chat-thread.search-page', kind='read', user_scope='dream:read',
         background_scope=None, input_schema_version=1, output_schema_version=1,
-        contract_sha256='d9113d4abdcc5a8636a8ea38d1fb6b9f2b09867a4db616cb6db6d0c57b50ab0a'),
+        contract_sha256='398d7932f90a320ba0b5f66be6ebd1abbeea0569e2af3074fff7b799dd83be79'),
     dto.ThreadSearchInputDTO, dto.ThreadSearchResultDTO,
 )
 DELETE_THREAD = DomainOperation(
@@ -175,6 +180,53 @@ class AdminChatData:
 
     def search_threads(self, input_dto: dto.ThreadSearchInputDTO, request_id: str, *, access_token: str) -> dto.ThreadSearchResultDTO:
         return self._client.execute(SEARCH_THREADS, input_dto, request_id, access_token=access_token)
+
+    def iter_search_threads(
+        self, input_dto: dto.ThreadSearchInputDTO, request_id: str, *, access_token: str,
+    ) -> Iterator[dict[str, Any]]:
+        """Page by the last returned key, never by the number of accepted fuzzy matches."""
+        cursors: set[str] = set()
+        while True:
+            page = self.search_threads(input_dto, request_id, access_token=access_token)
+            if len(page.threads) > input_dto.limit or any(row.id in cursors for row in page.threads):
+                raise invalid_response(request_id)
+            for row in page.threads:
+                candidate = row.model_dump()
+                if row.more_text:
+                    candidate["messages_text"] = self._fuzzy_text(input_dto, row, access_token)
+                yield candidate
+            if not page.has_more:
+                return
+            last = page.threads[-1]
+            cursors.add(last.id)
+            before = dto.ThreadSearchBeforeDTO(id=last.id, updated_at=last.updated_at)
+            input_dto = input_dto.model_copy(update={"before": before})
+            request_id = str(uuid4())
+
+    def _fuzzy_text(
+        self, search: dto.ThreadSearchInputDTO, first: dto.ChatThreadSearchItemDTO, access_token: str,
+    ) -> str:
+        """Complete only the current unscored candidate. Never mix two thread revisions."""
+        chunks = [first.messages_text]
+        offset = len(first.messages_text)
+        if first.message_score is not None or offset != dto.THREAD_SEARCH_FUZZY_CHARS:
+            raise invalid_response()
+        while True:
+            key = dto.ThreadSearchBeforeDTO(id=first.id, updated_at=first.updated_at, text_offset=offset)
+            request_id = str(uuid4())
+            page = self.search_threads(
+                search.model_copy(update={"before": key, "limit": 1}), request_id, access_token=access_token,
+            )
+            if page.has_more or len(page.threads) != 1:
+                raise invalid_response(request_id)
+            row = page.threads[0]
+            if (row.id != first.id or row.updated_at != first.updated_at
+                    or row.message_score is not None or not row.messages_text):
+                raise invalid_response(request_id)
+            chunks.append(row.messages_text)
+            if not row.more_text:
+                return "".join(chunks)
+            offset += len(row.messages_text)
 
     def delete_thread(self, input_dto: dto.ThreadIdInputDTO, request_id: str, *, access_token: str) -> dto.ChangedResultDTO:
         return self._client.execute(DELETE_THREAD, input_dto, request_id, access_token=access_token)

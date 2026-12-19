@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: verify paged search ranking, error handling and the shared Thread Tool search path.
 # [Sync] 2026-12-18: verify old iOS process ownership and fail closed across identity or revision changes.
 # [Sync] 2026-11-27: 覆盖可继续的独立输入与活动轮次的竞争拒绝。
 # [Sync] 2026-11-13: cover explicit MCP names and rejection of client connection configuration.
@@ -108,7 +109,11 @@ def boundary(monkeypatch):
     summary = {key: value for key, value in thread_value().items() if key in {"id", "title", "deck_id", "voice_id", "created_at", "updated_at"}}
     outputs = {
         "chat-thread.get": {"thread": thread_value()}, "chat-thread.create-with-origin": {"thread_id": "created-thread", "deck_id": None, "voice_id": None},
-        "chat-thread.list": {"threads": [summary]}, "chat-thread.search": {"threads": [{**summary, "messages_text": "Saved conversation"}]},
+        "chat-thread.list": {"threads": [summary]},
+        "chat-thread.search-page": {
+            "threads": [{**summary, "messages_text": "Saved conversation", "more_text": False, "message_score": 1.0}],
+            "has_more": False,
+        },
         "chat-thread.delete": {"changed": True}, "chat-message.list": {"messages": [message_value()]},
         "chat-message.persist": {"message_id": "public-message-1"},
         "chat-input.list": {"entries": []},
@@ -397,6 +402,42 @@ def test_thread_tool_host_creates_related_thread_and_lists_owned_threads(boundar
     asyncio.run(run())
 
 
+def test_thread_tool_search_uses_authorized_pages_and_returns_only_ranked_summaries(boundary):
+    from routers import claude_agent as routes
+    from libs.claude_agent_kit.server.session_projection_protocol import ThreadToolCommandRequestDTO
+
+    client, outputs, calls, _ = boundary
+    owner = client.app.state.admin_request_auth
+    actor = owner.authenticate("read-only", "thread-search-auth", required_scopes=frozenset({"dream:read"}))
+    summary = outputs["chat-thread.list"]["threads"][0]
+    pages = iter([
+        {"threads": [{**summary, "id": "new", "messages_text": "saved", "more_text": False, "message_score": 0.6}], "has_more": True},
+        {"threads": [{**summary, "id": "earlier", "title": "Review", "messages_text": "saved draft", "more_text": False, "message_score": 1.0}], "has_more": False},
+    ])
+    outputs["chat-thread.search-page"] = lambda *_: next(pages)
+
+    async def run():
+        provider = routes._ThreadToolTurnProvider(
+            loop=asyncio.get_running_loop(), current_user=actor.current_user_projection(),
+            chat=routes.get_admin_chat_data(owner), owner=owner,
+            source_thread_id="owned-thread", source_message_id="source-message",
+            timeout_seconds=2, model_alias="dream-balanced",
+        )
+        return await provider._perform(ThreadToolCommandRequestDTO(
+            capability="c" * 43, request_id="thread-search", operation="thread.list",
+            tool_call_id="search-call", query="Saved Draft", limit=1,
+        ))
+
+    result = asyncio.run(run())
+    assert result.status == "ok"
+    assert [item.model_dump() for item in result.threads] == [{
+        "thread_id": "earlier", "title": "Review", "created_at": summary["created_at"], "updated_at": None,
+    }]
+    assert [name for name, _, _ in calls] == ["chat-thread.search-page"] * 2
+    assert calls[0][1]["query"] == "saved draft" and calls[0][1]["search_scope"] == "all"
+    assert calls[1][1]["before"] == {"id": "new", "updated_at": None}
+
+
 def test_wait_threads_returns_completion_suppresses_replayed_final_and_wakes_on_input(
     boundary,
     monkeypatch,
@@ -613,7 +654,93 @@ def test_thread_search_keeps_existing_retriever(boundary):
     client, _, calls, _ = boundary
     response = request(client, "GET", "/api/claude-agent/threads?query=Saved&search_scope=all")
     assert response.status_code == 200 and response.json()["threads"]
-    assert calls[0][0] == "chat-thread.search" and "retrieval" in response.json()
+    assert calls[0][0] == "chat-thread.search-page" and response.json()["retrieval"]["mode"] == "fuzzy"
+    assert response.json()["threads"][0]["match"]["fields"] == ["title", "messages"]
+
+
+def test_search_ranks_all_pages_before_offset_and_limit(boundary):
+    client, outputs, calls, _ = boundary
+    summary = {**outputs["chat-thread.list"]["threads"][0], "deck_id": "deck", "title": "Other"}
+    timestamp = "2026-09-14T00:00:00.123456Z"
+    pages = iter([
+        {"threads": [
+            {**summary, "id": "newer", "updated_at": timestamp, "more_text": False, "message_score": 0.6, "messages_text": "Saved"},
+            {**summary, "id": "cursor", "updated_at": timestamp, "more_text": False, "message_score": 0.6, "messages_text": "Draft"},
+        ], "has_more": True},
+        {"threads": [
+            {**summary, "id": "older", "more_text": False, "message_score": 2 / 3, "messages_text": "Saved ..."},
+            {**summary, "id": "first", "more_text": False, "message_score": 1.0, "messages_text": "Saved draft here"},
+        ], "has_more": False},
+    ])
+    outputs["chat-thread.search-page"] = lambda *_: next(pages)
+    response = request(client, "GET", "/api/claude-agent/threads", params={
+        "query": "  Saved   DRAFT here ", "deck_id": "deck", "search_scope": "messages",
+        "min_score": 0.4, "limit": 2, "offset": 1,
+    })
+    assert response.status_code == 200
+    rows = response.json()["threads"]
+    assert [item["id"] for item in rows] == ["older", "newer"]
+    assert rows[0]["match"]["score"] == 0.667
+    assert rows[0]["match"]["excerpt"] == "Saved ..."
+    assert all("messages_text" not in item and "message_score" not in item for item in rows)
+    assert [name for name, _, _ in calls] == ["chat-thread.search-page"] * 2
+    first = calls[0][1]
+    assert 1 <= first["limit"] <= 100
+    assert first == {
+        "deck_id": "deck", "query": "saved draft here", "search_scope": "messages",
+        "min_score": 0.4, "limit": first["limit"], "before": None,
+    }
+    assert calls[1][1] == {**first, "before": {"id": "cursor", "updated_at": timestamp}}
+    assert calls[1][2] != calls[0][2]
+
+
+def test_search_retains_character_fuzzy_matching_for_unscored_candidates(boundary):
+    client, outputs, _, _ = boundary
+    outputs["chat-thread.search-page"]["threads"][0].update(message_score=None, messages_text="Saven")
+    response = request(client, "GET", "/api/claude-agent/threads?query=Saved&search_scope=messages&min_score=0.8")
+    assert response.status_code == 200
+    match = response.json()["threads"][0]["match"]
+    assert match["fields"] == ["messages"] and match["score"] == 0.8 and match["excerpt"] == "Saven"
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_search_streams_one_long_fuzzy_candidate_at_a_time(boundary, changed):
+    client, outputs, calls, _ = boundary
+    summary = outputs["chat-thread.list"]["threads"][0]
+    row = {**summary, "messages_text": "a" * 8192, "message_score": None, "more_text": True}
+    rest = {**row, "messages_text": "a" * 8, "more_text": False}
+    pages = iter([
+        {"threads": [row], "has_more": False},
+        {"threads": [] if changed else [rest], "has_more": False},
+    ])
+    outputs["chat-thread.search-page"] = lambda *_: next(pages)
+    response = request(client, "GET", "/api/claude-agent/threads", params={
+        "query": "a" * 2000 + "b", "search_scope": "messages", "min_score": 0.35,
+    })
+    assert calls[1][1]["before"] == {"id": row["id"], "updated_at": None, "text_offset": 8192}
+    assert calls[1][1]["limit"] == 1
+    if changed:
+        assert response.status_code == 503
+    else:
+        assert response.status_code == 200
+        assert response.json()["threads"][0]["match"]["score"] == 0.392
+
+
+@pytest.mark.parametrize("bad_page", [(503, "ADMIN_UNAVAILABLE"), {"threads": [], "has_more": True}])
+def test_search_rejects_partial_results_on_failed_or_invalid_next_page(boundary, bad_page):
+    client, outputs, calls, _ = boundary
+    pages = iter([{**outputs["chat-thread.search-page"], "has_more": True}, bad_page])
+    outputs["chat-thread.search-page"] = lambda *_: next(pages)
+    response = request(client, "GET", "/api/claude-agent/threads?query=Saved")
+    assert response.status_code == 503 and "threads" not in response.json()
+    assert [name for name, _, _ in calls] == ["chat-thread.search-page"] * 2
+
+
+def test_vector_search_skips_admin_candidates(boundary):
+    client, _, calls, _ = boundary
+    response = request(client, "GET", "/api/claude-agent/threads?query=Saved&retrieval_mode=vector")
+    assert response.status_code == 200 and response.json()["error"] == "vector_retrieval_unavailable"
+    assert not calls
 
 
 def test_delete_closes_runtime_only_after_admin_commit(boundary):

@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: rank lazy search pages globally and retain only the requested result window.
 # [Input] Consume actor-scoped chat search candidates returned by Admin DTO operations.
 # [Output] Provide plugin-style chat history retrievers and retrieval response shaping.
 # [Pos] chat-thread-retrieval service node in backend/claude_agent
@@ -15,8 +16,10 @@ called from this module.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+import heapq
 import os
 import re
 from typing import Any, Protocol
@@ -43,6 +46,7 @@ class ChatThreadSearchConfig:
     search_scope: str = "all"
     min_score: float = DEFAULT_CHAT_HISTORY_FUZZY_MIN_SCORE
     limit: int | None = None
+    offset: int = 0
     vector_query: dict[str, Any] | None = None
 
 
@@ -65,7 +69,7 @@ class ChatThreadRetriever(Protocol):
 
     def search(
         self,
-        candidates: list[dict[str, Any]],
+        candidates: Iterable[dict[str, Any]],
         config: ChatThreadSearchConfig,
     ) -> ChatThreadRetrievalOutcome:
         """Return ranked Chat thread search results."""
@@ -94,25 +98,33 @@ class FuzzyChatThreadRetriever:
 
     def search(
         self,
-        candidates: list[dict[str, Any]],
+        candidates: Iterable[dict[str, Any]],
         config: ChatThreadSearchConfig,
     ) -> ChatThreadRetrievalOutcome:
         query = _normalize_text(config.query)
         ranked: list[tuple[float, int, dict[str, Any]]] = []
+        needed = config.offset + config.limit if config.limit is not None else None
+        perfect = 0
 
         for index, candidate in enumerate(candidates or []):
             score, fields = _score_fuzzy_thread(candidate, query, config.search_scope)
             if query and score < config.min_score:
                 continue
-            result = _thread_response(candidate, score, fields, query)
-            ranked.append((score, index, result))
+            # Earlier candidates win score ties. Never retain the raw candidate text.
+            entry = (score, -index, _thread_response(candidate, score, fields, query))
+            if needed is None:
+                ranked.append(entry)
+            elif len(ranked) < needed:
+                heapq.heappush(ranked, entry)
+            else:
+                heapq.heappushpop(ranked, entry)
+            if needed is not None and (score == 1.0 or not query):
+                perfect += 1
+                if perfect >= needed:
+                    break
 
-        if query:
-            ranked.sort(key=lambda item: (-item[0], item[1]))
-
-        threads = [item for _score, _index, item in ranked]
-        if config.limit is not None:
-            threads = threads[: config.limit]
+        ranked.sort(reverse=True)
+        threads = [item for _score, _index, item in ranked[config.offset:]]
 
         return ChatThreadRetrievalOutcome(
             ok=True,
@@ -140,7 +152,7 @@ class VectorChatThreadRetriever:
 
     def search(
         self,
-        candidates: list[dict[str, Any]],
+        candidates: Iterable[dict[str, Any]],
         config: ChatThreadSearchConfig,
     ) -> ChatThreadRetrievalOutcome:
         del candidates
@@ -169,6 +181,7 @@ def build_chat_thread_search_config(
     search_scope: Any = "all",
     min_score: Any = None,
     limit: Any = None,
+    offset: int = 0,
     vector_query: dict[str, Any] | None = None,
 ) -> ChatThreadSearchConfig | None:
     """Normalize raw route parameters into a retrieval config.
@@ -185,7 +198,7 @@ def build_chat_thread_search_config(
     scope = _normalize_text(search_scope or "all")
     if mode not in VALID_CHAT_HISTORY_RETRIEVAL_MODES:
         return None
-    if scope not in VALID_CHAT_HISTORY_SEARCH_SCOPES:
+    if scope not in VALID_CHAT_HISTORY_SEARCH_SCOPES or "\0" in str(query or ""):
         return None
 
     return ChatThreadSearchConfig(
@@ -194,12 +207,13 @@ def build_chat_thread_search_config(
         search_scope=scope,
         min_score=_coerce_score(min_score),
         limit=_coerce_limit(limit),
+        offset=offset,
         vector_query=vector_query if isinstance(vector_query, dict) else None,
     )
 
 
 def search_chat_threads(
-    candidates: list[dict[str, Any]],
+    candidates: Iterable[dict[str, Any]],
     config: ChatThreadSearchConfig,
     registry: ChatThreadRetrieverRegistry | None = None,
 ) -> ChatThreadRetrievalOutcome:
@@ -313,7 +327,9 @@ def _score_fuzzy_thread(
         },
     }
     field_scores = {
-        field: _best_char_fuzzy_score(query, value)
+        field: (candidate["message_score"]
+                if field == "messages" and candidate.get("message_score") is not None
+                else _best_char_fuzzy_score(query, value))
         for field, value in fields_by_scope.get(search_scope, fields_by_scope["all"]).items()
     }
     best_score = max(field_scores.values(), default=0.0)
@@ -353,6 +369,8 @@ def _match_excerpt(candidate: dict[str, Any], fields: list[str], query: str) -> 
         return ""
 
     text = str(candidate.get("messages_text") or "").strip()
+    if candidate.get("message_score") is not None:
+        return text
     if not text:
         return ""
     normalized_text = _normalize_text(text)

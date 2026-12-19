@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: share paged Admin search and global ranking between history and thread.list.
 # [Sync] 2026-12-18: Project interrupted local dispatches on reads and close only their exact claims on a new native send.
 # [Sync] 2026-11-27: 拒绝竞争发送，返回当前输入端和远端占用。
 # [Sync] 2026-11-26: project owned active turn identity and bind embedded submissions after ownership validation.
@@ -137,6 +138,8 @@ from claude_agent.tool_confirmation_store import (
     ToolConfirmationResolution,
 )
 from claude_agent.thread_retrieval import (
+    ChatThreadSearchConfig,
+    ChatThreadRetrievalOutcome,
     build_chat_thread_search_config,
     is_chat_history_search_requested,
     search_chat_threads,
@@ -1831,6 +1834,23 @@ async def claude_agent_thread_plugin_load_receipt(
     return payload
 
 
+async def _search_thread_history(
+    current_user: dict, chat: AdminChatData, deck_id: str | None, config: ChatThreadSearchConfig,
+) -> ChatThreadRetrievalOutcome:
+    if config.retrieval_mode == "vector":
+        return search_chat_threads((), config)
+
+    def retrieve(first: chat_dto.ThreadSearchInputDTO, request_id: str, *, access_token: str):
+        candidates = chat.iter_search_threads(first, request_id, access_token=access_token)
+        return search_chat_threads(candidates, config)
+
+    return await _chat_invoke(current_user, retrieve, chat_dto.ThreadSearchInputDTO(
+        deck_id=deck_id, query=config.query, search_scope=config.search_scope,
+        min_score=config.min_score, limit=chat_dto.thread_search_page_size(config.query, config.min_score),
+        before=None,
+    ))
+
+
 @router.get("/api/claude-agent/threads")
 async def claude_agent_list_threads(
     deck_id: Optional[str] = Query(default=None),
@@ -1850,7 +1870,6 @@ async def claude_agent_list_threads(
     configured retriever registry; ``fuzzy`` is the default, while ``vector`` is
     an interface-only placeholder aligned with get_sessions_range.vector_query.
     """
-    user_id = current_user["user_id"]
     vector_query_obj = _parse_vector_query_param(vector_query)
 
     if not is_chat_history_search_requested(
@@ -1867,6 +1886,7 @@ async def claude_agent_list_threads(
         search_scope=search_scope,
         min_score=min_score,
         limit=limit,
+        offset=offset,
         vector_query=vector_query_obj,
     )
     if config is None:
@@ -1875,11 +1895,7 @@ async def claude_agent_list_threads(
             detail="Invalid chat history retrieval_mode or search_scope",
         )
 
-    candidates = []
-    if config.retrieval_mode != "vector":
-        result = await _chat_invoke(current_user, chat.search_threads, chat_dto.ThreadSearchInputDTO(deck_id=deck_id))
-        candidates = [thread.model_dump() for thread in result.threads]
-    outcome = search_chat_threads(candidates, config)
+    outcome = await _search_thread_history(current_user, chat, deck_id, config)
     payload: dict[str, Any] = {
         "threads": outcome.threads,
         "retrieval": outcome.retrieval,
@@ -2455,9 +2471,6 @@ class _ThreadToolTurnProvider:
                 )
                 rows = [item.model_dump() for item in listed.threads]
             else:
-                candidates = await _chat_invoke(
-                    user, chat.search_threads, chat_dto.ThreadSearchInputDTO(deck_id=None)
-                )
                 config = build_chat_thread_search_config(
                     query=request.query,
                     retrieval_mode="fuzzy",
@@ -2466,9 +2479,7 @@ class _ThreadToolTurnProvider:
                 )
                 if config is None:
                     raise HTTPException(status_code=400, detail={"error_code": "THREAD_QUERY_INVALID"})
-                outcome = search_chat_threads(
-                    [item.model_dump() for item in candidates.threads], config
-                )
+                outcome = await _search_thread_history(user, chat, None, config)
                 if not outcome.ok:
                     raise HTTPException(status_code=503, detail={"error_code": "THREAD_SEARCH_UNAVAILABLE"})
                 rows = outcome.threads
