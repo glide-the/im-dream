@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 关于页项目介绍按语言说明卡片结构、现有工具和协作规划。 -->
 <!-- [Sync] 2026-12-19: 关于页的开发时间线收录已完成分支及早期记录，滚动阅读时保持窗口大小。 -->
 <!-- [Sync] 2026-12-19: 统一关于页的创作者和开发者署名。 -->
 <!-- [Sync] 2026-12-18: 设置来源与显示偏好，补充桌面与窄屏操作。 -->
@@ -313,6 +314,7 @@ SettingsView（position: fixed，overflow: auto）
 ### 4.5 AboutSection
 
 - 复用 `AboutView` 组件，不做额外样式包裹。
+- “About the Project”正文随应用语言显示。先介绍如何用卡片结构（Deck）整理个人思维模式和不同的解决路径，再说明技能、插件打包与 MCP 连接，最后说明工作台入口规划和多智能体协作的设计进度。
 - [关于页](../design/multi-platform/app-brand-interaction.md)的署名区仅显示 `glide-the` 和 `Creator & Developer` 两行。各语言、桌面和移动端沿用相同拼写。
 
 ```text

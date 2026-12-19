@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Describe personal thinking patterns, available tools and planned collaboration in both languages.
 // [Sync] 2026-12-19: Group the bilingual project history by delivered work, earlier notes and the four original releases.
 // [Sync] 2026-12-19: Use one shared Creator & Developer credit for glide-the.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
@@ -276,7 +277,15 @@ export const developmentTimeline: readonly TimelineGroup[] = [
 
 export const ABOUT_REPOSITORY_URL='https://github.com/shuxueshuxue/ink-and-memory';
 export const ABOUT_SUMMARY='A reflective writing companion that helps you capture thoughts and memories';
-export const ABOUT_DESCRIPTION=[
-  `${BRAND_NAME} is an experimental writing tool that brings multiple "voices" to your writing process. As you write, AI-powered personas inspired by Disco Elysium provide commentary, insights, and alternative perspectives on your thoughts.`,
-  "The system analyzes your writing in real-time and generates contextual comments from different archetypal voices—Logic, Empathy, Drama, Rhetoric, and more. These voices don't just respond to what you write; they help you think differently about it.",
-] as const;
+export const ABOUT_DESCRIPTION = {
+  zh: [
+    `${BRAND_NAME} 帮你整理自己的思维模式。面对同一个问题，你可能会想到几种解法。每种解法的思路、步骤和方案，都可以整理成一套卡片结构（Deck）。`,
+    '平台已整合技能（Skills）、插件打包和 MCP 连接。你可以根据每一步的需要，在卡片结构中组合技能、插件和通过 MCP 接入的工具。',
+    '工作台计划提供任务、目标和思维模式等入口，让你从不同角度组织工作。多智能体协作仍在设计中，目标是让多个智能体分工处理一项需求的不同部分。',
+  ],
+  en: [
+    `${BRAND_NAME} helps you organize your own thinking patterns. A single problem can have several solutions. Each Deck captures the reasoning, steps and proposed solution behind one approach.`,
+    'The platform supports skills, plugin packaging and MCP connections. A Deck can combine skills, plugins and tools connected through MCP to suit each step.',
+    'The planned workspace will let you organize your work around tasks, goals and thinking patterns. We’re still designing how multiple agents can work together on different parts of a request.',
+  ],
+} as const;

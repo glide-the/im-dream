@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Use the shared localized project introduction in the original scroll view.
 // [Sync] 2026-12-19: Render the shared development history in the existing About scroll view.
 // [Sync] 2026-12-19: Render the same two-line credit as the Web About page.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
@@ -28,7 +29,12 @@ export default function AboutView({onBack,openLink=openExternalLink,active=true}
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.intro}><Text accessibilityRole="header" style={[styles.brand,text]}>{BRAND_NAME}</Text><Text style={[styles.summary,secondary]}>{ABOUT_SUMMARY}</Text></View>
       <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setDiagnostics(true);}} style={styles.button}><InkLabel style={text}>开发者控制页</InkLabel></Pressable>
-      <View style={styles.section}>{heading('About the Project')}{ABOUT_DESCRIPTION.map(paragraph=><Text key={paragraph} style={[styles.body,secondary]}>{paragraph}</Text>)}</View>
+      <View style={styles.section}>
+        {heading('About the Project')}
+        {ABOUT_DESCRIPTION[locale].map(paragraph=>(
+          <Text key={paragraph} style={[styles.body,{color:c['color-text-body']}]}>{paragraph}</Text>
+        ))}
+      </View>
       <View style={styles.section}>
         {heading('The Team')}
         <View style={[styles.card,{backgroundColor:c['color-bg-paper'],borderColor:c['color-border-paper']}]}>

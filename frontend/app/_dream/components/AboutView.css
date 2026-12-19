@@ -1,7 +1,18 @@
-/* [Input] AboutView's timeline groups in the existing settings column. */
+/* [Sync] 2026-12-19: Use the current theme's body color for localized project paragraphs. */
+/* [Input] AboutView's project introduction and timeline groups in the existing settings column. */
 /* [Output] A bounded list with a visible keyboard focus and a rule connecting each group's milestones. */
 /* [Pos] Web About page only. Native keeps the existing page scroll view. */
 /* [Sync] 2026-12-19: Allow long project histories without changing the host or intercepting input. */
+
+.about-project > p {
+  margin: 0;
+  color: var(--color-text-body);
+  font: 400 16px/1.8 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.about-project > p + p {
+  margin-block-start: 16px;
+}
 
 .about-timeline {
   margin-block-end: 48px;

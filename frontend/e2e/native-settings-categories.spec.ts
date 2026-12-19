@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Check the project introduction and the distinction between available tools and planned collaboration.
 // [Sync] 2026-12-19: Cover localized About history, keyboard scrolling and stable window geometry with fixed viewport fixtures.
 // [Sync] 2026-12-19: Require one exact About credit on Web and native, retaining the original link recovery checks.
 // [Input] Original Web/native Memory responses, strict Product API and About production pages.
@@ -118,12 +119,30 @@ test('native subscription schema failure shows no fabricated data; empty context
 test('native subscription 401 calls original session refresh once per failed read batch',async({page})=>{
  await open(page);await page.evaluate(()=>(window as any).__settingsFixture.subscriptionStatus=401);await page.getByRole('button',{name:'Open subscription',exact:true}).click();await expect(page.getByRole('alert')).toBeVisible();await expect.poll(()=>page.evaluate(()=>(window as any).__settingsFixture.expirations)).toBe(1);expect((await calls(page)).every(c=>c.method==='GET')).toBe(true);
 });
+async function expectProjectIntroduction(page:Page,lang:string) {
+  const section=page.getByRole('heading',{name:'About the Project',exact:true}).locator('..');
+  const paragraphs=section.locator(':scope > :not(:first-child)');
+  await expect(paragraphs).toHaveCount(3);
+  await expect(paragraphs).toContainText(lang==='zh' ? [
+    /思维模式.*卡片结构（Deck）/,
+    /已整合技能.*插件打包.*MCP 连接/,
+    /工作台计划.*多智能体协作仍在设计中/,
+  ] : [
+    /thinking patterns.*Deck/,
+    /supports skills, plugin packaging and MCP connections/,
+    /planned workspace.*still designing how multiple agents/,
+  ]);
+  await expect(paragraphs.last()).toBeVisible();
+  await expect(section).not.toContainText(/Disco Elysium|experimental writing tool/);
+}
+
 async function openAbout(page:Page,query='') {
   await open(page,query);
   await page.getByRole('button',{name:'Open about',exact:true}).click();
   for(const name of ['About the Project','The Team','Development Timeline','Links']) {
     await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
   }
+  await expectProjectIntroduction(page,new URLSearchParams(query).get('lang')||'zh');
   const credits=page.getByRole('heading',{name:'The Team',exact:true}).locator('..');
   await expect(credits).toHaveText(/^The Team\s*glide-the\s*Creator & Developer$/);
   for(const value of ['glide-the','Creator & Developer']) {
@@ -141,6 +160,10 @@ test('Web About shows the sole creator credit and retains the repository link',a
     .toHaveAttribute('href','https://github.com/shuxueshuxue/ink-and-memory');
 });
 
+test('native About shows the English project introduction above the credit',async({page})=>{
+  await openAbout(page,'?lang=en');
+});
+
 for(const {lang,viewport,first,last} of [
   {lang:'zh',viewport:{width:320,height:568},first:'Chat 输入栏与 MCP 工具选择',last:'日历与分析'},
   {lang:'en',viewport:{width:1280,height:800},first:'Chat input and MCP tools',last:'Calendar & Analysis'},
@@ -152,6 +175,7 @@ for(const {lang,viewport,first,last} of [
       const geometry=()=>page.evaluate(()=>[innerWidth,innerHeight,outerWidth,outerHeight]);
       const initial=await geometry();
       await page.getByRole('button',{name:'Open about',exact:true}).click();
+      await expectProjectIntroduction(page,lang);
       const timeline=page.getByRole('region',{name:'Development Timeline',exact:true});
       await expect(timeline).toBeVisible();
       const groups=timeline.getByRole('heading',{level:3});

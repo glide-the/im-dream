@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Show all localized project paragraphs in the existing About section.
 // [Sync] 2026-12-19: Keep the full development history in a named, keyboard-scrollable list within the existing settings viewport.
 // [Sync] 2026-12-19: Render only the shared creator name and role in The Team.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
@@ -60,7 +61,7 @@ export default function AboutView() {
         </div>
 
         {/* About Section */}
-        <section style={{ marginBottom: 48 }}>
+        <section className="about-project" style={{ marginBottom: 48 }}>
           <h2 style={{
             fontSize: 24,
             fontWeight: 600,
@@ -70,23 +71,9 @@ export default function AboutView() {
           }}>
             About the Project
           </h2>
-          <p style={{
-            fontSize: 16,
-            color: '#555',
-            lineHeight: 1.8,
-            marginBottom: 16,
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-          }}>
-            {ABOUT_DESCRIPTION[0]}
-          </p>
-          <p style={{
-            fontSize: 16,
-            color: '#555',
-            lineHeight: 1.8,
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-          }}>
-            {ABOUT_DESCRIPTION[1]}
-          </p>
+          {ABOUT_DESCRIPTION[locale].map(paragraph => (
+            <p key={paragraph} lang={locale}>{paragraph}</p>
+          ))}
         </section>
 
         {/* Team Section */}
