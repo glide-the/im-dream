@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep the full development history in a named, keyboard-scrollable list within the existing settings viewport.
 // [Sync] 2026-12-19: Render only the shared creator name and role in The Team.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Sync] 2026-10-29: share static About content with Native; existing Web layout/hover behavior remains.
@@ -6,20 +7,31 @@
 // [Pos] about-view node
 // [Sync] 2026-06-13: add structured team member data and include glide-the as a contributor.
 
+import {useId} from 'react';
+import {useTranslation} from 'react-i18next';
+import './AboutView.css';
 import { BRAND_NAME } from '../constants/brand';
 import {ABOUT_CREATOR,developmentTimeline,ABOUT_REPOSITORY_URL,ABOUT_SUMMARY,ABOUT_DESCRIPTION} from './aboutPresentation';
 
 export default function AboutView() {
+  const {i18n} = useTranslation();
+  const locale = i18n.language.startsWith('zh') ? 'zh' : 'en';
+  const timelineId = useId();
+
   return (
     <div style={{
       flex: 1,
       display: 'flex',
       justifyContent: 'center',
-      padding: '60px 40px 120px 40px',
+      minWidth: 0,
+      minHeight: 0,
+      padding: '60px min(5%, 40px) 120px',
+      overflowWrap: 'anywhere',
       overflow: 'auto'
     }}>
       <div style={{
         maxWidth: 800,
+        minWidth: 0,
         width: '100%'
       }}>
         {/* Header */}
@@ -105,72 +117,24 @@ export default function AboutView() {
           </div>
         </section>
 
-        {/* Timeline Section */}
-        <section style={{ marginBottom: 48 }}>
-          <h2 style={{
-            fontSize: 24,
-            fontWeight: 600,
-            color: 'var(--color-text-primary)',
-            marginBottom: 24,
-            fontFamily: 'Georgia, "Times New Roman", serif'
-          }}>
-            Development Timeline
-          </h2>
-          <div style={{ position: 'relative', paddingLeft: 32 }}>
-            {/* Timeline line */}
-            <div style={{
-              position: 'absolute',
-              left: 7,
-              top: 8,
-              bottom: 8,
-              width: 2,
-              background: 'var(--color-border-paper)'
-            }} />
-
-            {/* Timeline items */}
-            {developmentTimeline.map((item, index) => (
-              <div key={index} style={{
-                position: 'relative',
-                marginBottom: 32,
-                paddingLeft: 8
-              }}>
-                {/* Timeline dot */}
-                <div style={{
-                  position: 'absolute',
-                  left: -28,
-                  top: 4,
-                  width: 10,
-                  height: 10,
-                  borderRadius: 5,
-                  background: 'var(--color-text-primary)',
-                  border: '2px solid var(--color-bg-app)'
-                }} />
-
-                <div style={{
-                  fontSize: 12,
-                  color: '#888',
-                  marginBottom: 4,
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                }}>
-                  {item.date} • {item.version}
-                </div>
-                <div style={{
-                  fontSize: 16,
-                  fontWeight: 600,
-                  color: 'var(--color-text-primary)',
-                  marginBottom: 4,
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                }}>
-                  {item.title}
-                </div>
-                <div style={{
-                  fontSize: 14,
-                  color: 'var(--color-text-secondary)',
-                  lineHeight: 1.5,
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                }}>
-                  {item.description}
-                </div>
+        <section className="about-timeline">
+          <h2 id={timelineId}>Development Timeline</h2>
+          <div className="about-timeline__scroll" role="region" aria-labelledby={timelineId} tabIndex={0} lang={locale}>
+            {developmentTimeline.map(group => (
+              <div key={group.en} className="about-timeline__group">
+                <h3>{group[locale]}</h3>
+                <ol role="list">
+                  {group.items.map(item => {
+                    const [title, description] = item[locale];
+                    return (
+                      <li key={item.en[0]}>
+                        <h4>{title}</h4>
+                        <p>{description}</p>
+                        {item.reference && <small>{item.reference}</small>}
+                      </li>
+                    );
+                  })}
+                </ol>
               </div>
             ))}
           </div>

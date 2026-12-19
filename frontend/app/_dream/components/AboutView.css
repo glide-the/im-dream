@@ -1,0 +1,103 @@
+/* [Input] AboutView's timeline groups in the existing settings column. */
+/* [Output] A bounded list with a visible keyboard focus and a rule connecting each group's milestones. */
+/* [Pos] Web About page only. Native keeps the existing page scroll view. */
+/* [Sync] 2026-12-19: Allow long project histories without changing the host or intercepting input. */
+
+.about-timeline {
+  margin-block-end: 48px;
+  min-inline-size: 0;
+  color: var(--color-text-primary);
+}
+
+.about-timeline > h2 {
+  margin: 0 0 16px;
+  font: 600 24px/1.3 Georgia, 'Times New Roman', serif;
+}
+
+.about-timeline__scroll {
+  /* Keep roughly the space of the original four releases, with room outside on short screens. */
+  max-block-size: min(27rem, 50vh);
+  max-block-size: min(27rem, 50dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  padding-inline-end: 12px;
+  border-block: 1px solid var(--color-border-paper);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.about-timeline__scroll:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 3px;
+}
+
+.about-timeline__group {
+  padding-block: 20px;
+}
+
+.about-timeline__group + .about-timeline__group {
+  border-block-start: 1px solid var(--color-border-paper);
+}
+
+.about-timeline__group h3 {
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.about-timeline__group ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about-timeline__group li {
+  position: relative;
+  padding-inline-start: 24px;
+}
+
+.about-timeline__group li:not(:last-child) {
+  padding-block-end: 22px;
+}
+
+.about-timeline__group li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 5px;
+  inset-block: 12px -12px;
+  border-inline-start: 1px solid var(--color-border-paper);
+}
+
+.about-timeline__group li::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block-start: 8px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--color-action-primary);
+}
+
+.about-timeline__group h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.about-timeline__group p {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.about-timeline__group small {
+  display: block;
+  margin-block-start: 6px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}

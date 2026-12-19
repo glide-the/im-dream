@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Cover localized About history, keyboard scrolling and stable window geometry with fixed viewport fixtures.
 // [Sync] 2026-12-19: Require one exact About credit on Web and native, retaining the original link recovery checks.
 // [Input] Original Web/native Memory responses, strict Product API and About production pages.
 // [Output] Save/receipt/CAS/owner/abort recovery and read-only subscription/link parity evidence.
@@ -60,9 +61,14 @@ test.beforeAll(async()=>{
  server=await createServer({root,configFile:false,logLevel:'silent',cacheDir:'/tmp/ink-native-settings-categories-20261029/vite',optimizeDeps:{force:true,noDiscovery:true,include:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg','react-native-svg/lib/module/elements.web.js','i18next','react-i18next','zod']},resolve:{alias:[{find:/^react-native$/,replacement:root+'e2e/native/settings-platform-web-boundary.ts'},{find:/^react-native-svg$/,replacement:root+'e2e/native/svg-web-boundary.tsx'}]},server:{host:'127.0.0.1',port:0,strictPort:true},plugins:[{name:'native-settings-fixture',enforce:'pre',resolveId(id){if(id==='/settings-entry.tsx')return '\0settings-entry';},async load(id){return id==='\0settings-entry'?(await transformWithEsbuild(entry,'settings-entry.tsx',{loader:'tsx',jsx:'automatic',target:'esnext'})).code:null;},configureServer(vite){vite.middlewares.use(async(req,res,next)=>{if(req.url?.split('?')[0]!=='/native-settings')return next();res.setHeader('Content-Type','text/html');res.end(await vite.transformIndexHtml('/native-settings','<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body style="margin:0;height:100dvh"><div id="root" style="height:100%"></div><script type="module" src="/settings-entry.tsx"></script></body></html>'));});}}]});await server.listen();const address=server.httpServer?.address();if(!address||typeof address==='string')throw Error('SETTINGS_FIXTURE_LISTENER');base='http://127.0.0.1:'+address.port+'/native-settings';
 });
 test.afterAll(async()=>{await server?.close();});
-test.beforeEach(async({page})=>{const errors:string[]=[];diagnostics.set(page,errors);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(base).origin?route.continue():route.abort());await page.setViewportSize({width:390,height:844});});
+test.use({viewport:{width:390,height:844}});
+test.beforeEach(async({page})=>{const errors:string[]=[];diagnostics.set(page,errors);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(base).origin?route.continue():route.abort());});
 test.afterEach(async({page})=>{expect(diagnostics.get(page)).toEqual([]);});
-async function open(page:Page,query=''){await page.goto(base+query);await expect(page.getByRole('heading',{name:'记忆回应',exact:true})).toBeVisible();}
+async function open(page:Page,query=''){
+  await page.goto(base+query);
+  const name=new URLSearchParams(query).get('lang')==='en'?'Memory responses':'记忆回应';
+  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+}
 async function calls(page:Page){return page.evaluate(()=>(window as any).__settingsFixture.calls as {path:string;method:string;body:any;headers:Record<string,string>}[]);}
 async function mode(page:Page,value:string){await page.evaluate(value=>(window as any).__settingsFixture.mode=value,value);}
 const enabled=(page:Page)=>page.getByRole('switch',{name:'使用回顾记忆调整回应',exact:true});
@@ -135,9 +141,68 @@ test('Web About shows the sole creator credit and retains the repository link',a
     .toHaveAttribute('href','https://github.com/shuxueshuxue/ink-and-memory');
 });
 
+for(const {lang,viewport,first,last} of [
+  {lang:'zh',viewport:{width:320,height:568},first:'Chat 输入栏与 MCP 工具选择',last:'日历与分析'},
+  {lang:'en',viewport:{width:1280,height:800},first:'Chat input and MCP tools',last:'Calendar & Analysis'},
+]){
+  test.describe('Web About timeline in '+lang,()=>{
+    test.use({viewport});
+    test('End and Home move through the timeline without resizing the window or moving the outer page',async({page})=>{
+      await open(page,'?web=1&lang='+lang);
+      const geometry=()=>page.evaluate(()=>[innerWidth,innerHeight,outerWidth,outerHeight]);
+      const initial=await geometry();
+      await page.getByRole('button',{name:'Open about',exact:true}).click();
+      const timeline=page.getByRole('region',{name:'Development Timeline',exact:true});
+      await expect(timeline).toBeVisible();
+      const groups=timeline.getByRole('heading',{level:3});
+      await expect(groups).toHaveCount(3);
+      if(lang==='zh')await expect(groups).toHaveText(['已完成分支','早期项目记录','版本记录']);
+      else await expect(groups).toHaveText(['Completed branches','Earlier project work','Release history']);
+      const lists=timeline.getByRole('list');
+      await expect(lists).toHaveCount(3);
+      await expect(lists.first().getByRole('listitem')).toHaveCount(22);
+      await expect(lists.nth(1).getByRole('listitem')).toHaveCount(23);
+      await expect(lists.last().getByRole('listitem')).toHaveCount(4);
+      await expect(timeline).not.toContainText(/codex:\/\/|\/Users\/|app\.notion\.com\//);
+      const entries=timeline.getByRole('listitem');
+      await expect(entries.first()).toContainText(first);
+      await expect(entries.last()).toContainText(last);
+      for(const version of ['v1.0.0','v1.1.0','v1.2.0','v1.3.0']){
+        await expect(entries.filter({hasText:version})).toHaveCount(1);
+      }
+      await timeline.scrollIntoViewIfNeeded();
+      await timeline.focus();
+      await expect(timeline).toBeFocused();
+      await expect(timeline.getByText(first,{exact:true})).toBeInViewport();
+      await expect(timeline.getByText(last,{exact:true})).not.toBeInViewport();
+      expect(await timeline.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollWidth<=el.clientWidth)).toBe(true);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      const bounds=await timeline.boundingBox();
+      await page.keyboard.press('End');
+      await expect.poll(()=>timeline.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(1);
+      await expect(timeline.getByText(last,{exact:true})).toBeInViewport();
+      expect(await timeline.boundingBox()).toEqual(bounds);
+      expect(await geometry()).toEqual(initial);
+      await page.keyboard.press('Home');
+      await expect.poll(()=>timeline.evaluate(el=>el.scrollTop)).toBe(0);
+      await expect(timeline.getByText(first,{exact:true})).toBeInViewport();
+      expect(await timeline.boundingBox()).toEqual(bounds);
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('link',{name:'GitHub Repository',exact:true})).toBeFocused();
+      expect(await geometry()).toEqual(initial);
+    });
+  });
+}
+
 test('native About shows the sole creator credit and retries the original repository link',async({page})=>{
   await openAbout(page);
   await expect(page.getByRole('button',{name:'开发者控制页',exact:true})).toBeVisible();
+  for(const title of ['已完成分支','Chat 输入栏与 MCP 工具选择','早期项目记录','版本记录','日历与分析']){
+    const text=page.getByText(title,{exact:true});
+    await text.scrollIntoViewIfNeeded();
+    await expect(text).toBeInViewport();
+  }
+  await expect(page.getByText(/v1\.3\.0/)).toBeVisible();
   const link=page.getByRole('link',{name:'GitHub Repository',exact:true});
   await page.evaluate(()=>(window as any).__settingsFixture.linkFailure=true);
   await link.click();
