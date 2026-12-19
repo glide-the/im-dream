@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Wrap the About title below Back when the scaled labels exceed the header width.
 // [Sync] 2026-12-19: Handle native back only while About is visible and diagnostics is closed.
 // [Sync] 2026-12-19: Open each named repository through the system handler and keep retries local to its row.
 // [Sync] 2026-12-19: Use the shared localized project introduction in the original scroll view.
@@ -64,7 +65,7 @@ export default function AboutView({onBack,openLink=openExternalLink,active=true}
   if(diagnostics)return <RuntimeDiagnostics active={active} onBack={()=>setDiagnostics(false)}/>;
   const heading=(label:string)=><Text accessibilityRole="header" style={[styles.heading,text]}>{label}</Text>;
   return <NativeBackView route={active?'settings-about':null} onBack={onBack} style={[styles.fill,{backgroundColor:c['color-bg-app']}]}>
-    <View style={styles.header}><Pressable accessibilityRole="button" onPress={onBack} style={styles.button}><InkLabel style={text}>{t('settings.workspace.preferences.back')}</InkLabel></Pressable><InkLabel accessibilityRole="header" style={[text,{fontSize:22}]}>{t('settings.workspace.navigation.about')}</InkLabel></View>
+    <View style={styles.header}><Pressable accessibilityRole="button" onPress={onBack} style={styles.button}><InkLabel style={text}>{t('settings.workspace.preferences.back')}</InkLabel></Pressable><InkLabel accessibilityRole="header" style={[text,styles.title]}>{t('settings.workspace.navigation.about')}</InkLabel></View>
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.intro}><Text accessibilityRole="header" style={[styles.brand,text]}>{BRAND_NAME}</Text><Text style={[styles.summary,secondary]}>{ABOUT_SUMMARY}</Text></View>
       <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setDiagnostics(true);}} style={styles.button}><InkLabel style={text}>开发者控制页</InkLabel></Pressable>
@@ -111,7 +112,7 @@ export default function AboutView({onBack,openLink=openExternalLink,active=true}
     </ScrollView>
   </NativeBackView>;
 }
-const styles=StyleSheet.create({fill:{flex:1,minHeight:0},header:{flexDirection:'row',alignItems:'center',gap:12,padding:12},button:{minHeight:44,padding:12,justifyContent:'center'},content:{paddingHorizontal:20,paddingTop:28,paddingBottom:120,gap:48},intro:{alignItems:'center',gap:16},brand:{fontFamily:Platform.OS==='ios'?'Georgia':'serif',fontSize:42,fontWeight:'700',letterSpacing:-0.5},summary:{fontSize:18,lineHeight:29,textAlign:'center'},heading:{fontFamily:Platform.OS==='ios'?'Georgia':'serif',fontSize:24,fontWeight:'600'},section:{gap:16},body:{fontSize:16,lineHeight:28},card:{borderWidth:1,borderRadius:8,padding:24,gap:8},member:{fontSize:18,fontWeight:'600'},role:{fontSize:14},timeline:{borderLeftWidth:2,paddingLeft:20,marginLeft:6,gap:20},milestone:{fontSize:16,fontWeight:'600'},release:{gap:4},dot:{position:'absolute',left:-26,top:5,width:10,height:10,borderRadius:5,borderWidth:2},date:{fontSize:12},
+const styles=StyleSheet.create({fill:{flex:1,minHeight:0},header:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12},title:{maxWidth:'100%',fontSize:22},button:{minHeight:44,padding:12,justifyContent:'center'},content:{paddingHorizontal:20,paddingTop:28,paddingBottom:120,gap:48},intro:{alignItems:'center',gap:16},brand:{fontFamily:Platform.OS==='ios'?'Georgia':'serif',fontSize:42,fontWeight:'700',letterSpacing:-0.5},summary:{fontSize:18,lineHeight:29,textAlign:'center'},heading:{fontFamily:Platform.OS==='ios'?'Georgia':'serif',fontSize:24,fontWeight:'600'},section:{gap:16},body:{fontSize:16,lineHeight:28},card:{borderWidth:1,borderRadius:8,padding:24,gap:8},member:{fontSize:18,fontWeight:'600'},role:{fontSize:14},timeline:{borderLeftWidth:2,paddingLeft:20,marginLeft:6,gap:20},milestone:{fontSize:16,fontWeight:'600'},release:{gap:4},dot:{position:'absolute',left:-26,top:5,width:10,height:10,borderRadius:5,borderWidth:2},date:{fontSize:12},
   link:{minHeight:48,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:12,paddingHorizontal:4},
   linkName:{minWidth:0,flex:1,fontSize:15,fontWeight:'500'},
   linkError:{paddingStart:34,paddingBottom:12,fontSize:14},

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Reduce outer spacing when the native Chat viewport is constrained.
 // [Sync] 2026-11-02: retain the original history row and identify deletion failure for a fresh confirmed retry.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Sync] 2026-10-28: retain landing actions while initial server configuration is unreadable; submission readiness follows the caller.
@@ -17,13 +18,13 @@ import QuickActionStrip from './QuickActionStrip.native';
 import type {QuickActionStripItem} from './QuickActionStrip.types';
 import {groupChatThreadsByDate} from './chatHistoryPresentation';
 import {IconClock,IconSearch} from './Icons';
-export interface NativeChatPageProps {hasConversation:boolean;composer:ReactNode;conversation:ReactNode;history:NativeChatHistory;quickActions:QuickActionStripItem[];quickActionsDisabled?:boolean;onQuickAction:(item:QuickActionStripItem)=>void;onSelectThread:(id:string)=>void;onDeleteThread:(id:string,title?:string)=>void;activeThreadId?:string|null;showSearch?:boolean;}
-export default function ChatPage({hasConversation,composer,conversation,history,quickActions,quickActionsDisabled=false,onQuickAction,onSelectThread,onDeleteThread,activeThreadId,showSearch=true}:NativeChatPageProps){
+export interface NativeChatPageProps {compact?:boolean;hasConversation:boolean;composer:ReactNode;conversation:ReactNode;history:NativeChatHistory;quickActions:QuickActionStripItem[];quickActionsDisabled?:boolean;onQuickAction:(item:QuickActionStripItem)=>void;onSelectThread:(id:string)=>void;onDeleteThread:(id:string,title?:string)=>void;activeThreadId?:string|null;showSearch?:boolean;}
+export default function ChatPage({compact=false,hasConversation,composer,conversation,history,quickActions,quickActionsDisabled=false,onQuickAction,onSelectThread,onDeleteThread,activeThreadId,showSearch=true}:NativeChatPageProps){
   const {t}=useTranslation(),colors=useInkColors();
   return <View style={styles.fill}>
     {/* Flex order changes presentation while React keeps the same composer instance and attachment owner. */}
     <View style={[styles.page,{flexDirection:hasConversation?'column-reverse':'column'}]}>
-      <View testID="native-chat-composer" style={styles.composer}>{composer}</View>
+      <View testID="native-chat-composer" style={[styles.composer,compact&&{paddingVertical:2}]}>{composer}</View>
       <View style={styles.fill} testID={hasConversation?'native-chat-conversation':'native-chat-landing-content'}>
         {hasConversation?conversation:<ChatHistoryList header={<>
           <View style={styles.quick}><QuickActionStrip items={quickActions} onSelect={onQuickAction} disabled={quickActionsDisabled} /></View>

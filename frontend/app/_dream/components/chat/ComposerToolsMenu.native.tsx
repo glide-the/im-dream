@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Keep the disclosure icon at a fixed size while the current selection follows Dynamic Type.
 // [Sync] 2026-11-13: use native UI text metrics for Chinese menu controls without changing shared content typography.
 // [Sync] 2026-11-13: grouped native navigation changes Thread tool choices without connection PATCH.
 // SPDX-License-Identifier: MIT
@@ -10,6 +11,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import {ActivityIndicator,KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import {IconChevronRight} from './Icons';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport';
 import {createClaudeMcpApi} from '../../api/claudeMcpApi';
@@ -29,7 +31,7 @@ export default function ComposerToolsMenu(props:ComposerToolsMenuProps) {
   useEffect(()=>{if(props.active===false)setOpen(false);},[props.active]);
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={t('chat.agentTools.trigger',{name:label})} accessibilityState={{expanded:open,disabled:props.disabled}} disabled={props.disabled} onPress={()=>setOpen(true)} style={[s.trigger,{backgroundColor:c['color-bg-app']}]}>
-      <DeckAgentIcon name={agent?.icon||'brain'} color={c['color-text-secondary']}/><Text numberOfLines={1} style={{fontSize:13,lineHeight:20,flexShrink:1,color:c['color-text-secondary']}}>{label}</Text><Text style={{color:c['color-text-muted']}}>⌄</Text>
+      <DeckAgentIcon name={agent?.icon||'brain'} color={c['color-text-secondary']}/><Text numberOfLines={1} style={{fontSize:13,flexShrink:1,color:c['color-text-secondary']}}>{label}</Text><IconChevronRight width={14} height={14} color={c['color-text-muted']} style={{transform:[{rotate:'90deg'}]}}/>
     </Pressable>
     {open?<ToolsSheet {...props} onClose={()=>setOpen(false)}/>:null}
   </>;
@@ -74,4 +76,4 @@ function ToolsSheet({toolChoice,onToolChoice,fullAccessEnabled,disabled,loading,
     </KeyboardAvoidingView>
   </Modal>;
 }
-const s=StyleSheet.create({trigger:{minHeight:44,maxWidth:'100%',flexShrink:1,paddingHorizontal:12,borderRadius:999,flexDirection:'row',alignItems:'center',gap:6},overlay:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(0,0,0,.2)'},sheet:{maxHeight:'82%',minHeight:180,borderTopLeftRadius:20,borderTopRightRadius:20,borderWidth:1,paddingBottom:20},header:{padding:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},body:{padding:16,gap:12},row:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8},button:{minHeight:44,paddingHorizontal:12,paddingVertical:8,borderRadius:10,justifyContent:'center'},switchTarget:{width:44,minHeight:44,flexShrink:0,alignItems:'center',justifyContent:'center'},switchTrack:{width:36,height:22,padding:3,borderRadius:11},switchThumb:{width:16,height:16,borderRadius:8},search:{fontSize:14,lineHeight:22,borderWidth:1,borderRadius:10,minHeight:44,padding:12},service:{flexDirection:'row',gap:12,alignItems:'center',paddingVertical:12,borderBottomWidth:StyleSheet.hairlineWidth},footer:{padding:16}});
+const s=StyleSheet.create({trigger:{minWidth:44,minHeight:44,maxWidth:'100%',flexShrink:1,paddingHorizontal:4,borderRadius:999,flexDirection:'row',alignItems:'center',gap:3},overlay:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(0,0,0,.2)'},sheet:{maxHeight:'82%',minHeight:180,borderTopLeftRadius:20,borderTopRightRadius:20,borderWidth:1,paddingBottom:20},header:{padding:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},body:{padding:16,gap:12},row:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8},button:{minHeight:44,paddingHorizontal:12,paddingVertical:8,borderRadius:10,justifyContent:'center'},switchTarget:{width:44,minHeight:44,flexShrink:0,alignItems:'center',justifyContent:'center'},switchTrack:{width:36,height:22,padding:3,borderRadius:11},switchThumb:{width:16,height:16,borderRadius:8},search:{fontSize:14,lineHeight:22,borderWidth:1,borderRadius:10,minHeight:44,padding:12},service:{flexDirection:'row',gap:12,alignItems:'center',paddingVertical:12,borderBottomWidth:StyleSheet.hairlineWidth},footer:{padding:16}});

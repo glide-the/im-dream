@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Reserve body space for all three Work sections when their navigation wraps.
+// [Sync] 2026-12-20: Scroll the menu heading with search results and retain a 44-point field inside its border.
 // [Sync] 2026-12-19: Route native back to the visible category or the Settings menu, yielding to nested pages.
 // [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-11-12: add native external-link management using shared account/transport ownership.
@@ -59,12 +61,14 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
  const scene=(id:Category,content:ReactNode)=>visited.has(id)?<View key={id} style={[s.fill,category!==id?s.hidden:undefined]} accessibilityElementsHidden={!show(id)} importantForAccessibility={show(id)?'auto':'no-hide-descendants'}>{content}</View>:null;
  return <NativeBackView route={backRoute} onBack={category==='menu'?onBack:root} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
   <View style={[s.fill,category!=='menu'?s.hidden:undefined]} accessibilityElementsHidden={!active||category!=='menu'} importantForAccessibility={active&&category==='menu'?'auto':'no-hide-descendants'}>
-   <View style={s.header}>{button(`← ${t('nav.more')}`,onBack)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{t('nav.settings')}</InkLabel></View>
-   <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-    <TextInput accessibilityLabel={t('settings.workspace.search.label')} placeholder={t('settings.workspace.search.placeholder')} placeholderTextColor={c['color-text-secondary']} value={query} onChangeText={setQuery} style={[s.input,text,{borderColor:c['color-border-paper']}]}/>
-    {searched.map((item,index)=><View key={`${item.id}-${index}`}>{button(item.label,()=>open(item.id,'tab' in item?item.tab as WorkTab:'deck'))}</View>)}
-    {searched.length===0?<InkLabel style={{color:c['color-text-secondary']}}>{t('settings.workspace.search.noResults')}</InkLabel>:null}
-    {button(i18n.language.startsWith('zh')?'退出登录':'Logout',()=>{setLogoutError(false);void logout().catch(()=>setLogoutError(true));})}{logoutError?<InkLabel accessibilityRole="alert" style={{color:c['color-state-error']}}>退出失败，请重试。</InkLabel>:null}
+   <ScrollView keyboardShouldPersistTaps="handled">
+    <View style={s.header}>{button(`← ${t('nav.more')}`,onBack)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{t('nav.settings')}</InkLabel></View>
+    <View style={s.content}>
+     <TextInput accessibilityLabel={t('settings.workspace.search.label')} placeholder={t('settings.workspace.search.placeholder')} placeholderTextColor={c['color-text-secondary']} value={query} onChangeText={setQuery} style={[s.input,text,{borderColor:c['color-border-paper']}]}/>
+     {searched.map((item,index)=><View key={`${item.id}-${index}`}>{button(item.label,()=>open(item.id,'tab' in item?item.tab as WorkTab:'deck'))}</View>)}
+     {searched.length===0?<InkLabel style={{color:c['color-text-secondary']}}>{t('settings.workspace.search.noResults')}</InkLabel>:null}
+     {button(i18n.language.startsWith('zh')?'退出登录':'Logout',()=>{setLogoutError(false);void logout().catch(()=>setLogoutError(true));})}{logoutError?<InkLabel accessibilityRole="alert" style={{color:c['color-state-error']}}>退出失败，请重试。</InkLabel>:null}
+    </View>
    </ScrollView>
   </View>
   {scene('general',<GeneralSettings onBack={root} transport={transport} onSessionExpired={onSessionExpired}/>)}
@@ -74,14 +78,14 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
   {scene('model',<ModelConfigSection active={show('model')} onBack={root} transport={transport} onSessionExpired={onSessionExpired} onConfigSaved={onConfigSaved}/>)}
   {scene('about',<AboutView active={show('about')} onBack={root}/>)}
   {scene('work',<>
-   <View style={workTab==='resources'&&resourceDetail?s.hidden:undefined}>
+   <ScrollView style={[s.workNavigation,workTab==='resources'&&resourceDetail?s.hidden:undefined]} keyboardShouldPersistTaps="handled">
     <View style={s.header}>{button(t('settings.workspace.preferences.back'),root)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{t('settings.workspace.work.title')}</InkLabel></View>
     <View style={s.tabs} accessibilityRole="tablist" accessibilityLabel={t('settings.workspace.work.tabsLabel')}>{(['deck','resources','plugins'] as const).map(tab=><Pressable key={tab} accessibilityRole="tab" accessibilityLabel={t(`settings.workspace.work.tabs.${tab}`)} accessibilityState={{selected:workTab===tab}} onPress={()=>open('work',tab)} style={[s.button,{borderColor:c['color-border-paper'],backgroundColor:workTab===tab?c['color-bg-hover']:'transparent'}]}><InkLabel style={text}>{t(`settings.workspace.work.tabs.${tab}`)}</InkLabel></Pressable>)}</View>
-   </View>
+   </ScrollView>
    {visitedTabs.has('deck')?<View style={[s.fill,workTab!=='deck'?s.hidden:undefined]} accessibilityElementsHidden={!show('work')||workTab!=='deck'} importantForAccessibility={show('work')&&workTab==='deck'?'auto':'no-hide-descendants'}><DeckManager managementOnly decks={decks} active={show('work')&&workTab==='deck'} loading={loading} error={error} transport={transport} onRefresh={onRefreshDecks} onSessionExpired={onSessionExpired} onTryDeck={onTryDeck}/></View>:null}
    {visitedTabs.has('resources')?<View style={[s.fill,workTab!=='resources'?s.hidden:undefined]} accessibilityElementsHidden={!show('work')||workTab!=='resources'} importantForAccessibility={show('work')&&workTab==='resources'?'auto':'no-hide-descendants'}><ConnectorSettingsSection ownerId={ownerId} origin={origin} resources={resources} active={show('work')&&workTab==='resources'} focusNonce={resourceNonce} onDetailChange={setResourceDetail}/></View>:null}
    {visitedTabs.has('plugins')?<View style={[s.fill,workTab!=='plugins'?s.hidden:undefined]} accessibilityElementsHidden={!show('work')||workTab!=='plugins'} importantForAccessibility={show('work')&&workTab==='plugins'?'auto':'no-hide-descendants'}><ClaudePluginAdminPage active={show('work')&&workTab==='plugins'} transport={transport} onSessionExpired={onSessionExpired}/></View>:null}
   </>)}
  </NativeBackView>;
 }
-const s=StyleSheet.create({fill:{flex:1,minHeight:0},hidden:{display:'none'},header:{flexDirection:'row',alignItems:'center',gap:12,padding:12},title:{fontSize:22},content:{padding:20,gap:12,paddingBottom:32},button:{minHeight:44,padding:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:10,justifyContent:'center'},input:{minHeight:44,padding:12,borderWidth:1,borderRadius:10},tabs:{flexDirection:'row',flexWrap:'wrap',gap:8,paddingHorizontal:16,paddingBottom:12}});
+const s=StyleSheet.create({fill:{flex:1,minHeight:0},hidden:{display:'none'},header:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12},title:{maxWidth:'100%',fontSize:22},content:{padding:20,gap:12,paddingBottom:32},button:{minHeight:44,padding:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:10,justifyContent:'center'},input:{minHeight:46,padding:12,borderWidth:1,borderRadius:10},workNavigation:{flexGrow:0,maxHeight:'50%'},tabs:{flexDirection:'row',flexWrap:'wrap',gap:8,paddingHorizontal:16,paddingBottom:12}});

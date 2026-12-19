@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Allow a smaller viewport under keyboard pressure while retaining measured draft height.
 // [Sync] 2026-10-31: release the retained local editor's focus when its owning scene is hidden; keep its document and draft.
 // [Sync] 2026-10-29: expose the local editor to WebKit inspection in an RN debug build for native document failures.
 // [Input] Caller-owned Markdown draft and the App-owned local Next origin.
@@ -52,7 +53,7 @@ export default function MarkdownInputEditor({origin,value,placeholder,ariaLabel,
     else if(message.type === 'blur')onBlur?.();
   }
   function failed() {documentId.current='';keys.current=[];setReady(false);setError(true);}
-  return <View style={{minHeight:72,height,flexShrink:1}}>
+  return <View style={{minHeight:44,height,flexShrink:1}}>
     {/* Let the exact-URL veto handle every scheme; the package's whitelist fallback opens rejected origins through Linking. */}
     {url ? <WebView<object> ref={view} source={{uri:url}} originWhitelist={['*']} onShouldStartLoadWithRequest={request=>request.url === url}
       onMessage={receive} onLoadStart={()=>{documentId.current='';keys.current=[];setReady(false);}} onError={failed} onHttpError={failed} onContentProcessDidTerminate={failed}

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Fit Chat controls to the keyboard-adjusted viewport without changing the selected scene.
+// [Sync] 2026-12-20: Constrain the three main tabs to their shared width and keep selection visible at larger type sizes.
 // [Sync] 2026-12-19: Keep catalog notices in the active Deck scroll area and runtime/configuration notices in the shell.
 // [Sync] 2026-12-19: Route iOS edge gestures, sheet dismissal and Android back to the visible page or panel.
 // [Sync] 2026-12-19: Keep the shared toolbar with Chat and let the Deck launcher, preview and management screens own their headings.
@@ -46,7 +48,7 @@
 // [Sync] 2026-10-28: replace the fixed-auto prototype transport with canonical native Chat lifecycle and server configuration.
 // [Sync] 2026-10-28: SwiftUI supplies the iOS keyboard viewport; disable duplicate RN keyboard avoidance.
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, KeyboardAvoidingView, Keyboard, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, KeyboardAvoidingView, Keyboard, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import NativeBackView, {NativeBackBlocked, NativeBackSheet, useSheetDismiss} from './components/NativeBackView.native';
 import {openExternalLink} from './platform/externalLinks.native';
 import {isToolUIPart} from 'ai';
@@ -240,6 +242,12 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
       await selectThread(taskCard.threadId,current);
     })().catch(()=>{if(current())setError(t('chat.activity.historyFailed'));});
   },[taskCard]);
+  const {fontScale}=useWindowDimensions();
+  const [viewportHeight,setViewportHeight]=useState(0);
+  // Budget the header, two tab lines, editor, feedback and actions before reducing vertical padding.
+  const rowHeight=Math.max(44,20*fontScale);
+  const chatHeight=24+rowHeight + 20+Math.max(48,32*fontScale) + 16+24+44+44+8+rowHeight;
+  const compactChat=section==='chat' && viewportHeight>0 && viewportHeight<chatHeight;
   const setupNotice=section==='chat'?setup.error:[setup.runtimeError,setup.configError].filter(Boolean).join(' ');
   const showSaver=saverVisible&&!idle.blocked;
   const covered = showSaver || activityOpen || scheduledDetail!==null || fileSidebarOpen || sketchOpen
@@ -248,8 +256,8 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   const sideChatBack = onClose && section==='chat' && !covered && !session.confirmation ? 'side-chat' : null;
   return <SafeAreaView style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}>
   <NativeBackBlocked blocked={covered}>
-  <KeyboardAvoidingView pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
-    {section==='chat' ? <View style={styles.header}><View style={styles.fill}/>
+  <KeyboardAvoidingView onLayout={({nativeEvent})=>setViewportHeight(nativeEvent.layout.height)} pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
+    {section==='chat' ? <View style={[styles.header,compactChat&&styles.compactSpacing]}><View style={styles.fill}/>
       {onClose?<Pressable accessibilityRole="button" accessibilityLabel={t('chat.inputQueue.closeSideChat')} onPress={()=>void closeBusiness()} style={styles.action}><InkLabel style={{color:foreground}}>{t('chat.history.close')}</InkLabel></Pressable>:<ChatTopActions creating={session.posting&&!thread} activityOpen={activityOpen} workspaceEnabled={configLoaded&&config.workspace_enabled!==false} workspaceOpen={fileSidebarOpen}
       contextBadge={selectedVoice && (!thread || boundContext.threadId===thread)?<ChatAgentBadge voice={selectedVoice}/>:undefined}
       planAction={thread?<PlanButton key={thread} threadId={thread} origin={origin} workspaceAvailability={workspaceAvailability} workspaceResources={fileResources} onOpenWorkspace={openWorkspace} onOpenLink={url=>void openExternalLink(url,origin).catch(()=>setError('链接暂时无法打开。'))} activity={taskActivity} active={section==='chat'&&sideChat===null} onNavigateThread={id=>void selectThread(id)} onOpenScheduledTask={snapshot=>{setActivityOpen(false);setFileSidebarOpen(false);setScheduledDetail({taskId:snapshot.id,snapshot});}} onSessionExpired={()=>void refreshSession()}/>:undefined}
@@ -259,7 +267,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     {session.remoteRunning && <Text accessibilityRole="text" style={{color:foreground}}>{t('chat.continuation.busy')}</Text>}
     {writingRecoveryBlocked || error || setupNotice || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setupNotice || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setupNotice)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
     <NativeBackView route={sideChatBack} android={false} onBack={dismissSideChat}
-      style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
+      style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage compact={compactChat} showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
       quickActions={buildDefaultLandingQuickActions(t)} quickActionsDisabled={!configLoaded} onSelectThread={id=>void selectThread(id)}
       onDeleteThread={deleteThread}
       onQuickAction={item=>{void session.send(item.prompt,[],'auto').catch(()=>setError(t('chat.history.createFailed')));}}
@@ -288,7 +296,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
       </View>:null}
       {session.confirmation ? <ToolConfirmationDock key={session.confirmation.partKey} confirmation={session.confirmation} onConfirm={session.confirm} /> : null}
       {origin ? <View style={styles.shrink}>
-        <AIInputDock key={composerKey} ref={composer} recovery={recovery} origin={origin} onManageTools={()=>{openSection('more');setResourceRequestNonce(value=>value+1);}} disabled={uncertain} sendBlocked={writingRecoveryBlocked || session.remoteRunning} loading={running && !session.remoteRunning}
+        <AIInputDock compact={compactChat} key={composerKey} ref={composer} recovery={recovery} origin={origin} onManageTools={()=>{openSection('more');setResourceRequestNonce(value=>value+1);}} disabled={uncertain} sendBlocked={writingRecoveryBlocked || session.remoteRunning} loading={running && !session.remoteRunning}
           active={section==='chat' && !activityOpen && !fileSidebarOpen && scheduledDetail===null && sideChat===null && !sketchOpen && workspaceUri===null}
           onSendMessage={(text,files,choice,tools)=>{setToolChoice(choice ?? 'auto');return session.send(text,files,choice,tools);}}
           fullAccessEnabled={config.im_full_access_enabled===true} defaultToolChoice={toolChoice} prefill={deckPrefill?.text} prefillNonce={deckPrefill?.nonce}
@@ -328,7 +336,18 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
           decks={decks} loading={setup.loading||!origin} error={setup.catalogError} onRefreshDecks={setup.refreshDecks} onTryDeck={tryDeck} onBack={back} logout={logout}
           onSessionExpired={()=>void refreshSession()} onConfigSaved={()=>void setup.refreshConfig().catch(()=>undefined)}/>}/>:null}
     </View>
-    {!onClose?<View accessibilityRole="tablist" style={styles.tabs}>{(['chat','decks','more'] as const).map(value => <Pressable key={value} testID={`main-tab-${value}`} accessibilityRole="tab" accessibilityState={{selected:section===value}} style={styles.action} onPress={() => openSection(value)}><InkLabel style={{color:foreground}}>{value==='chat'?t('nav.chat'):value==='decks'?t('nav.decks'):t('nav.more')}</InkLabel></Pressable>)}</View>:null}
+    {!onClose ? <View accessibilityRole="tablist" style={styles.tabs}>
+      {(['chat','decks','more'] as const).map(value => {
+        const selected = section === value;
+        const label=value==='chat'?t('nav.chat'):value==='decks'?t('nav.decks'):t('nav.more');
+        return <Pressable key={value} testID={`main-tab-${value}`} accessibilityRole="tab"
+          accessibilityLabel={label} accessibilityState={{selected}}
+          style={[styles.mainTab,value==='decks' && styles.deckTab,compactChat && styles.compactTab,compactChat && value==='decks' && styles.compactDeck]} onPress={() => openSection(value)}>
+          <InkLabel numberOfLines={compactChat?1:undefined} adjustsFontSizeToFit={compactChat} style={[styles.tabLabel,{color:foreground}]}>{label}</InkLabel>
+          {selected ? <View accessible={false} pointerEvents="none" style={[styles.tabMark,{backgroundColor:foreground}]} /> : null}
+        </Pressable>;
+      })}
+    </View> : null}
   </KeyboardAvoidingView>
   </NativeBackBlocked>
     {activityOpen?<View style={styles.overlay}><ActivitySidebar activity={activity} history={history} activeThreadId={thread} filters={activityFilters} onFiltersChange={setActivityFilters} onClose={()=>setActivityOpen(false)} onSelectThread={id=>void selectThread(id)} onDeleteThread={deleteThread} onTask={row=>{setActivityOpen(false);setScheduledDetail({taskId:row.id,snapshot:row.snapshot});}}/></View>:null}
@@ -348,4 +367,13 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
 export default function App() { return <ScreenFrame><SessionGate beforeRelease={()=>closeToolResultDocuments()}>{(logout,refreshSession,user,taskCard) => <Business key={user.id} ownerId={user.id} logout={logout} refreshSession={refreshSession} taskCard={taskCard} />}</SessionGate></ScreenFrame>; }
 const styles = StyleSheet.create({
   hidden:{display:'none'},
-  overlay:{...StyleSheet.absoluteFillObject,zIndex:10},toolbarAction:{width:44,height:44,alignItems:'center',justifyContent:'center'},newAction:{minHeight:44,flexDirection:'row',alignItems:'center',gap:5.6,paddingHorizontal:8.8},shrink:{flexShrink:1,minHeight:0},fill:{flex:1},queue:{maxHeight:192,flexShrink:1},queueNotice:{padding:8,gap:4,borderWidth:StyleSheet.hairlineWidth,borderRadius:12},header:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',padding:12},action:{padding:16,minHeight:48},message:{padding:16,gap:8},error:{padding:12},composer:{flexDirection:'row',alignItems:'flex-end',padding:10,borderTopWidth:StyleSheet.hairlineWidth,borderColor:'#9c8e7c'},input:{flex:1,minHeight:48,maxHeight:180,padding:12,fontSize:16},tabs:{flexDirection:'row',justifyContent:'space-around'}});
+  overlay:{...StyleSheet.absoluteFillObject,zIndex:10},toolbarAction:{width:44,height:44,alignItems:'center',justifyContent:'center'},newAction:{minHeight:44,flexDirection:'row',alignItems:'center',gap:5.6,paddingHorizontal:8.8},shrink:{flexShrink:1,minHeight:0},fill:{flex:1},queue:{maxHeight:192,flexShrink:1},queueNotice:{padding:8,gap:4,borderWidth:StyleSheet.hairlineWidth,borderRadius:12},header:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',padding:12},action:{padding:16,minHeight:48},message:{padding:16,gap:8},error:{padding:12},composer:{flexDirection:'row',alignItems:'flex-end',padding:10,borderTopWidth:StyleSheet.hairlineWidth,borderColor:'#9c8e7c'},input:{flex:1,minHeight:48,maxHeight:180,padding:12,fontSize:16},
+  tabs:{flexDirection:'row'},
+  mainTab:{flexGrow:1,minWidth:44,minHeight:48,paddingHorizontal:5,paddingVertical:10,alignItems:'center',justifyContent:'center'},
+  deckTab:{flexShrink:1},
+  compactSpacing:{paddingVertical:2},
+  compactTab:{flexBasis:0,paddingVertical:4},
+  compactDeck:{flexGrow:2},
+  tabLabel:{fontSize:13,textAlign:'center',maxWidth:'100%'},
+  tabMark:{position:'absolute',bottom:5,height:2,width:18,borderRadius:1},
+});

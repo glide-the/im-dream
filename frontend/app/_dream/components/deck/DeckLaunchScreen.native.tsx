@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Reserve a 44-point editable area inside the bordered search field.
 // [Sync] 2026-12-19: Keep the measured icon targets above 44 points at fractional screen coordinates.
 // [Sync] 2026-12-19: Keep creation and catalog feedback in the scroll area and reserve empty states for completed reads.
 // [Sync] 2026-12-19: Share preview back with the native gesture and restore the original home scroll offset.
@@ -178,7 +179,8 @@ const styles=StyleSheet.create({fill:{flex:1,minWidth:0},content:{width:'100%',m
   installed:{gap:4},
   installedHeading:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',columnGap:4},
   previewHeader:{gap:16,paddingVertical:20},title:{fontSize:28,fontWeight:'700'},sectionTitle:{maxWidth:'100%',fontSize:16,fontWeight:'600'},section:{gap:12},
-  search:{minHeight:44,paddingStart:40,paddingEnd:14,paddingVertical:10,borderWidth:1,borderRadius:8,fontFamily:'Excalifont',fontSize:14},shortcuts:{gap:8},shortcut:{width:44,height:44,alignItems:'center',justifyContent:'center',borderWidth:1,borderRadius:10.4},
+  // iOS measures the inner text field after insetting both one-point borders.
+  search:{minHeight:46,paddingStart:40,paddingEnd:14,paddingVertical:10,borderWidth:1,borderRadius:8,fontFamily:'Excalifont',fontSize:14},shortcuts:{gap:8},shortcut:{width:44,height:44,alignItems:'center',justifyContent:'center',borderWidth:1,borderRadius:10.4},
   filters:{flexDirection:'row',flexWrap:'wrap',gap:4},filter:{maxWidth:'100%',minHeight:44,paddingHorizontal:12,justifyContent:'center',borderRadius:7.2},grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between'},
   card:{minHeight:96,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:4,paddingVertical:14.4,borderBottomWidth:StyleSheet.hairlineWidth},
   back:{alignSelf:'flex-start',minHeight:44,paddingHorizontal:11.2,justifyContent:'center'},heroIcon:{width:73.6,height:73.6,borderWidth:1,borderRadius:17.6,alignItems:'center',justifyContent:'center'},
