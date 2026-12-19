@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Reconcile idle task history through the existing turn checks without replacing its composer.
 // [Sync] 2026-11-27: 其他端仍在执行时保留草稿，释放后自动恢复历史与发送。
 // [Sync] 2026-11-26: surface unreconciled earlier sends and remove rejected optimistic rows.
 // [Sync] 2026-11-26: reconcile the current Thread's navigation summaries with input dispatch receipts.
@@ -28,7 +29,7 @@
 // [Sync] 2026-11-19: start passive task-link and input observations after history restoration.
 // [Sync] 2026-11-19: share the composer configuration GET and reread independently after a model save.
 // [Sync] 2026-10-14: forward Reflections preview tags to the existing Analysis page.
-import { browserRequestHeaders } from '../../lib/browserSession';
+import { browserRequestHeaders, getBrowserCsrfToken } from '../../lib/browserSession';
 import { readWebSystemConfig } from '../../api/systemConfigApi';
 // [Sync] 2026-10-28: share the existing outgoing DTO builder; retain pending-data ownership and public transport.
 import {readThreadTools} from '../../hooks/useChatToolSelection';
@@ -225,6 +226,8 @@ interface ChatPanelProps {
   historyLoadingContent?: ReactNode;
   /** Incremented by ChatView when /status reports lifecycle=running — triggers SSE reconnect. */
   reconnectStreamNonce?: number;
+  /** Task sidebars observe remote updates while their local composer is idle. */
+  idleHistoryRefreshMs?: number;
   /** Exact historical tool calls proven absent from the runtime confirmation store. */
   initialSettledToolCallIds?: ReadonlySet<string>;
   /** Exact historical tool calls still owned by the active runtime turn. */
@@ -278,6 +281,7 @@ interface ChatPanelProps {
 }
 
 export interface ChatPanelRecoverySnapshot {
+  onApplied?: () => void;
   messages: UIMessage[];
   settledToolCallIds: ReadonlySet<string>;
   runtimePendingToolCallIds: ReadonlySet<string>;
@@ -313,6 +317,7 @@ export default function ChatPanel({
   isLoading = false,
   historyLoadingContent,
   reconnectStreamNonce = 0,
+  idleHistoryRefreshMs,
   initialSettledToolCallIds = EMPTY_TOOL_CALL_IDS,
   initialRuntimePendingToolCallIds = EMPTY_TOOL_CALL_IDS,
   initialRuntimeRunning = false,
@@ -777,16 +782,24 @@ export default function ChatPanel({
     });
   }, [claimQueuedPrompt, historyPending, queuedAttachments, queuedPrompt, queuedPromptNonce, queuedToolChoice, queuedTools, sendUserMessage, submissionStopPending, threadId]);
 
-  const recoverAuthoritativeHistory = useCallback(async (refreshInputs = true): Promise<ChatPanelRecoverySnapshot | undefined> => {
+  const historyReads = useRef(0);
+  const historyRequest = useRef(0);
+  const recoverAuthoritativeHistory = useCallback(async (
+    refreshInputs = true,
+    idleRead?: { isCurrent: () => boolean; onAccepted: (snapshot: ChatPanelRecoverySnapshot) => void },
+  ): Promise<ChatPanelRecoverySnapshot | undefined> => {
+    if (idleRead && historyReads.current) return undefined;
+    const request = ++historyRequest.current;
     const requestedAt: ChatHistoryRecoveryCheckpoint = {
       threadId,
       reconnectNonce: lastReconnectNonceRef.current,
       turnGeneration: turnGenerationRef.current,
     };
-    const recovery = onReconnectCompleteRef.current?.();
-    if (recovery === undefined) return undefined;
+    historyReads.current += 1;
     try {
-      const snapshot = await Promise.resolve(recovery);
+      const snapshot = await onReconnectCompleteRef.current?.();
+      if (!chatPanelMountedRef.current) return undefined;
+      if (idleRead && (request !== historyRequest.current || !idleRead.isCurrent())) return undefined;
       const current: ChatHistoryRecoveryCheckpoint = {
         threadId,
         reconnectNonce: lastReconnectNonceRef.current,
@@ -797,6 +810,8 @@ export default function ChatPanel({
       if (!shouldApplyChatHistoryRecoverySnapshot(requestedAt, current, recoveredMessages)) {
         return undefined;
       }
+      // Applying the page can synchronously invalidate the old idle observer.
+      idleRead?.onAccepted(snapshot);
       setSettledToolCallIds((settled) => {
         const next = new Set(settled);
         snapshot.settledToolCallIds.forEach((toolCallId) => next.add(toolCallId));
@@ -824,11 +839,14 @@ export default function ChatPanel({
       setHistoryPage((currentPage) => recovered.overlapsLoadedWindow
         ? { ...currentPage, latestMessageId: recoveredPage.latestMessageId }
         : recoveredPage);
+      snapshot.onApplied?.();
       if (refreshInputs && document.visibilityState === 'visible') refreshThreadInputsInBackground();
       if (!snapshot.running) onConversationSettledRef.current?.();
       return snapshot;
     } catch {
       return undefined;
+    } finally {
+      historyReads.current -= 1;
     }
   }, [refreshThreadInputsInBackground, threadId]);
 
@@ -1148,6 +1166,29 @@ export default function ChatPanel({
     return () => { taskSessionLinksRequestRef.current += 1; };
   }, [active, historyPending, refreshTaskSessionLinks]);
 
+  const observeIdleHistory = idleHistoryRefreshMs !== undefined && active && status === 'ready'
+    && !chatLoading && !remoteRunning && !isReloadingAfterError && !isLoadingOlderHistory
+    && runtimePendingToolCallIds.size === 0;
+  useEffect(() => {
+    if (!observeIdleHistory || idleHistoryRefreshMs === undefined) return;
+    let current = true;
+    const visible = () => current && document.visibilityState === 'visible';
+    const timer = window.setInterval(() => {
+      if (!visible()) return;
+      // Explicit recovery takes priority. Idle reads never poll the input queue.
+      void recoverAuthoritativeHistory(false, {
+        isCurrent: visible,
+        onAccepted: snapshot => {
+          if (snapshot.running) setReconnectRetryNonce(value => value + 1);
+          else if (snapshot.historyPage && snapshot.historyPage.latestMessageId !== historyPage.latestMessageId) {
+            void refreshTaskSessionLinks(true);
+          }
+        },
+      });
+    }, idleHistoryRefreshMs);
+    return () => { current = false; window.clearInterval(timer); };
+  }, [observeIdleHistory, idleHistoryRefreshMs, recoverAuthoritativeHistory, historyPage.latestMessageId, refreshTaskSessionLinks, threadId]);
+
   const previousTaskSessionBusyRef = useRef(agentBusy);
   useEffect(() => {
     const wasBusy = previousTaskSessionBusyRef.current;
@@ -1236,15 +1277,17 @@ export default function ChatPanel({
   }, [deckId, editDraftRecovery, effectiveToolChoice, inputFailureText, refreshThreadInputsInBackground, threadId, voiceId]);
 
   const openQueuedInputInSideChat = useCallback(async (entry: ThreadInputEntry) => {
+    const scope = getBrowserCsrfToken();
     try {
       const task = await moveThreadInputToSideTask(threadId, entry);
+      if (!chatPanelMountedRef.current || scope !== getBrowserCsrfToken()) return;
       setThreadInputError(task.error_code ? t('chat.inputQueue.sideChatLaunchFailed') : null);
       onOpenTaskThread?.(task.thread_id);
     } catch (error) {
       setThreadInputError(inputFailureText(error));
       throw error;
     } finally {
-      refreshThreadInputsInBackground();
+      if (chatPanelMountedRef.current && scope === getBrowserCsrfToken()) refreshThreadInputsInBackground();
     }
   }, [inputFailureText, onOpenTaskThread, refreshThreadInputsInBackground, t, threadId]);
 

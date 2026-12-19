@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-19: Cover the visible Web viewport without relying on a definite parent height. */
 /* [Sync] 2026-12-18: Keyboard focus for controls without a component focus treatment. */
 /* [Input] Shared color tokens and the product UI font policy. */
 /* [Output] Global document sizing and inherited Microsoft YaHei-first UI typography. */
@@ -20,6 +21,11 @@ body,
 body {
   margin: 0;
   min-height: 100vh;
+}
+
+#ink-web-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 button,

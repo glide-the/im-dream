@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Verify the mounted Web host, root theme listener and full-height paper after system changes.
 // [Sync] 2026-12-19: Match authenticated default Voice and bulk Deck catalog reads across login, reload and migration.
 // [Sync] 2026-12-18: Exercise rejected device writes, ordered General PUTs, explicit retry and persistence on reload.
 // [Input] Production Next shell, App, Settings, auth forms and intercepted public boot/import DTOs.
@@ -281,5 +282,37 @@ test('import receipt survives marker failure without replay or removing newer br
   expect(await page.evaluate(keys => [localStorage.getItem(keys.META_PROMPT), localStorage.getItem(keys.SELECTED_FRIEND)],
     STORAGE_KEYS)).toEqual(['Newer value', null]);
   await assertPreferences(page, 'zh');
+  expect(state.diagnostics).toEqual([]);
+});
+
+
+test('Web application frame follows system appearance through a reload without overriding the device', async ({page}) => {
+  const state = await fixture(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(SETTINGS_URL);
+  await login(page);
+  const frame = page.locator('[aria-label="Kastention application"]');
+  const root = page.locator('html');
+  async function appearance(scheme: 'dark' | 'light') {
+    await expect(frame).toHaveCount(1);
+    await expect(root).toHaveAttribute('data-theme-mode', 'system');
+    await expect(root).toHaveCSS('color-scheme', scheme);
+    await expect.poll(() => page.evaluate(() => window.__INK_FRONTEND_VERSION__)).toBe('next-phase1');
+    await expect.poll(() => frame.evaluate(node => node.getBoundingClientRect().height >= innerHeight)).toBe(true);
+    return frame.evaluate(node => getComputedStyle(node).backgroundColor);
+  }
+  const light = await appearance('light');
+  expect(light).not.toBe('rgba(0, 0, 0, 0)');
+  await page.setViewportSize({ width: 320, height: 568 });
+  expect(await appearance('light')).toBe(light);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.emulateMedia({colorScheme:'dark'});
+  const dark = await appearance('dark');
+  expect(dark).not.toBe(light);
+  expect(dark).not.toBe('rgba(0, 0, 0, 0)');
+  await page.reload();
+  expect(await appearance('dark')).toBe(dark);
+  await page.emulateMedia({colorScheme:'light'});
+  expect(await appearance('light')).toBe(light);
   expect(state.diagnostics).toEqual([]);
 });

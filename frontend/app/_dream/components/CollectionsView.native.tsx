@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Preserve the initial latest-day target until the list has a real reading position.
 // [Sync] 2026-12-19: Keep dates legible above translucent paper and decorative empty thumbnails.
 // [Sync] 2026-12-19: Reserve the measured earlier-page action above virtual cards and retain the same row on prepend and return.
 // [Sync] 2026-12-19: Give image and report their own back actions before leaving the retained timeline.
@@ -33,11 +34,11 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
  const [earlierHeight,setEarlierHeight]=useState<number|null>(null);
  const origin=useRef(CARD_TOP);
  const rememberScroll=useCallback(()=>{
-  if(anchor.current)return;
+  if(pendingInitialScroll||anchor.current)return;
   const relativeTop=top.current-origin.current;
   const index=Math.max(0,Math.floor(relativeTop/SLOT_HEIGHT)),row=rows.current[index];
   if(row)anchor.current={key:row.key,delta:relativeTop-index*SLOT_HEIGHT};
- },[]);
+ },[pendingInitialScroll]);
  const data=useTimeline({authenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll,transport,historyApi:api.getAnalysisHistory});
  rows.current=data.timelineRows;
  useEffect(()=>{if(!active)data.closeImage();},[active,data.closeImage]);

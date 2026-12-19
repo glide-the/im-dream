@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Exercise the isolated legacy dashboard sidebar's theme controls and overlay dismissal.
+// [Sync] 2026-12-19: Mount the native screen frame, Agent icons and idle overlay with the production focus guard and dismissal path.
 // [Sync] 2026-12-19: Check the actual rotation pivot of all three v4.2 hands.
 // [Input] Production Writing comments and EditorEngine, Dream re-entry, theme tokens and native StartupArtwork.
 // [Output] Keyboard feedback, composition-safe Voice replies, retry/search/navigation and theme/clock evidence.
@@ -10,6 +12,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { createServer, transformWithEsbuild } from 'vite';
 import { inkColors, type InkThemeMode } from '../src/components/inkColors';
+import { IDLE_SCREEN_SAVER_DELAY_MS } from '../src/runtime/idleScreenSaver';
+import { composerModels } from './fixtures/chatComposerApi';
 
 test.use({ channel: 'chrome' });
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -79,7 +83,34 @@ function WritingGroup() {
   </main>;
 }
 
-if (params.has('clock')) {
+if (params.has('idle')) {
+  const { initTheme: initNativeTheme } = await import('/app/_dream/utils/theme.native.ts');
+  const { default: ScreenFrame } = await import('/src/components/ScreenFrame.native.tsx');
+  const { default: IdleScreenSaver } = await import('/src/components/IdleScreenSaver.native.tsx');
+  const { default: useIdleScreenSaver } = await import('/src/components/useIdleScreenSaver.native.ts');
+  const { default: useInkColors } = await import('/src/components/useInkColors.native.ts');
+  const { default: DeckAgentIcon, deckAgentColor } = await import('/app/_dream/components/deck/DeckAgentIcon.native.tsx');
+  const { TextInput } = await import('react-native');
+  // RN Web exposes the focused input node under the older method name.
+  TextInput.State.currentlyFocusedInput ??= () => TextInput.State.currentlyFocusedField();
+  initNativeTheme();
+  function RetainedPage() {
+    const [visible, setVisible] = useState(false);
+    const [presses, setPresses] = useState(0);
+    const idle = useIdleScreenSaver(false, false, setVisible);
+    const colors = useInkColors();
+    return <ScreenFrame>
+      <TextInput accessibilityLabel="Unsent draft" onChangeText={idle.activity}/>
+      <div data-testid="agent-icons">
+        <DeckAgentIcon name="heart" color={deckAgentColor('blue', colors)}/>
+        <DeckAgentIcon name="missing" color={deckAgentColor('missing', colors)}/>
+      </div>
+      <button style={{flex:1}} onClick={() => setPresses(count => count + 1)}>Underlying action {presses}</button>
+      {visible && !idle.blocked && <IdleScreenSaver onClose={idle.dismiss}/>}
+    </ScreenFrame>;
+  }
+  root.render(<div style={{height:'100dvh', display:'flex', flexDirection:'column'}}><RetainedPage/></div>);
+} else if (params.has('clock')) {
   const { initTheme: initNativeTheme } = await import('/app/_dream/utils/theme.native.ts');
   const { default: StartupArtwork } = await import('/src/components/StartupArtwork.native.tsx');
   initNativeTheme();
@@ -93,6 +124,14 @@ if (params.has('clock')) {
     window.paths = [];
     window.selectTheme = setThemeMode;
     root.render(<StoryWorkspaceDreamLaunch onNavigate={href => window.paths.push(href)}/>);
+  } else if (params.has('legacy-sidebar')) {
+    const { default: Sidebar } = await import('/app/_dream/components/dashboard/Sidebar.tsx');
+    // Exercise the component contract directly. The current app has no route to this layout.
+    function LegacySidebar() {
+      const [open, setOpen] = useState(true);
+      return <Sidebar open={open} onClose={() => setOpen(false)}/>;
+    }
+    root.render(<LegacySidebar/>);
   } else {
     root.render(<WritingGroup/>);
   }
@@ -447,3 +486,98 @@ for (const mode of ['light', 'dark', 'system'] as const) {
     await evidence(page, 'clock-' + mode);
   });
 }
+
+test('Native idle clock respects editing, consumes dismissal and preserves the themed frame and draft', async ({ page }) => {
+  const viewport = { width: 390, height: 844 };
+  await page.setViewportSize(viewport);
+  await page.clock.install();
+  await page.goto(base + '?idle&system=light');
+  const frame = page.getByLabel('Kastention application', { exact: true });
+  const draft = frame.getByRole('textbox', { name: 'Unsent draft' });
+  const icons = frame.getByTestId('agent-icons').locator('svg');
+  const overlay = frame.getByTestId('idle-screen-saver');
+  const action = frame.getByRole('button', { name: 'Underlying action 0' });
+  const color = (hex: string) => 'rgb(' + rgb(hex).join(', ') + ')';
+  const expectFrame = async (dark: boolean) => {
+    const palette = inkColors('system', dark);
+    await expect(frame).toHaveCSS('background-color', color(palette['color-bg-app']));
+    expect(await frame.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    await expect(icons.first().locator('path')).toHaveCSS('fill', color(palette['color-voice-blue']));
+    await expect(icons.last().locator('path')).toHaveCSS('fill', color(palette['color-action-link']));
+  };
+  await expect(icons).toHaveCount(2);
+  await expect(icons.first()).toHaveAttribute('viewBox', '0 0 512 512');
+  await expect(icons.last()).toHaveAttribute('viewBox', '0 0 576 512');
+  await expectFrame(false);
+  await draft.fill('Keep this unsent draft');
+  await page.clock.fastForward(IDLE_SCREEN_SAVER_DELAY_MS + 100);
+  await expect(draft).toBeFocused();
+  await expect(overlay).toHaveCount(0);
+  await draft.blur();
+  await page.clock.fastForward(IDLE_SCREEN_SAVER_DELAY_MS + 100);
+  const close = overlay.getByRole('button', { name: '关闭屏保', exact: true });
+  await expect(close).toBeVisible();
+  await expect(overlay.getByText('点击任意位置关闭', { exact: true })).toBeInViewport();
+  await expect(overlay.getByTestId('startup-artwork').locator('svg line')).toHaveCount(3);
+  await expect(overlay.getByTestId('idle-thread-presence')).toHaveCount(0);
+  await page.evaluate(() => (window as any).__appearanceFixture.systemChange('dark'));
+  await expectFrame(true);
+  await expect(overlay.getByText('Kastention', { exact: true })).toHaveCSS('color', color(inkColors('system', true)['color-text-primary']));
+  await evidence(page, 'native-idle-dark');
+  await close.click();
+  await expect(overlay).toHaveCount(0);
+  await expect(action).toBeVisible();
+  await expect(draft).toHaveValue('Keep this unsent draft');
+  await action.click();
+  await expect(frame.getByRole('button', { name: 'Underlying action 1' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__appearanceFixture.writes)).toEqual([]);
+});
+
+test('Legacy dashboard sidebar saves keyboard theme choices and closes only its overlay on desktop', async ({ page }) => {
+  let theme: InkThemeMode = 'system';
+  const updates: unknown[] = [];
+  await page.route(new URL('/api/gateway/models', base).href, route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { data: composerModels,
+      defaultModelAlias: composerModels[0].modelAlias } }) : route.fallback());
+  await page.route(new URL('/api/system-config', base).href, route => {
+    const request = route.request();
+    if (request.method() === 'PUT') {
+      if (request.headers()['x-ink-csrf'] !== 'v'.repeat(43)) return route.fallback();
+      const patch = request.postDataJSON();
+      updates.push(patch);
+      theme = patch.theme;
+    } else if (request.method() !== 'GET') return route.fallback();
+    return route.fulfill({ json: { data: { theme, workspace_enabled: false } } });
+  });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(base + '?legacy-sidebar');
+  const sidebar = page.getByRole('complementary');
+  const models = sidebar.getByRole('combobox', { name: '平台 Gateway 模型' });
+  await expect(models).toHaveValue(composerModels[0].modelAlias);
+  await expect(models.getByRole('option', { name: /IM Unavailable Model/ })).toBeDisabled();
+  const expected: { theme: InkThemeMode }[] = [];
+  for (const [label, mode] of [['Light', 'light'], ['System', 'system'], ['Dark', 'dark']] as const) {
+    const choice = sidebar.getByRole('button', { name: label, exact: true });
+    await page.keyboard.press('Tab');
+    await keyboardFocus(choice);
+    await page.keyboard.press('Enter');
+    expected.push({ theme: mode });
+    await expect.poll(() => updates).toEqual(expected);
+    await expect(page.locator('html')).toHaveAttribute('data-theme-mode', mode);
+    const colors = inkColors(mode, true);
+    await expect(sidebar).toHaveCSS('background-color', 'rgb(' + rgb(colors['color-bg-app']).join(', ') + ')');
+    await expect(choice).toHaveCSS('border-top-color', 'rgb(' + rgb(colors['color-border-focus']).join(', ') + ')');
+  }
+  await evidence(page, 'legacy-dashboard-dark');
+  const overlay = page.locator('#root > div');
+  await overlay.click({ position: { x: 900, y: 100 } });
+  await expect(overlay).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.reload();
+  await expect(models).toHaveValue(composerModels[0].modelAlias);
+  await expect(page.locator('html')).toHaveAttribute('data-theme-mode', 'dark');
+  await expect(sidebar).toHaveCSS('background-color', 'rgb(' + rgb(inkColors('dark', false)['color-bg-app']).join(', ') + ')');
+  expect(updates).toEqual(expected);
+});

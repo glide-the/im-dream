@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Check rendered selection and caret placement before replacing a draft with Markdown.
 // [Sync] 2026-12-19: Defer Thread receipt reads until a slash draft, and retire a late result on context change.
 // [Sync] 2026-11-13: scope the single Send/Stop assertion separately from the migrated model selector.
 // [Sync] 2026-10-12: builtin compact survives catalog failure while existing keyboard selection stays intact.
@@ -245,11 +246,31 @@ test('pastes Markdown over the selected draft and undoes it in one step', async 
   const server = await startHarness(page, { catalogStatus: 200, sentLogKey: 'selectionPasteSentMessages' });
   try {
     const editor = page.locator('#chat-input');
-    await editor.fill('before replace after');
+    const draft = 'before replace after';
+    await editor.click();
+    await editor.pressSequentially(draft);
+    await expect(editor).toHaveText(draft);
+    // A DOM selection is readable before Chrome paints it. Check the rendered
+    // selection before the next keyboard action, without setting it ourselves.
+    const readSelection = () => editor.evaluate(async (element) => {
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || document.activeElement !== element
+        || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode)) return null;
+      const prefix = selection.getRangeAt(0).cloneRange();
+      prefix.setStart(element, 0);
+      return { text: selection.toString(), collapsed: selection.isCollapsed, prefix: prefix.toString() };
+    });
+    const atEnd = { text: '', collapsed: true, prefix: draft };
+    await expect.poll(readSelection).toEqual(atEnd);
     await editor.press('ControlOrMeta+A');
+    await expect.poll(readSelection).toEqual({ text: draft, collapsed: false, prefix: draft });
     await editor.press('ArrowRight');
+    await expect.poll(readSelection).toEqual(atEnd);
     for (let index = 0; index < 6; index += 1) await editor.press('ArrowLeft');
+    await expect.poll(readSelection).toEqual({ text: '', collapsed: true, prefix: 'before replace' });
     for (let index = 0; index < 7; index += 1) await editor.press('Shift+ArrowLeft');
+    await expect.poll(readSelection).toEqual({ text: 'replace', collapsed: false, prefix: 'before replace' });
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('replace');
     await page.evaluate(() => navigator.clipboard.writeText('**插入**'));
     await editor.press('ControlOrMeta+V');

@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Keep active categories and work tabs within the touch viewport. */
 /* [Sync] 2026-12-18: Keep retry feedback inline and narrow horizontal navigation focus within the visible scrollport. */
 /* [Input] Story Workspace Settings structure, semantic theme tokens, and the shared 767px narrow-layout boundary. */
 /* [Output] Responsive Settings category rail, Work tabs, and single-column preference content. */
@@ -489,6 +490,9 @@
   .story-workspace-settings__nav-item {
     flex: 0 0 auto;
     width: auto;
+    max-width: 100%;
+    min-height: 44px;
+    overflow-wrap: anywhere;
   }
 
   .story-workspace-settings__content-inner {
@@ -518,5 +522,8 @@
 
   .story-workspace-work__tabs button {
     flex: 0 0 auto;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }

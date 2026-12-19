@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Exercise all production landing shortcuts and their disabled state with an existing draft.
 // [Sync] 2026-12-19: Reject an obsolete first page after deleting from a two-page history.
 // [Input] Production native history coordinator/Chat page, original API contracts and synthetic HTTP/AppState boundaries.
 // [Output] Technical pagination, stale-read/deletion/search/lifecycle, re-enabled refresh and composer-instance evidence.
@@ -29,12 +30,14 @@ async function transport(input,init={}){
 function Composer({onSend}){const [draft,setDraft]=useState('');useEffect(()=>{f.mounts++;},[]);return <View style={{minHeight:180,borderWidth:1,padding:12}}><TextInput accessibilityLabel="Fixture draft" value={draft} onChangeText={setDraft}/><Pressable accessibilityRole="button" onPress={onSend}><Text>Submit fixture</Text></Pressable></View>;}
 function Harness(){
  const [conversation,setConversation]=useState(false),[enabled,setEnabled]=useState(true);
+ const [quickLocked,setQuickLocked]=useState(false);
+ f.setQuickLocked=setQuickLocked;
  const h=useNativeChatHistory({enabled,transport,onSessionExpired:()=>{f.expirations++;}});
  f.snapshot={threads:h.threads.map(row=>row.id),results:h.results.map(row=>row.id),loading:h.loading,loadingMore:h.loadingMore,error:h.error,moreError:h.moreError,hasMore:h.hasMore,searchOpen:h.searchOpen,query:h.query,searching:h.searching,searchError:h.searchError,deletingId:h.deletingId,deleteError:h.deleteError};
  const buttons=[['Reload history',()=>void h.reload()],['Load more history',()=>void h.loadMore()],['Delete first row',()=>void h.remove('fixture-0')],['Fail more',()=>{f.failMore=true;}],['Restore more',()=>{f.failMore=false;}],['Fail delete',()=>{f.failDelete=true;}],['Restore delete',()=>{f.failDelete=false;}],['Hold list',()=>{f.holdList=true;}],['Hold search',()=>{f.holdSearch=true;}],['Background',()=>{AppState.currentState='background';AppState.listeners.forEach(fn=>fn('background'));}],['Foreground',()=>{AppState.currentState='active';AppState.listeners.forEach(fn=>fn('active'));}],['Expire session',()=>{f.expired=true;}],['Home',()=>setConversation(false)],['Disable reads',()=>setEnabled(false)],['Enable reads',()=>setEnabled(true)]];
  return <View style={{height:'100vh'}}><View style={{flexDirection:'row',flexWrap:'wrap'}}>{buttons.map(([label,action])=><Pressable key={label} accessibilityRole="button" onPress={action} style={{padding:4}}><Text>{label}</Text></Pressable>)}</View>
   <ChatPage hasConversation={conversation} history={h} composer={<Composer onSend={()=>setConversation(true)}/>} conversation={<Text>Existing Thread view</Text>} quickActions={buildDefaultLandingQuickActions(i18n.t.bind(i18n))}
-   onQuickAction={item=>{f.quick=item.id;}} onSelectThread={id=>{f.selected=id;}} onDeleteThread={id=>void h.remove(id)} />
+   quickActionsDisabled={quickLocked} onQuickAction={item=>{f.quick=item.id;}} onSelectThread={id=>{f.selected=id;}} onDeleteThread={id=>void h.remove(id)} />
  </View>;
 }
 createRoot(document.querySelector('#root')).render(<Harness/>);
@@ -113,6 +116,35 @@ test('reenabling history after a conversation loads the latest persisted row',as
   expect((await calls(page)).length).toBeGreaterThan(readsBefore);
   expect((await calls(page)).every((call:any)=>call.method==='GET')).toBe(true);
 });
+test('native landing shortcuts dispatch their own action and respect a locked composer',async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  const draft=page.getByLabel('Fixture draft',{exact:true});
+  await draft.fill('Keep the original draft');
+  const landing=page.getByTestId('native-chat-landing-content');
+  const shortcuts=[['Generate image','generate-image'],['Write or edit','write-edit'],['Find information','find-info']];
+  const selected=()=>page.evaluate(()=>(window as any).__historyFixture.quick);
+  for(const [label,id] of shortcuts){
+    const action=landing.getByRole('button',{name:label,exact:true});
+    await action.scrollIntoViewIfNeeded();
+    await expect(action).toBeInViewport({ratio:1});
+    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await action.click();
+    await expect.poll(selected).toBe(id);
+  }
+  await page.evaluate(()=>(window as any).__historyFixture.setQuickLocked(true));
+  for(const [label] of shortcuts)await expect(landing.getByRole('button',{name:label,exact:true})).toBeDisabled();
+  const first=landing.getByRole('button',{name:shortcuts[0][0],exact:true});
+  await first.scrollIntoViewIfNeeded();
+  const box=(await first.boundingBox())!;
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  expect(await selected()).toBe('find-info');
+  await page.evaluate(()=>(window as any).__historyFixture.setQuickLocked(false));
+  await first.click();
+  await expect.poll(selected).toBe('generate-image');
+  await expect(draft).toHaveValue('Keep the original draft');
+  expect((await calls(page)).every((call:{method:string})=>call.method==='GET')).toBe(true);
+});
+
 test('landing order and first Thread transition keep the same composer instance and draft',async({page})=>{
   await page.setViewportSize({width:390,height:844});await page.getByLabel('Fixture draft',{exact:true}).fill('Preserve the composer instance');
   const composer=await page.getByTestId('native-chat-composer').boundingBox(),content=await page.getByTestId('native-chat-landing-content').boundingBox();expect(composer!.y+composer!.height).toBeLessThanOrEqual(content!.y+1);

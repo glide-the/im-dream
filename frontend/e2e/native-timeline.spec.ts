@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Deliver a trailing scroll after hiding the list, then verify the anchor and a real earlier-page load.
 // [Sync] 2026-12-19: Check the actual past date and its ancestors without constraining placeholder artwork.
 // [Sync] 2026-12-19: Check the initial bottom, earlier/retry control bounds and retained row after prepending dates.
 // [Sync] 2026-12-18: retries refresh only their own historical picture or comment request.
@@ -123,6 +124,58 @@ test('native Timeline historical picture reads full image and applied comments t
 });
 test('native Timeline history failure retries the same read without generating analysis',async({page})=>{
  const f=await timelineFixture(page,{seedReport:true});f.historyReadFailureOnce=true;await open(page);await expect(page.getByRole('button',{name:'Analysis history could not be loaded. Retry',exact:true})).toHaveCount(1);await page.getByRole('button',{name:'Analysis history could not be loaded. Retry',exact:true}).click();await expect(page.getByRole('button',{name:/Open analysis created/})).toHaveCount(1);expect(f.historyRequests).toHaveLength(2);expect(f.historyRequests[0]).toBe(f.historyRequests[1]);expect(f.createRequests).toEqual([]);expect(f.startRequests).toEqual([]);expect(f.errors).toEqual([]);
+});
+test('opening a report before the first scroll frame cannot restore an uninitialized top anchor',async({page})=>{
+ const f=await timelineFixture(page,{seedReport:true});
+ await page.clock.install({time:new Date('2026-10-14T11:59:58Z')});
+ await page.clock.pauseAt(new Date('2026-10-14T12:00:00Z'));
+ await open(page);
+ const list=page.getByTestId('timeline-scroll');
+ // Force the same order as a fast activation by an accessibility client before the first animation frame.
+ const report=page.getByRole('button',{name:/Open analysis created/});
+ await expect(report).toBeAttached();
+ expect(await list.evaluate(node=>node.scrollTop)).toBe(0);
+ await report.evaluate(node=>(node as HTMLElement).click());
+ await expect(page.getByText('Diary scope · 1 entries',{exact:true})).toBeVisible();
+ await page.clock.runFor(250);
+ await page.getByRole('button',{name:'← Timeline',exact:true}).click();
+ // Let ResizeObserver and React deliver the real layout before checking the settled scroll position.
+ await page.clock.resume();
+ await expect(report).toBeInViewport();
+ await expect.poll(()=>list.evaluate(node=>node.scrollTop>0&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1)).toBe(true);
+ await list.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ expect(await list.evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop))).toBeLessThanOrEqual(1);
+ expect(f.reads.filter(read=>read.path.includes('/range?'))).toHaveLength(2);
+ await expect(report).toBeInViewport();
+ expect(f.errors).toEqual([]);
+});
+
+test('a delayed scroll while Timeline is hidden cannot load an earlier page or move its reading position',async({page})=>{
+ const f=await timelineFixture(page,{seedReport:true});
+ await page.clock.install({time:new Date('2026-10-14T11:59:58Z')});
+ await open(page);
+ const list=page.getByTestId('timeline-scroll');
+ await expect.poll(()=>list.evaluate(node=>node.scrollTop>0&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1)).toBe(true);
+ await page.clock.pauseAt(new Date('2026-10-14T12:01:00Z'));
+ await page.clock.runFor(250);
+ const top=await list.evaluate(node=>node.scrollTop);
+ const initial=f.reads.slice();
+ expect(initial.filter(read=>read.path.includes('/range?'))).toHaveLength(2);
+ // RNW queues an end-of-scroll event. Hide the still-mounted list before that callback reads its geometry.
+ await list.evaluate(node=>node.dispatchEvent(new Event('scroll')));
+ await page.getByRole('button',{name:'Hide Timeline',exact:true}).click();
+ await expect(list).toBeHidden();
+ await page.clock.runFor(250);
+ await page.getByRole('button',{name:'Show Timeline',exact:true}).click();
+ await expect(list).toBeVisible();
+ await page.clock.runFor(250);
+ expect(f.reads).toEqual(initial);
+ expect(Math.abs(await list.evaluate(node=>node.scrollTop)-top)).toBeLessThan(2);
+ await list.evaluate(node=>{node.scrollTop=0;});
+ await expect.poll(()=>f.reads.filter(read=>read.path.startsWith('/api/sessions/range')).length).toBe(2);
+ await expect.poll(()=>f.reads.filter(read=>read.path.startsWith('/api/pictures/range')).length).toBe(2);
+ await expect.poll(()=>list.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
+ expect(f.errors).toEqual([]);
 });
 test('native Timeline hide and menu return preserve the selected report and current list reads',async({page})=>{
  const f=await timelineFixture(page,{seedReport:true});await open(page);await page.getByRole('button',{name:/Open analysis created/}).click();await page.getByRole('button',{name:'Hide Timeline',exact:true}).click();await page.getByRole('button',{name:'Show Timeline',exact:true}).click();await expect(page.getByText('Diary scope · 1 entries',{exact:true})).toBeVisible();await page.getByRole('button',{name:'← Timeline',exact:true}).click();const count=f.reads.length;await page.getByRole('button',{name:'← More',exact:true}).click();await expect(page.getByRole('button',{name:'Show Timeline',exact:true})).toBeVisible();await page.getByRole('button',{name:'Show Timeline',exact:true}).click();expect(f.reads).toHaveLength(count);expect(await page.evaluate(()=>(window as any).__nativeTimeline.backs)).toBe(1);expect(f.createRequests).toEqual([]);expect(f.errors).toEqual([]);

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Reveal the current category and Work tab inside their own horizontal rails, preserving search focus and page scroll.
 // [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-12-18: Return to the originating route and connector, support keyboard tab movement and retry ordered theme saves.
 // [Sync] 2026-11-12: add external links using the original navigation, search and content surface.
@@ -91,6 +92,27 @@ interface SettingsNavItem {
   icon: typeof FaCog;
   path: string;
   searchKeys: readonly string[];
+}
+
+function revealSettingsSelection(rail: HTMLElement | null) {
+  const selected = rail?.querySelector<HTMLElement>(':scope > [aria-current="page"], :scope > [aria-selected="true"]');
+  if (!rail || !selected) return;
+
+  const reveal = () => {
+    if (rail.scrollWidth <= rail.clientWidth) return;
+    // Arrow keys may focus another tab before Enter activates it.
+    const item = rail.querySelector<HTMLElement>(':scope > button:focus-visible') ?? selected;
+    const bounds = rail.getBoundingClientRect();
+    const button = item.getBoundingClientRect();
+    if (button.left < bounds.left) rail.scrollLeft += Math.floor(button.left - bounds.left);
+    else if (button.right > bounds.right) rail.scrollLeft += Math.ceil(button.right - bounds.right);
+  };
+  reveal();
+  const observer = new ResizeObserver(reveal);
+  observer.observe(rail);
+  // A translated or newly loaded label can move every following item.
+  for (const button of rail.querySelectorAll(':scope > button')) observer.observe(button);
+  return () => observer.disconnect();
 }
 
 const THEME_OPTIONS: { mode: ThemeMode; labelKey: string; Icon: typeof IconSun }[] = [
@@ -263,6 +285,16 @@ export function StoryWorkspaceSettingsPage({
     ? filterStoryWorkspaceSettingsNavigation(searchableNavItems, searchQuery)
     : navItems;
 
+  const currentCategory = !isWorkSection ? activeSection
+    : !hasSearch || workTab === 'deck' ? 'settings-work'
+    : workTab === 'plugins' ? 'settings-plugins' : 'settings-resources';
+  const categoryRail = useRef<HTMLElement>(null);
+  const workRail = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => revealSettingsSelection(categoryRail.current), [currentCategory, searchQuery, currentLanguage]);
+  useLayoutEffect(() => revealSettingsSelection(workRail.current), [
+    isWorkSection, workTab, currentLanguage, showNotionConnectorDetail, claudeMcpDetailServerName,
+  ]);
+
   const workPanel = workTab === 'resources' ? (
     <ConnectorSettingsSection
       returnTo={resourceReturn}
@@ -302,7 +334,7 @@ export function StoryWorkspaceSettingsPage({
         <p>{t('settings.workspace.work.description')}</p>
       </header>
       <div className="story-workspace-work__toolbar">
-        <div aria-label={t('settings.workspace.work.tabsLabel')} className="story-workspace-work__tabs" onKeyDown={moveTabFocus} role="tablist">
+        <div ref={workRail} aria-label={t('settings.workspace.work.tabsLabel')} className="story-workspace-work__tabs" onKeyDown={moveTabFocus} role="tablist">
           {workTabs.map(({ id, label, icon: Icon }) => (
             <button
               aria-controls={`story-workspace-work-panel-${id}`}
@@ -425,16 +457,11 @@ export function StoryWorkspaceSettingsPage({
             />
           </div>
         </div>
-        <nav aria-label={t('settings.workspace.aria.navigation')} className="story-workspace-settings__nav">
+        <nav ref={categoryRail} aria-label={t('settings.workspace.aria.navigation')} className="story-workspace-settings__nav">
           <span className="story-workspace-settings__nav-group">{t('settings.workspace.personal')}</span>
           {filteredNavItems.map((item) => {
             const Icon = item.icon;
-            const selected = hasSearch
-              ? item.id === activeSection
-                || (item.id === 'settings-work' && isWorkSection && workTab === 'deck')
-                || (item.id === 'settings-resources' && isWorkSection && workTab === 'resources')
-                || (item.id === 'settings-plugins' && isWorkSection && workTab === 'plugins')
-              : item.id === activeSection || (item.id === 'settings-work' && isWorkSection);
+            const selected = item.id === currentCategory;
             return (
               <button
                 aria-current={selected ? 'page' : undefined}
