@@ -1,6 +1,7 @@
 // [Input] A visible React Native destination and the touch stream in its own UIKit hierarchy.
 // [Output] One direct event after a committed left-edge swipe, scoped to the originating route.
 // [Pos] Local UIKit view manager. InkRuntimeModule.m continues to own platform services.
+// [Sync] 2026-12-19: Resolve the initial axis even when UIKit starts the pan with zero translation.
 // [Sync] 2026-12-19: Use the existing compiled bridge slot for native back navigation.
 #import <React/RCTTouchHandler.h>
 #import <React/RCTView.h>
@@ -77,6 +78,9 @@
 {
   if (recognizer != _pan) return [super gestureRecognizerShouldBegin:recognizer];
   CGPoint delta = [_pan translationInView:self];
+  // UIKit can zero the translation as recognition begins. Only use the
+  // instantaneous direction here. A completed swipe still needs real travel.
+  if (CGPointEqualToPoint(delta, CGPointZero)) delta = [_pan velocityInView:self];
   if (delta.x <= fabs(delta.y) * 1.5) _startingRoute = nil;
   return _startingRoute != nil;
 }

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Assert only the current catalog caller can consume a shared retry result.
+// [Sync] 2026-12-19: Assert source-specific retry and preserved configuration/catalog failures.
 // [Sync] 2026-11-08: absent optional settings retain original defaults without persisting preferences or weakening malformed-value checks.
 // [Sync] 2026-11-01: original config/catalog errors survive read recovery in process diagnostics.
 // [Sync] 2026-10-29: configuration-only refresh preserves catalog/runtime/draft and rejects older reads.
@@ -32,7 +34,7 @@ async function transport(input,init={}){
  return f.hold?new Promise(resolve=>f.held.push({signal:init.signal,release:()=>resolve(reply)})):reply;
 }
 function Source(){const [draft,setDraft]=useState('Existing unsent draft');useEffect(()=>{f.mounts++;},[]);return <textarea aria-label="Source draft" value={draft} onChange={e=>setDraft(e.target.value)}/>;}
-function Reads(){const s=useNativeChatSetup({transport,onSessionExpired:()=>f.expirations++});f.snapshot={origin:s.origin,config:s.config,configLoaded:s.configLoaded,decks:s.decks,error:s.error,loading:s.loading,revision:s.revision};return <section><button disabled={s.loading} onClick={s.retry}>Retry reads</button><button onClick={()=>void s.refreshConfig().catch(()=>f.configRefreshFailures++)}>Refresh configuration</button><button disabled={!s.configLoaded}>Send readiness</button><output aria-label="Read state">{JSON.stringify(f.snapshot)}</output></section>;}
+function Reads(){const s=useNativeChatSetup({transport,onSessionExpired:()=>f.expirations++});f.refreshDecks=s.refreshDecks;f.snapshot={origin:s.origin,config:s.config,configLoaded:s.configLoaded,decks:s.decks,error:s.error,configError:s.configError,catalogError:s.catalogError,runtimeError:s.runtimeError,loading:s.loading,revision:s.revision};return <section><button disabled={s.loading} onClick={s.retry}>Retry reads</button><button onClick={()=>void s.refreshConfig().catch(()=>f.configRefreshFailures++)}>Refresh configuration</button><button onClick={()=>void s.refreshDecks().catch(()=>undefined)}>Refresh catalog</button><button disabled={!s.configLoaded}>Send readiness</button><output aria-label="Read state">{JSON.stringify(f.snapshot)}</output></section>;}
 function Harness(){const [mounted,setMounted]=useState(true);return <><Source/><button onClick={()=>setMounted(v=>!v)}>Toggle reads</button>{mounted?<Reads/>:null}</>;}
 createRoot(document.querySelector('#root')).render(<Harness/>);
 `;
@@ -107,4 +109,43 @@ for(const [mode,workspace] of [['empty-config',true],['partial-config',false]] a
  await expect(page.getByRole('button',{name:'Send readiness'})).toBeEnabled();
  expect(await page.evaluate(()=>(window as Window & {__setupFixture:{calls:ReadonlyArray<{method:string}>}}).__setupFixture.calls.every(c=>c.method==='GET'))).toBe(true);
  await expect(page.getByRole('textbox',{name:'Source draft'})).toHaveValue('Existing unsent draft');
+});
+
+test('catalog and configuration recover separately without discarding the other notice or the last catalog',async({page})=>{
+ await open(page,'failed');await settled(page);
+ const first=await state(page);
+ expect(first.catalogError).toContain('Agent');
+ expect(first.configError).toContain('配置');
+ const catalog=page.getByRole('button',{name:'Refresh catalog',exact:true});
+ const configuration=page.getByRole('button',{name:'Refresh configuration',exact:true});
+ await page.evaluate(()=>{(window as any).__setupFixture.failCatalog=false;});
+ await catalog.click();
+ await expect.poll(()=>state(page)).toMatchObject({catalogError:'',configError:first.configError,error:first.configError,decks:[{id:'fixture-deck'}]});
+ await page.evaluate(()=>{const f=(window as any).__setupFixture;f.failConfig=false;f.failCatalog=true;});
+ await catalog.click();
+ await expect.poll(()=>state(page)).toMatchObject({catalogError:first.catalogError,configError:first.configError,decks:[{id:'fixture-deck'}]});
+ await configuration.click();
+ await expect.poll(()=>state(page)).toMatchObject({catalogError:first.catalogError,configError:'',error:first.catalogError,configLoaded:true});
+ await page.evaluate(()=>{(window as any).__setupFixture.failCatalog=false;});
+ await catalog.click();
+ await expect.poll(()=>state(page)).toMatchObject({runtimeError:'',configError:'',catalogError:'',error:''});
+ expect(await page.evaluate(()=>(window as any).__setupFixture.calls.map((call:{path:string})=>call.path))).toEqual([
+   '/api/system-config','/api/decks/catalog','/api/decks/catalog','/api/decks/catalog','/api/system-config','/api/decks/catalog',
+ ]);
+});
+
+test('concurrent catalog retries share one GET and reject the superseded caller before it can consume the draft',async({page})=>{
+ await open(page,'failed');await settled(page);
+ const results=await page.evaluate(async()=>{
+   const f=(window as any).__setupFixture;
+   f.failCatalog=false;f.variant='retried';
+   const responses=await Promise.allSettled([f.refreshDecks(),f.refreshDecks()]);
+   return responses.map(r=>r.status==='rejected'?r.reason.message:r.value[0].name);
+ });
+ expect(results).toEqual(['HTTP_ABORTED','retried']);
+ await expect.poll(()=>state(page)).toMatchObject({catalogError:'',decks:[{name:'retried'}]});
+ expect((await state(page)).configError).toContain('配置');
+ expect(await page.evaluate(()=>(window as any).__setupFixture.calls.map((call:{path:string})=>call.path))).toEqual([
+   '/api/system-config','/api/decks/catalog','/api/decks/catalog',
+ ]);
 });

@@ -1,3 +1,6 @@
+// [Sync] 2026-12-19: verify the grip accepts touch before measuring its center after native reader reflow.
+// [Sync] 2026-12-19: deliver a validated task snapshot after dashboard unmount with its native owner still alive.
+// [Sync] 2026-12-19: check same-time report return and standalone content dismissal before any analysis submission.
 // [Sync] 2026-12-18: cover short-screen trait reading, scaled controls, resize and return without new tasks.
 // [Sync] 2026-12-18: check the compact dated header and original source target alongside the shared detail handle.
 // [Sync] 2026-11-01: verify native detail PanResponder snapping/cancel, independent scroll and task preservation.
@@ -25,12 +28,25 @@ import '/app/_dream/styles/tokens.css';import '/app/_dream/index.css';
 const query=new URLSearchParams(location.search);await i18n.changeLanguage(query.get('lang')||'en');
 await loadBrowserSession(async()=>Response.json({user:{id:query.get('owner')||'7',email:'reflection@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'s'.repeat(43)}));
 window.__settingsFixture={uuidCalls:[]};const f=window.__nativeReflections={backs:0,timelines:0,expired:0,consumed:0,calls:[],disposed:false};
-function Harness(){const [shown,setShown]=useState(true),[mounted,setMounted]=useState(true),[draft,setDraft]=useState('Existing unsent Chat draft'),[timezone,setTimezone]=useState(query.get('timezone')||'UTC');const [resource]=useState(()=>createNativeReflections(query.get('owner')||'7',()=>f.expired++));
+function Harness(){const [shown,setShown]=useState(true),[mounted,setMounted]=useState(true),[draft,setDraft]=useState('Existing unsent Chat draft'),[timezone,setTimezone]=useState(query.get('timezone')||'UTC');const [resource]=useState(()=>{
+   const owner=createNativeReflections(query.get('owner')||'7',()=>f.expired++);
+   if(query.has('pendingValidation')){
+     const readTask=owner.api.getReflectionTask;
+     owner.api.getReflectionTask=async(id,signal)=>{
+       const task=await readTask(id,signal);
+       f.validationSignal=signal;
+       await new Promise(resolve=>{f.deliverTask=resolve;});
+       f.deliveredStatus=task.status;
+       return task;
+     };
+   }
+   return owner;
+ });
  if(query.has('seed')&&!sessionStorage.getItem('native-reflection-seeded')){const saved=localStorage.getItem(STORAGE_KEYS.REFLECTIONS_ACTIVE_TASK);if(saved)resource.storage.setItem(STORAGE_KEYS.REFLECTIONS_ACTIVE_TASK,saved);sessionStorage.setItem('native-reflection-seeded','true');}
  f.readNative=key=>resource.storage.getItem(key);f.writeNative=(key,value)=>resource.storage.setItem(key,value);f.dispose=()=>{resource.dispose();f.disposed=true;};
  if(query.has('errorFixture'))return <ReflectionTaskError errors={JSON.parse(query.get('errorFixture'))}/>;
  return <div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><textarea aria-label="Existing Chat draft" value={draft} onChange={event=>setDraft(event.target.value)}/>
- <div><button onClick={()=>setShown(value=>!value)}>{shown?'Hide Reflections':'Show Reflections'}</button><button onClick={()=>{f.dispose();setMounted(false);}}>Unmount Reflections</button>{query.has('changeTimezone')?<button onClick={()=>setTimezone('Asia/Shanghai')}>Use account timezone</button>:null}</div>
+ <div><button onClick={()=>setShown(value=>!value)}>{shown?'Hide Reflections':'Show Reflections'}</button><button onClick={()=>{if(!query.has('pendingValidation'))f.dispose();setMounted(false);}}>Unmount Reflections</button>{query.has('changeTimezone')?<button onClick={()=>setTimezone('Asia/Shanghai')}>Use account timezone</button>:null}</div>
  <div style={{flex:1,minHeight:0,display:shown?'flex':'none',flexDirection:'column'}}>{mounted?<Analysis timezone={timezone} authenticated active={shown} api={resource.api} storage={resource.storage} initialSection={query.get('section')} onSectionConsumed={()=>f.consumed++} onBack={()=>{f.backs++;setShown(false);}} onTimeline={()=>f.timelines++}/>:null}</div></div>;}
 createRoot(document.querySelector('#root')).render(<Harness/>);
 `;
@@ -233,11 +249,46 @@ test('native same-day rerun reuses the original diary choice and inline Notion s
  await page.clock.setFixedTime(new Date('2026-10-13T03:30:00Z'));const f=await installReflectionFixtures(page,{seedReport:true});await open(page);await page.getByRole('button',{name:'Generate New Analysis',exact:true}).click();await expect(page.getByRole('heading',{name:'Today already has a Reflections analysis.',exact:true})).toBeVisible();await page.getByRole('checkbox',{name:'A diary entry',exact:true}).click();await expect(page.getByRole('button',{name:'Re-analyze selected entries',exact:true})).toBeDisabled();await page.getByRole('switch',{name:'Include Notion in analysis',exact:true}).check();await page.getByRole('button',{name:'Re-analyze selected entries',exact:true}).click();await expect(page.getByRole('tab',{name:'Recurring Themes',exact:true})).toBeVisible();expect(f.createRequests[0].session_ids).toEqual([]);expect(f.createRequests[0].analysis_content).toMatchObject({include_notion:true,connector_id:CONNECTOR_ID,snapshot_version:SNAPSHOT_VERSION});expect(f.errors).toEqual([]);
 });
 test('native source selection preserves original Notion and Agent inputs',async({page})=>{
- const f=await installReflectionFixtures(page);await open(page);await page.getByRole('button',{name:'Analysis content',exact:false}).click();await page.getByRole('switch',{name:'Include Notion in analysis',exact:true}).check();await page.getByRole('button',{name:'Analysis Agent',exact:true}).click();await page.getByRole('button',{name:/Reflective analyst/}).click();await page.getByRole('button',{name:'Close',exact:true}).click();await page.getByRole('button',{name:'Generate New Analysis',exact:true}).click();await expect(page.getByRole('tab',{name:'Recurring Themes',exact:true})).toBeVisible();expect(f.createRequests[0].analysis_content).toMatchObject({include_notion:true,agent_id:AGENT_ID,connector_id:CONNECTOR_ID,snapshot_version:SNAPSHOT_VERSION});expect(f.errors).toEqual([]);
+ const f=await installReflectionFixtures(page);await open(page);
+ const content=page.getByRole('button',{name:'Analysis content',exact:false});
+ const notion=page.getByRole('switch',{name:'Include Notion in analysis',exact:true});
+ const agent=page.getByRole('button',{name:'Analysis Agent',exact:true});
+ const close=page.getByRole('button',{name:'Close',exact:true});
+ await content.click();await notion.check();await agent.click();
+ await page.getByRole('button',{name:/Reflective analyst/}).click();
+ await close.click();
+ await expect(notion).toHaveCount(0);
+ await content.click();
+ await expect(notion).toBeChecked();
+ await expect(agent).toContainText('Reflective analyst');
+ await close.click();
+ expect(f.createRequests).toEqual([]);expect(f.startRequests).toEqual([]);
+ expect(await page.evaluate(()=>(window as any).__nativeReflections.backs)).toBe(0);
+ await page.getByRole('button',{name:'Generate New Analysis',exact:true}).click();await expect(page.getByRole('tab',{name:'Recurring Themes',exact:true})).toBeVisible();expect(f.createRequests[0].analysis_content).toMatchObject({include_notion:true,agent_id:AGENT_ID,connector_id:CONNECTOR_ID,snapshot_version:SNAPSHOT_VERSION});expect(f.errors).toEqual([]);
 });
 test('native config reads, edits, saves and restores the original prompt-file fields',async({page})=>{
  const f=await installReflectionFixtures(page),writes=await configFixture(page);await open(page);await page.getByRole('button',{name:'Recurring Themes Configure analysis prompts',exact:true}).click();await page.getByRole('textbox',{name:'WORKFLOW.md',exact:true}).fill('Explicit fixture edit');await expect(page.getByRole('button',{name:'Save Changes',exact:true})).toBeInViewport({ratio:1});await page.screenshot({path:'/tmp/ink-native-reflections-20261029/native-config.png'});await page.getByRole('button',{name:'Save Changes',exact:true}).click();await expect(page.getByRole('textbox',{name:'WORKFLOW.md',exact:true})).toHaveCount(0);expect(writes[0]).toMatchObject({method:'PUT',body:{prompt_files:{'WORKFLOW.md':'Explicit fixture edit'}}});await page.getByRole('button',{name:'Recurring Themes Configure analysis prompts',exact:true}).click();await expect(page.getByRole('textbox',{name:'WORKFLOW.md',exact:true})).toHaveValue('Explicit fixture edit');await page.getByRole('button',{name:'Reset to Default',exact:true}).click();await expect(page.getByRole('textbox',{name:'WORKFLOW.md',exact:true})).toHaveValue('Original fixture workflow');expect(writes[1]).toEqual({method:'DELETE',body:null});expect(f.createRequests).toEqual([]);expect(f.errors).toEqual([]);
 });
+for (const taskStatus of ['RUNNING','COMPLETED'] as const) test(`native late ${taskStatus} validation after unmount keeps recovery without resuming or submitting`, async ({page}) => {
+  const fixture = await installReflectionFixtures(page, {taskStatus});
+  await open(page, '?pendingValidation');
+  const active = JSON.stringify({taskId: TASK_ID, sections: ['echoes'], lastEventId: 'event-1', startedAt: Date.now()});
+  await page.evaluate(value => (window as any).__nativeReflections.writeNative('reflections-active-task', value), active);
+  await page.getByRole('button', {name: 'Generate New Analysis', exact: true}).click();
+  await expect.poll(() => page.evaluate(() => typeof (window as any).__nativeReflections.deliverTask)).toBe('function');
+  await page.getByRole('button', {name: 'Unmount Reflections', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Reflections', exact: true})).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).__nativeReflections.validationSignal?.aborted)).toBe(true);
+  await page.evaluate(() => (window as any).__nativeReflections.deliverTask());
+  await expect.poll(() => page.evaluate(() => (window as any).__nativeReflections.deliveredStatus)).toBe(taskStatus);
+  expect(await page.evaluate(() => (window as any).__nativeReflections.readNative('reflections-active-task'))).toBe(active);
+  const requests = (await stateCalls(page)).filter(call => call.path.startsWith('/api/reflections/tasks'));
+  expect(requests.map(call => [call.method,call.path])).toEqual([['GET', `/api/reflections/tasks/${TASK_ID}`]]);
+  expect(fixture.eventRequests).toEqual([]); expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]); expect(fixture.stopRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+});
+
 test('native hidden scene retains its state while disposal cancels only local observation',async({page})=>{
  const f=await installReflectionFixtures(page,{holdSse:true});await open(page);await page.getByRole('button',{name:'Generate New Analysis',exact:true}).click();await expect.poll(()=>f.eventRequests.length).toBe(1);await page.getByRole('button',{name:'Hide Reflections',exact:true}).click();await page.getByRole('button',{name:'Show Reflections',exact:true}).click();await expect(page.getByRole('button',{name:'Reflecting...',exact:false})).toBeDisabled();expect(f.createRequests).toHaveLength(1);const aborted=page.waitForEvent('requestfailed',request=>new URL(request.url()).pathname===`/api/reflections/tasks/${TASK_ID}/events`&&request.failure()?.errorText==='net::ERR_ABORTED');await page.getByRole('button',{name:'Unmount Reflections',exact:true}).click();await aborted;f.releaseSse?.();await expect.poll(()=>page.evaluate(()=>(window as any).__nativeReflections.disposed)).toBe(true);expect(f.createRequests).toHaveLength(1);expect((await stateCalls(page)).filter(call=>/cancel|stop/.test(call.path))).toEqual([]);expect(f.errors.filter(error=>error!==`request: net::ERR_ABORTED ${new URL(base).origin}/api/reflections/tasks/${TASK_ID}/events`)).toEqual([]);
 });
@@ -289,6 +340,11 @@ test('native short-screen trait keeps one passage and its reading position as en
   await expect.poll(()=>body.evaluate(el=>el.scrollTop)).toBe(before.offset);
   const cdp=await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  // CDP uses raw coordinates. Check the resized grip is stable and hittable without dispatching a click.
+  await expect(handle).toBeInViewport({ratio:1});
+  await expect(handle).toHaveCSS('touch-action','none');
+  await handle.click({trial:true});
+  await expect.poll(()=>body.evaluate(el=>el.scrollTop)).toBe(before.offset);
   const box=(await handle.boundingBox())!;
   const x=box.x+box.width/2,y=box.y+box.height/2;
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});
@@ -316,6 +372,34 @@ test('native short-screen trait keeps one passage and its reading position as en
   await cdp.detach();
 });
 
+test('native report return restores the selected same-time preview in a short dashboard', async ({page}, testInfo) => {
+  const fixture = await installReflectionFixtures(page, {seedReport: true});
+  const seed = fixture.reports[0];
+  fixture.reports = [3, 2, 1].map(index => ({
+    ...seed, id: 9000 + index, analysis_created_at: seed.created_at,
+    report_data: {...seed.report_data, task_id: `80000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      echoes: [{...seed.report_data.echoes[0], title: `Saved reflection ${index}`}]},
+  }));
+  await open(page);
+  await page.setViewportSize({width: 320, height: 480});
+  const entries = page.getByRole('button', {name: /Open analysis created/});
+  await expect(entries).toHaveCount(3);
+  const entry = entries.nth(1);
+  const top = () => entry.evaluate(node => node.getBoundingClientRect().top);
+  const initial = await top();
+  await entry.evaluate(node => node.scrollIntoView({block: 'center'}));
+  await expect(entry).toBeInViewport({ratio: 1});
+  const before = await top();
+  expect(before).toBeLessThan(initial);
+  await entry.click();
+  await expect(page.getByRole('button', {name: 'Saved reflection 2', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: '← Past Reflections', exact: true}).click();
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+  await expect(entry).toBeInViewport({ratio: 1});
+  await page.screenshot({path: testInfo.outputPath('native-reflection-history-return.png')});
+  expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
+});
+
 test('native saved report detail handle drags and snaps without taking over content scrolling or creating tasks', async ({page}, testInfo) => {
   const fixture = await installReflectionFixtures(page, {seedReport: true});
   fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for native reading. '.repeat(120);
@@ -333,6 +417,9 @@ test('native saved report detail handle drags and snaps without taking over cont
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
   const drag = async (distance: number, cancel = false) => {
+    await expect(handle).toBeInViewport({ratio:1});
+    await expect(handle).toHaveCSS('touch-action','none');
+    await handle.click({trial:true});
     const box = (await handle.boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     const touch = (nextY: number) => [{x, y: nextY, id: 1}];

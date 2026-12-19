@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: distinguish bounded same-ID transport recovery from a single HTTP rejection.
 # [Sync] 2026-09-17: verify confidential service OAuth and separate delegated-user Bearer transport.
 # [Input] Registry103 contracts, current-user picture responses and three public read routes.
 # [Output] Exact DTO, projection, validation, capability and Dream-DB fence evidence.
@@ -80,6 +81,9 @@ def boundary(monkeypatch):
     )
     state = {
         "calls": [],
+        "timeouts": [],
+        "timeout_seconds": config.timeout_seconds,
+        "timeout_once": False,
         "outputs": _outputs(),
         "schemas": [item.model_dump() for item in WORKFLOW_SCHEMA_REQUIREMENTS],
         "operations": [
@@ -143,9 +147,19 @@ def boundary(monkeypatch):
             assert "x-ink-dream-credential" not in request.headers
             assert "cookie" not in request.headers
             state["calls"].append((operation, body["input"], request_id))
+            state["timeouts"].append(dict(request.extensions["timeout"]))
+            if state["timeout_once"]:
+                state["timeout_once"] = False
+                raise httpx.ReadTimeout("stale connection", request=request)
             output = state["outputs"][operation]
             if isinstance(output, Exception):
                 raise output
+            if isinstance(output, tuple):
+                status, code = output
+                return httpx.Response(status, json={
+                    "request_id": request_id,
+                    "error": {"code": code, "message": "private picture response"},
+                })
             value = output
         return httpx.Response(
             200,
@@ -389,6 +403,21 @@ def test_malformed_admin_output_fails_closed_without_private_echo(
     assert len(state["calls"]) == 1
 
 
+def _assert_bounded_list_recovery(state, request_id):
+    expected = (
+        LIST_PICTURE_HISTORY.capability.name,
+        {"start_date": None, "end_date": None, "limit": 30},
+        request_id,
+    )
+    assert state["calls"] == [expected, expected]
+    phases = ("connect", "read", "write", "pool")
+    timeout = state["timeout_seconds"]
+    assert state["timeouts"] == [
+        dict.fromkeys(phases, timeout),
+        dict.fromkeys(phases, min(2.0, timeout)),
+    ]
+
+
 def test_admin_transport_failure_is_explicit_and_never_uses_database(boundary):
     browser, state = boundary
     state["outputs"]["picture-history.list"] = httpx.ReadTimeout(
@@ -399,7 +428,32 @@ def test_admin_transport_failure_is_explicit_and_never_uses_database(boundary):
     assert response.json()["detail"]["error_code"] == "ADMIN_TIMEOUT"
     assert response.json()["detail"]["outcome_unknown"] is False
     assert "private picture response" not in response.text
+    _assert_bounded_list_recovery(state, response.json()["detail"]["request_id"])
+
+
+def test_transient_list_timeout_recovers_the_original_read(boundary):
+    browser, state = boundary
+    state["timeout_once"] = True
+    response = browser.get("/api/pictures", headers=HEADERS)
+    assert response.status_code == 200
+    assert [picture["base64"] for picture in response.json()["pictures"]] == [
+        "thumbnail-original", "full-image-fallback",
+    ]
+    _assert_bounded_list_recovery(state, state["calls"][0][2])
+
+
+def test_admin_http_timeout_response_is_not_retried(boundary):
+    browser, state = boundary
+    state["outputs"]["picture-history.list"] = (504, "ADMIN_TIMEOUT")
+    response = browser.get("/api/pictures", headers=HEADERS)
+    assert response.status_code == 504
     assert len(state["calls"]) == 1
+    assert response.json()["detail"] == {
+        "error_code": "ADMIN_TIMEOUT",
+        "request_id": state["calls"][0][2],
+        "outcome_unknown": False,
+    }
+    assert "private picture response" not in response.text
 
 
 def test_registry103_dtos_are_closed_strict_and_use_exact_hashes():

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Supply the shared read-only model catalog and wait for the original composer selection before drawing.
 // [Input] Production AIInputDock, SketchInputDialog, upload hook and toAttachment, with isolated HTTP/send boundary fixtures.
 // [Output] Local Chrome technical journeys for drawing, PNG/upload recovery, message DTOs and responsive accessibility.
 // [Pos] Provider-free sketch-input verification; no database or real-model acceptance.
@@ -11,6 +12,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { Buffer } from 'node:buffer';
 import { createServer, type ViteDevServer } from 'vite';
+import { composerModels } from './fixtures/chatComposerApi';
 
 test.use({ channel: 'chrome' });
 const CSRF = 's'.repeat(43);
@@ -79,6 +81,9 @@ async function startHarness(page: Page, options: { language?: string; workspace?
     const path = new URL(request.url()).pathname;
     // Vite also serves source modules under app/_dream/api; intercept only public HTTP API paths.
     if (!path.startsWith('/api/')) return route.continue();
+    if (path === '/api/gateway/models' && request.method() === 'GET') {
+      return route.fulfill({ json: { data: composerModels, defaultModelAlias: composerModels[0].modelAlias } });
+    }
     if (path === '/api/storage') return route.fulfill({ json: { type: 'unknown', supportsDirectUpload: false, isConfigured: true } });
     if (path === '/api/system-config') return route.fulfill({ json: { data: { im_full_access_enabled: false, workspace_enabled: options.workspace ?? false } } });
     if (path === '/api/claude-agent/skill-commands') return route.fulfill({ json: { commands: [] } });
@@ -138,6 +143,7 @@ async function startHarness(page: Page, options: { language?: string; workspace?
     if (!address || typeof address === 'string') throw new Error('Sketch fixture port unavailable');
     await page.goto(`http://127.0.0.1:${address.port}${HARNESS_PATH}`);
     await expect(page.getByRole('button', { name: 'Add attachment', exact: true }).or(page.getByRole('button', { name: '添加附件', exact: true }))).toBeVisible();
+    await expect(page.getByTestId('selected-model-name')).toHaveText(composerModels[0].displayName);
     return { state, server };
   } catch (error) {
     await server.close();

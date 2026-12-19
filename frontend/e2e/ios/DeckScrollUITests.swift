@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Dismiss the real idle clock when active before measuring the launcher and tabs.
 // [Sync] 2026-11-03: follow renamed Kastention UI labels; retain fixture identities and native journey.
 // [Sync] 2026-12-19: Check one localized launcher title across the app shell, its actions and the bottom tabs.
 // [Input] Explicit installed application bundle ID and existing authenticated home, preview or settings.
@@ -18,6 +19,12 @@ final class DeckScrollUITests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: bundleID)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        let saver = app.buttons["idle-screen-saver-close"]
+        if saver.exists {
+            XCTAssertTrue(saver.isHittable)
+            saver.tap()
+            XCTAssertTrue(saver.waitForNonExistence(timeout: 10))
+        }
         let elements = app.descendants(matching: .any)
         let tab = elements["main-tab-decks"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 10) && tab.isHittable)

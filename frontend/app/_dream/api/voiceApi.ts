@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Propagate failed catalog reads separately from valid empty results.
 // [Sync] 2026-12-18: preserve session read/delete HTTP status for Calendar access revocation.
 // [Sync] 2026-11-25: recover rejected Calendar title metadata when retrying a still-open draft.
 // [Sync] 2026-11-12: preserve pre-stream HTTP error codes and retryability for Writing and historical comment turns.
@@ -217,6 +218,7 @@ function getAuthHeaders(): HeadersInit {
  */
 export async function getDefaultVoices(): Promise<Record<string, Omit<VoiceConfig, 'name' | 'enabled'>>> {
   const response = await fetch(`${API_BASE}/api/default-voices`);
+  if (!response.ok) throw new Error('DEFAULT_VOICES_UNAVAILABLE');
   return await response.json() as Record<string, Omit<VoiceConfig, 'name' | 'enabled'>>;
 }
 
@@ -741,32 +743,27 @@ export async function ensureVoiceThread(voiceId: string, existingThreadId?: stri
  * This bridges the new deck system with the existing voice analysis system
  */
 export async function loadVoicesFromDecks(): Promise<Record<string, VoiceConfig>> {
-  try {
-    const decks = await listDecksWithVoices();
-    const voiceConfigs: Record<string, VoiceConfig> = {};
+  // An empty catalog clears the selection. A failed read must retain the current snapshot.
+  const decks = await listDecksWithVoices();
+  const voiceConfigs: Record<string, VoiceConfig> = {};
 
-    for (const deck of decks) {
-      if (!deck.enabled) continue;
-      for (const voice of deck.voices || []) {
-        if (!voice.enabled) continue;
-        voiceConfigs[voice.id] = {
-          name: voice.name,
-          systemPrompt: voice.system_prompt,
-          enabled: voice.enabled,
-          icon: voice.icon,
-          color: voice.color,
-          thread_id: voice.thread_id,
-          memory_workspace_config: voice.memory_workspace_config,
-        };
-      }
+  for (const deck of decks) {
+    if (!deck.enabled) continue;
+    for (const voice of deck.voices || []) {
+      if (!voice.enabled) continue;
+      voiceConfigs[voice.id] = {
+        name: voice.name,
+        systemPrompt: voice.system_prompt,
+        enabled: voice.enabled,
+        icon: voice.icon,
+        color: voice.color,
+        thread_id: voice.thread_id,
+        memory_workspace_config: voice.memory_workspace_config,
+      };
     }
-
-    return voiceConfigs;
-  } catch (err) {
-    console.error('Failed to load voices from decks:', err);
-    // Return empty object if loading fails - app can fall back to localStorage
-    return {};
   }
+
+  return voiceConfigs;
 }
 
 // ========== Friend System API ==========

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Rehydrate the accepted same-Deck Agent and expose read-only plan and todo snapshots for the launched Thread.
 // [Sync] 2026-12-18: keep Dream goal and uploaded file through local validation, then launch explicitly without the attachment.
 // [Sync] 2026-12-18: route the restored Web session through Bearer auth and preserve per-thread Agent boundaries.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
@@ -186,6 +187,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
   ]);
   const unexpectedApiRequests: string[] = [];
   let launchBody: Record<string, unknown> | null = null;
+  const storedThread = { ...historicalThread };
   let historicalChatTurnBody: Record<string, unknown> | null = null;
   let releaseDeepLinkRead: (() => void) | null = null;
   let createdThreadRequests = 0;
@@ -309,7 +311,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
       });
     }
     if (pathname === '/api/claude-agent/threads' && request.method() === 'GET') {
-      return route.fulfill({ json: { threads: [historicalThread] } });
+      return route.fulfill({ json: { threads: [storedThread] } });
     }
     if (pathname === '/api/story-workspace/dream-runs' && request.method() === 'GET') return route.fulfill({ json: { runs } });
     if (pathname === '/api/story-workspace/dream-runs/start' && request.method() === 'POST') {
@@ -407,7 +409,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
       const unchanged = url.searchParams.get('known_latest_message_id') === 'history-assistant-message-e2e';
       return route.fulfill({
         json: {
-          thread: historicalThread,
+          thread: storedThread,
           messages: unchanged ? [] : historicalMessages,
           next_cursor: null,
           has_more: false,
@@ -452,7 +454,8 @@ test('Dream active Deck context → workbench → Chat active tab → production
         },
       });
     }
-    if (pathname === `/api/claude-agent/threads/${HISTORICAL_THREAD_ID}/plan`) {
+    if (request.method() === 'GET' && (pathname === `/api/claude-agent/threads/${HISTORICAL_THREAD_ID}/plan`
+        || pathname === '/api/claude-agent/threads/thread-dream-e2e/plan')) {
       return route.fulfill({
         json: {
           exists: false,
@@ -464,7 +467,8 @@ test('Dream active Deck context → workbench → Chat active tab → production
         },
       });
     }
-    if (pathname === `/api/claude-agent/threads/${HISTORICAL_THREAD_ID}/todos`) {
+    if (request.method() === 'GET' && (pathname === `/api/claude-agent/threads/${HISTORICAL_THREAD_ID}/todos`
+        || pathname === '/api/claude-agent/threads/thread-dream-e2e/todos')) {
       return route.fulfill({
         json: {
           exists: false,
@@ -510,6 +514,12 @@ test('Dream active Deck context → workbench → Chat active tab → production
     }
     if (pathname === '/api/claude-agent' && request.method() === 'POST') {
       historicalChatTurnBody = request.postDataJSON() as Record<string, unknown>;
+      const { id, deckId, voiceId } = historicalChatTurnBody;
+      if (id !== storedThread.id || deckId !== storedThread.deck_id ||
+          typeof voiceId !== 'string' || !dreamDeck.voices.some(voice => voice.id === voiceId)) {
+        return route.fulfill({ status: 409, json: { detail: 'Unexpected historical Agent selection' } });
+      }
+      storedThread.voice_id = voiceId;
       return route.fulfill({
         contentType: 'text/event-stream',
         body: 'event: finish\ndata: {"finishReason":"stop"}\n\n',

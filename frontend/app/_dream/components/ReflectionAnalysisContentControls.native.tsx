@@ -2,10 +2,12 @@
 // [Output] Native analysis-content controls preserving ready/stale rules, scope and Agent selection.
 // [Pos] Concrete native presentation; opening only reads existing resource/catalog APIs.
 // [Sync] 2026-10-29: reuse the Web state, original Deck selector and local HTTP; no sync or model launch.
+// [Sync] 2026-12-19: dismiss the standalone source sheet locally while keeping the inline chooser in its parent.
 import {useEffect,useRef,useState} from 'react';
 import {Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,Switch,Text,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import useInkColors from '../../../src/components/useInkColors.native';
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {clientFetch} from '../../../src/platform/transport';
 import type {ReflectionAnalysisContentOptions,ReflectionsApi} from '../api/reflectionsApi';
 import {listDecksWithVoices} from '../api/deckReadApi';
@@ -29,9 +31,12 @@ export default function ReflectionAnalysisContentControls({value,onChange,authen
     {authenticated?<Pressable accessibilityRole="button" disabled={state.loading||state.deckLoading} onPress={()=>state.setRevision(current=>current+1)} style={s.button}><Text style={{color:c['color-action-primary']}}>{zh?'重新加载':'Reload'}</Text></Pressable>:null}
   </View>;
   if(inline)return body;
+  const close=()=>setOpen(false);
   return <View><Pressable accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setOpen(true)} style={[s.button,{borderColor:c['color-border-paper'],borderWidth:StyleSheet.hairlineWidth,borderRadius:24}]}><Text style={{color:c['color-text-body']}}>{zh?'分析内容':'Analysis content'} ▾</Text></Pressable>
-    <Modal visible={active&&open} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>setOpen(false)}>
-      <SafeAreaView style={{flex:1,backgroundColor:c['color-bg-app']}}><View style={[s.row,{padding:16,justifyContent:'space-between'}]}><Text accessibilityRole="header" style={{fontSize:20,color:c['color-text-primary']}}>{zh?'分析内容':'Analysis content'}</Text><Pressable accessibilityRole="button" onPress={()=>setOpen(false)} style={s.button}><Text style={{color:c['color-text-primary']}}>{zh?'关闭':'Close'}</Text></Pressable></View><ScrollView contentContainerStyle={s.body}>{body}</ScrollView></SafeAreaView>
+    <Modal visible={active&&open} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+      <NativeBackView android={false} route={active&&open?'reflection-analysis-content':null} onBack={close}>
+        <SafeAreaView style={{flex:1,backgroundColor:c['color-bg-app']}}><View style={[s.row,{padding:16,justifyContent:'space-between'}]}><Text accessibilityRole="header" style={{fontSize:20,color:c['color-text-primary']}}>{zh?'分析内容':'Analysis content'}</Text><Pressable accessibilityRole="button" onPress={close} style={s.button}><Text style={{color:c['color-text-primary']}}>{zh?'关闭':'Close'}</Text></Pressable></View><ScrollView contentContainerStyle={s.body}>{body}</ScrollView></SafeAreaView>
+      </NativeBackView>
     </Modal>
   </View>;
 }

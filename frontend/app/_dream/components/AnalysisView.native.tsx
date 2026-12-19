@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: anchor manual report returns to the original preview and reading offset.
 // [Sync] 2026-12-19: Delegate native back to the report or open sheet before More, protecting unsaved configuration.
 // [Input] Original Reflections API/recovery storage, authenticated state, timezone and native navigation callbacks.
 // [Output] Native Reflections dashboard, saved-report reading, same-day rerun choice and original section configuration.
@@ -6,13 +7,13 @@
 // [Sync] 2026-11-02: label pending recovery explicitly and render task errors once in the existing alert.
 // [Sync] 2026-11-26: expose the original task's stop action during analysis and recovery.
 import NativeBackView from '../../../src/components/NativeBackView.native';
-import {useEffect,type ReactNode} from 'react';
+import {useEffect,useRef,type ReactNode} from 'react';
 import {KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import useInkColors from '../../../src/components/useInkColors.native';
 import type {ReflectionsApi,ReflectionsStorage,ReflectionSectionKey} from '../api/reflectionsApi';
 import type {StoryWorkspaceAnalysisSection} from '../router/storyWorkspacePath';
-import {ANALYSIS_HISTORY_PREVIEW_LIMIT,localDateKey} from './reflectionHistory';
+import {ANALYSIS_HISTORY_PREVIEW_LIMIT,localDateKey,type AnalysisReport} from './reflectionHistory';
 import {PROMPT_FILE_ORDER,PROMPT_FILE_LABELS} from './reflectionConfigPresentation';
 import {getDateLocale} from '../i18n';
 import useReflections from '../hooks/useReflections';
@@ -29,6 +30,20 @@ export function ReflectionTaskError({errors}:{errors:Record<ReflectionSectionKey
 export default function AnalysisView({timezone,authenticated,api,storage,onBack,onTimeline,transport,initialSection,onSectionConsumed,active=true}:Props) {
   const {t,i18n}=useTranslation(),c=useInkColors(),zh=i18n.language.startsWith('zh'),dateLocale=getDateLocale(i18n.language);
   const r=useReflections({timezone,authenticated,api,storage,readRequestedSection:()=>initialSection??null,consumeRequestedSection:()=>onSectionConsumed?.()});
+  const dashboard=useRef<ScrollView>(null);
+  const scrollY=useRef(0);
+  const historyOrigin=useRef<{id:AnalysisReport['id'];y:number}|null>(null);
+  useEffect(()=>{
+    if(r.viewMode==='blog')scrollY.current=0;
+    if(r.requestedBlogSection||historyOrigin.current?.id!==r.selectedReport?.id)historyOrigin.current=null;
+  },[r.viewMode,r.selectedReport,r.requestedBlogSection]);
+  const restoreHistory=()=>{
+    const origin=historyOrigin.current;
+    if(!origin||!dashboard.current)return;
+    historyOrigin.current=null;
+    if(r.selectedReport?.id!==origin.id||!r.savedReports.slice(0,ANALYSIS_HISTORY_PREVIEW_LIMIT).some(report=>report.id===origin.id))return;
+    dashboard.current.scrollTo({y:origin.y,animated:false});
+  };
   useEffect(()=>{if(!active){r.setConfigModal(previous=>({...previous,open:false}));r.setReanalysisDialog(previous=>({...previous,open:false}));}},[active]);
   const text={color:c['color-text-primary']},muted={color:c['color-text-muted']},error={color:c['color-state-error']};
   const reportStats=(stats:{days:number;entries:number;words:number})=>`${t('analysis.statsLabels.daysCount',{count:stats.days||0})} · ${t('analysis.statsLabels.entriesCount',{count:stats.entries||0})} · ${t('analysis.statsLabels.wordsCount',{value:(stats.words||0).toLocaleString()})}`;
@@ -44,13 +59,17 @@ export default function AnalysisView({timezone,authenticated,api,storage,onBack,
   const requestConfigBack=()=>{if(!protectConfig)closeConfig();};
   return <NativeBackView route={active&&!r.reanalysisDialog.open&&!r.configModal.open?'reflections':null} onBack={onBack} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
     <View style={s.header}><Action onPress={onBack}>{zh?'返回更多':'Back to More'}</Action></View>
-    <ScrollView style={s.fill} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={dashboard} style={s.fill} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
+      onScroll={event=>{scrollY.current=event.nativeEvent.contentOffset.y;}} scrollEventThrottle={16} onContentSizeChange={restoreHistory}>
       <View style={s.title}><Text accessibilityRole="header" style={[s.heading,text,{fontSize:30}]}>{t('analysis.title')}</Text><View style={{width:80,height:1,backgroundColor:c['color-text-muted']}}/><Text style={[s.body,muted,{textAlign:'center'}]}>{t('analysis.subtitle')}</Text></View>
       <View style={s.stats}>{[[t('analysis.stats.days'),r.stats.totalDays],[t('analysis.stats.entries'),r.stats.totalEntries],[t('analysis.stats.words'),r.stats.totalWords.toLocaleString()]].map(([label,value])=><View key={label} style={s.stat}><Text style={[s.heading,text,{fontSize:25}]}>{value}</Text><Text style={muted}>{label}</Text></View>)}</View>
       {r.savedReports.length>0||r.historyError?<View style={s.group}>
         <Pressable accessibilityRole="button" onPress={onTimeline} style={[s.button,{borderWidth:0,paddingHorizontal:0}]}><Text accessibilityRole="header" style={[s.heading,text]}>{t('analysis.pastReflections')} →</Text></Pressable>
         {r.historyError?<View accessibilityRole="alert"><Text style={error}>{t('analysis.history.failed')}</Text><Action onPress={()=>void r.reloadSavedReports()}>{t('analysis.history.retry')}</Action></View>:null}
-        {r.savedReports.slice(0,ANALYSIS_HISTORY_PREVIEW_LIMIT).map((report,index)=><Pressable key={String(report.id)} accessibilityRole="button" accessibilityLabel={t('analysis.history.open',{date:new Date(report.timestamp).toLocaleString(dateLocale,{timeZone:timezone})})} onPress={()=>r.openReflectionBlogReport(report)} style={[s.report,{borderColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
+        {r.savedReports.slice(0,ANALYSIS_HISTORY_PREVIEW_LIMIT).map((report,index)=><Pressable key={String(report.id)} accessibilityRole="button" accessibilityLabel={t('analysis.history.open',{date:new Date(report.timestamp).toLocaleString(dateLocale,{timeZone:timezone})})} onPress={()=>{
+          historyOrigin.current={id:report.id,y:scrollY.current};
+          r.openReflectionBlogReport(report);
+        }} style={[s.report,{borderColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
           <View style={s.row}><Text style={[muted,{flex:1}]}>{new Date(report.timestamp).toLocaleDateString(dateLocale,{month:'short',day:'numeric',year:'numeric',timeZone:timezone})}</Text>{index===0?<Text style={{color:c['color-state-success']}}>{t('analysis.report.latest')}</Text>:null}</View>
           <Text style={muted}>{reportStats(report.stats)}</Text><View style={s.row}>{(['echoes','traits','patterns'] as const).filter(section=>report[section].length>0).map(section=><Text key={section} style={[s.badge,{color:c['color-text-body'],backgroundColor:c['color-bg-hover']}]}>{t(`analysis.reportCounts.${section}`,{count:report[section].length})}</Text>)}</View>
         </Pressable>)}

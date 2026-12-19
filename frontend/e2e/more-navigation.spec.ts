@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Check every scaled label, hit target and neighboring column against the narrow rail bounds.
 // [Sync] 2026-12-18: Exercise desktop collapse across the narrow breakpoint and a sidebar remount after Writing.
 // [Sync] 2026-12-18: Check that the narrow More card and desktop sidebar retain the route and draft on device write failure.
 // [Sync] 2026-11-13: verify five menu peers and Settings selection for the preserved resource deep link.
@@ -45,6 +46,29 @@ test.afterEach(async({page})=>{expect(errors.get(page)).toEqual([]);});
 const nav=(page:Page)=>page.getByRole('navigation',{name:'Story Workspace 导航',exact:true});
 const more=(page:Page)=>nav(page).getByRole('button',{name:'更多',exact:true});
 async function open(page:Page,width=390,lang='zh'){await page.setViewportSize({width,height:844});await page.goto(base+'?lang='+lang);await expect(page.getByRole('textbox',{name:'Existing unsent input',exact:true})).toHaveValue('Keep the current unsent input');}
+for (const lang of ['en','zh']) test('bottom labels stay within all four columns at 200% in '+lang, async({page},info)=>{
+ await open(page,320,lang);
+ await page.setViewportSize({width:320,height:460});
+ await page.evaluate(async()=>{document.documentElement.style.fontSize='200%';await document.fonts.ready;});
+ const labels=page.locator('.story-workspace-sidebar__nav > button:visible .story-workspace-sidebar__label');
+ await expect(labels).toHaveCount(4);
+ const bounds=await labels.evaluateAll(items=>items.map(item=>{
+   const parent=item.closest('button')!.getBoundingClientRect(),label=item.getBoundingClientRect();
+   return {x:label.x,right:label.right,top:label.y,bottom:label.bottom,overflow:item.scrollWidth-item.clientWidth,vertical:item.scrollHeight-item.clientHeight,box:parent.toJSON()};
+ }));
+ for (const [i,l] of bounds.entries()) {
+   expect(l.box.width).toBeGreaterThanOrEqual(44);
+   expect(l.box.height).toBeGreaterThanOrEqual(44);
+   expect(l.x).toBeGreaterThanOrEqual(l.box.x);
+   expect(l.right).toBeLessThanOrEqual(l.box.right);
+   expect(l.top).toBeGreaterThanOrEqual(l.box.y);
+   expect(l.bottom).toBeLessThanOrEqual(Math.min(460,l.box.bottom));
+   expect(l.overflow).toBeLessThanOrEqual(1);
+   expect(l.vertical).toBeLessThanOrEqual(1);
+   if(i)expect(l.x).toBeGreaterThanOrEqual(bounds[i-1].right);
+ }
+ await page.screenshot({path:info.outputPath('bottom-navigation-'+lang+'.png')});
+});
 for (const width of [390,1280]) test('Web local theme failure stays at its trigger at '+width+'px',async({page})=>{
  await page.emulateMedia({colorScheme:'light'});
  await open(page,width);

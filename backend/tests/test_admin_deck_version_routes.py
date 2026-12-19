@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: distinguish transient capability recovery from a failed refresh and subsequent authenticated reload.
 # [Sync] 2026-09-17: verify confidential service OAuth and separate delegated-user Bearer transport.
 # [Sync] 2026-09-17: verify explicit capability refresh failure invalidates the snapshot and the next authenticated request recovers.
 # [Input] Actual public Deck version routes, Admin authentication/DTO transport and static synthetic outputs.
@@ -61,18 +62,20 @@ def boundary(monkeypatch):
     }
     schemas = [item.model_dump() for item in DECK_VERSION_SCHEMA_REQUIREMENTS]
     advertised = [item.capability.model_dump() for item in DECK_VERSION_OPERATIONS]
-    refresh = {"fail_next": False}
+    refresh = {"fail_next": False, "fail_id": None, "attempts": [], "principals": []}
     def handler(request):
         request_id = request.headers["x-request-id"]
         UUID(request_id)
         if request.url.path.endswith("/capabilities"):
-            if refresh["fail_next"]:
+            refresh["attempts"].append((request_id, dict(request.extensions["timeout"])))
+            if refresh["fail_next"] or request_id == refresh["fail_id"]:
                 refresh["fail_next"] = False
-                raise httpx.ConnectError("synthetic private connect error")
+                raise httpx.ConnectError("synthetic private connect error", request=request)
             value = {"version": "1", "auth": {"issuer": config.issuer, "jwks_uri": config.jwks_uri, "resource": config.resource,
                 "algorithm": "ES256", "clients": {"browser": "dream-browser", "device": "dream-device"},
                 "scopes": ["dream:read", "dream:write"], "delegations": []}, "schema_capabilities": schemas, "operations": advertised}
         elif request.url.path.endswith("/principal"):
+            refresh["principals"].append(request_id)
             value = {"subject": "opaque-ba-subject", "canonical_user_id": "42", "client_id": "dream-browser",
                 "scopes": ["dream:read"] if request.headers["authorization"] == "Bearer read-token" else ["dream:read", "dream:write"], "status": "active"}
         else:
@@ -229,14 +232,41 @@ def test_raw_snapshot_closed_shape_validation_does_not_rewrite(damage):
         DeckVersionDetailDTO.model_validate({**summary(), "deck_id": "deck-1", "snapshot_json": raw})
 
 
+def test_transient_capability_disconnect_recovers_before_one_domain_read(monkeypatch):
+    client, calls, _, _, _, refresh = boundary(monkeypatch)
+    refresh["fail_next"] = True
+    with client:
+        assert client.get("/api/decks/deck-1/version-state", headers=HEADERS).json() == state()
+        assert client.app.state.admin_request_auth.client.capabilities_ready
+    (first_id, initial), (retry_id, retry) = refresh["attempts"]
+    assert first_id == retry_id
+    assert refresh["principals"] == [first_id]
+    assert retry == {key: min(2.0, initial[key]) for key in ("connect", "read", "write", "pool")}
+    assert len(calls) == 1 and calls[0][:2] == ("deck-content.state", {"deck_id": "deck-1"})
+
+
 def test_capability_refresh_failure_can_recover_on_next_authenticated_request(monkeypatch):
     client, calls, _, _, _, refresh = boundary(monkeypatch)
+    failed_id = str(UUID(int=0))
     with client:
+        admin = client.app.state.admin_request_auth.client
         assert client.get("/api/decks/deck-1/version-state", headers=HEADERS).status_code == 200
-        refresh["fail_next"] = True
-        with pytest.raises(AdminDataError):
-            client.app.state.admin_request_auth.client.capabilities(str(UUID(int=0)))
+        assert admin.capabilities_ready
+        refresh["fail_id"] = failed_id
+        with pytest.raises(AdminDataError) as error:
+            admin.capabilities(failed_id)
+        assert error.value.code == "ADMIN_UNAVAILABLE" and error.value.status_code == 503
+        assert error.value.request_id == failed_id and error.value.outcome_unknown is False
+        assert "synthetic private" not in str(error.value)
+        assert not admin.capabilities_ready
+        assert len(calls) == 1
         assert client.get("/api/decks/deck-1/version-state", headers=HEADERS).status_code == 200
+        assert admin.capabilities_ready
+    first_id, recovered_id = refresh["principals"]
+    assert len({first_id, failed_id, recovered_id}) == 3
+    assert [request_id for request_id, _ in refresh["attempts"]] == [
+        first_id, failed_id, failed_id, recovered_id,
+    ]
     assert len(calls) == 2
 
 

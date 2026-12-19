@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Prebundle the App projection once and bind the native artwork and optional view imports to the shared Web boundaries.
 // [Input] Actual App deletion callback, native history/session/activity hooks and explicit HTTP/Alert/visual-leaf fixtures.
 // [Output] Confirmation, cancellation, single DELETE, failure retry, selection race, account retirement and browser-reopen assertions.
 // [Pos] APP-01 provider-free technical journey; acceptance execution is coordinated by the parent task.
@@ -14,13 +15,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 test.use({channel:'chrome'});
-const native=`
-export * from 'react-native-web';
-export const NativeModules={InkRuntime:{}};
-export const Settings={get(){return undefined;},set(){}};
-export const AppState={currentState:'active',addEventListener(){return {remove(){}};}};
-export const BackHandler={addEventListener(){return {remove(){}};}};
-export const Alert={alert(title,message,buttons,options){
+const installAlert=`
+import {Alert} from 'react-native';
+Alert.alert=(title,message,buttons,options)=>{
  const f=window.__appDeleteFixture,panel=document.createElement('div');
  panel.setAttribute('role','alertdialog');panel.setAttribute('aria-label',title);
  Object.assign(panel.style,{position:'fixed',inset:'16px',maxHeight:'80vh',overflow:'auto',zIndex:10000,background:'white',padding:'16px',border:'1px solid black'});
@@ -30,13 +27,14 @@ export const Alert={alert(title,message,buttons,options){
  document.addEventListener('keydown',key);
  buttons.forEach(button=>{const element=document.createElement('button');element.textContent=button.text;element.onclick=()=>{close();button.onPress?.();};panel.append(element);});
  f.alerts.push({title,message,buttons,options});document.body.append(panel);
-}};`;
+};`;
 const empty=`export default function Leaf(){return null;}`;
 const stubs:Record<string,string>={
   transport:`export const clientFetch=(...args)=>window.fetch(...args);export const openResponse=()=>{throw Error('UNEXPECTED_FIXTURE_STREAM');};`,
   runtime:`export const BackendRuntimeManager={ensureStarted:async()=>({localWebOrigin:'http://fixture.invalid'}),recordError(){}};`,
   frame:`import React from 'react';import {View} from 'react-native';export default function Frame({children}){return <View style={{flex:1}}>{children}</View>;}`,
-  gate:`import React,{useState} from 'react';export default function Gate({children}){const [id,setId]=useState('910000001');window.__appDeleteFixture.switchAccount=()=>setId('910000002');return <><div data-testid="fixture-account">{id}</div>{children(async()=>{},async()=>{window.__appDeleteFixture.sessionRefreshes++;},{id})}</>;}`,
+  gate:`${installAlert}
+import React,{useState} from 'react';export default function Gate({children}){const [id,setId]=useState('910000001');window.__appDeleteFixture.switchAccount=()=>setId('910000002');return <><div data-testid="fixture-account">{id}</div>{children(async()=>{},async()=>{window.__appDeleteFixture.sessionRefreshes++;},{id})}</>;}`,
   colors:`import {inkColors} from '/src/components/inkColors.ts';export default function colors(){return inkColors('light',false);}`,
   files:`export const createWorkspaceResources=()=>({});export const createMessageFileResources=()=>({});`,
   upload:`export const releaseNativeFiles=()=>{};`,
@@ -56,10 +54,16 @@ test.beforeAll(async()=>{
   const root=fileURLToPath(new URL('../',import.meta.url));
   cacheRoot=await mkdtemp(join(tmpdir(),'ink-app-01-delete-'));
   const port=await new Promise<number>((resolve,reject)=>{const probe=netServer();probe.once('error',reject);probe.listen(0,'127.0.0.1',()=>{const value=probe.address();if(!value||typeof value==='string')return reject(Error('PORT'));probe.close(error=>error?reject(error):resolve(value.port));});});
-  server=await createServer({root,configFile:false,logLevel:'silent',cacheDir:join(cacheRoot,'vite'),server:{host:'127.0.0.1',port,strictPort:true},plugins:[{
+  server=await createServer({root,configFile:false,logLevel:'silent',cacheDir:join(cacheRoot,'vite'),define:{global:'globalThis'},
+    optimizeDeps:{noDiscovery:true,include:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg/lib/module/elements.web.js','ai','zod','react-i18next','i18next']},
+    resolve:{alias:[
+      {find:/^react-native$/,replacement:root+'e2e/native/session-platform-web-boundary.ts'},
+      {find:/^react-native-svg$/,replacement:root+'e2e/native/svg-web-boundary.tsx'},
+    ]},
+    server:{host:'127.0.0.1',port,strictPort:true},plugins:[{
     name:'app-01-delete-fixture',enforce:'pre',
     resolveId(id,importer){
-      if(id==='react-native')return '\0app-delete-native';
+      if(id==='./Icons'&&importer?.endsWith('.native.tsx'))return root+'app/_dream/components/chat/Icons.native.tsx';
       if(/\/platform\/transport(?:\.native)?$/.test(id))return '\0app-delete-transport';
       if(id.endsWith('/runtime/BackendRuntimeManager'))return '\0app-delete-runtime';
       if(id.endsWith('/useInkColors.native'))return '\0app-delete-colors';
@@ -74,7 +78,6 @@ test.beforeAll(async()=>{
     },
     async load(id){
       const key=id.replace('\0app-delete-','');
-      if(id==='\0app-delete-native')return transformWithEsbuild(native,'app-delete-native.tsx',{loader:'tsx',jsx:'automatic'});
       if(!id.startsWith('\0app-delete-'))return;
       const code=key==='external'?'export const openExternalLink=async()=>{};':key==='deck'?'export const getDeck=async()=>{throw Error("UNEXPECTED_FIXTURE_DECK");};':stubs[key]||empty;
       return transformWithEsbuild(code,'app-delete-'+key+'.tsx',{loader:'tsx',jsx:'automatic'});

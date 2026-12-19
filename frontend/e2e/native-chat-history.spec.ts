@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Reject an obsolete first page after deleting from a two-page history.
 // [Input] Production native history coordinator/Chat page, original API contracts and synthetic HTTP/AppState boundaries.
 // [Output] Technical pagination, stale-read/deletion/search/lifecycle, re-enabled refresh and composer-instance evidence.
 // [Pos] Explicit isolated browser harness; RNW renders the actual native layout, no account/backend/model execution.
@@ -57,6 +58,26 @@ test('a failed next page preserves rows and retries the same offset',async({page
   await page.getByRole('button',{name:'Fail more',exact:true}).click();await page.getByRole('button',{name:'Load more history',exact:true}).click();await expect.poll(async()=>(await snapshot(page)).moreError).toBe(true);expect((await snapshot(page)).threads).toHaveLength(20);
   await page.getByRole('button',{name:'Restore more',exact:true}).click();await page.getByRole('button',{name:'Load more history',exact:true}).click();await expect.poll(async()=>(await snapshot(page)).threads.length).toBe(40);
   expect((await calls(page)).filter((call:any)=>call.path.includes('offset=20'))).toHaveLength(2);
+});
+test('a delayed refresh cannot truncate two loaded pages after a confirmed deletion',async({page})=>{
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  await button('Load more history').click();
+  await expect.poll(async()=>(await snapshot(page)).threads.length).toBe(40);
+  await button('Hold list').click();
+  await button('Reload history').click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__historyFixture.held.length)).toBe(1);
+  await button('Delete first row').click();
+  await expect.poll(async()=>(await snapshot(page)).threads.length).toBe(39);
+  expect(await page.evaluate(()=>(window as any).__historyFixture.held[0].signal.aborted)).toBe(true);
+  await release(page);
+  await expect.poll(async()=>(await snapshot(page)).loading).toBe(false);
+  expect((await snapshot(page)).threads.at(-1)).toBe('fixture-39');
+  await page.evaluate(()=>{(window as any).__historyFixture.holdList=false;});
+  await button('Load more history').click();
+  await expect.poll(async()=>(await snapshot(page)).threads.length).toBe(44);
+  expect((await calls(page)).at(-1).path).toContain('offset=39');
+  expect((await snapshot(page)).threads).toEqual(Array.from({length:44},(_,i)=>'fixture-'+(i+1)));
+  expect((await calls(page)).filter((call:any)=>call.method==='DELETE')).toHaveLength(1);
 });
 test('deleted rows cannot return through an already pending refresh and pagination adjusts consumed offset',async({page})=>{
   await page.getByRole('button',{name:'Hold list',exact:true}).click();await page.getByRole('button',{name:'Reload history',exact:true}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__historyFixture.held.length)).toBe(1);

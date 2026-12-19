@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Exercise a shared home and Settings catalog retry without losing the first draft receipt.
+// [Sync] 2026-12-19: Exercise read-only draft recovery, missing receipts, late navigation and successful empty catalogs.
 // [Sync] 2026-12-19: Cover direct creation and catalog recovery from the native title row, and Work entry and return from Installed.
 // [Sync] 2026-12-18: Check the published launch row and dirty-draft removal separately from management edit controls.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
@@ -10,7 +12,8 @@ import {createServer,transformWithEsbuild} from 'vite';
 import {fileURLToPath} from 'node:url';
 
 const entry=String.raw`
-import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Alert} from 'react-native';
+import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Alert,NativeModules} from 'react-native';
+import useNativeChatSetup from '/app/_dream/components/chat/useNativeChatSetup.native.ts';
 import DeckManager from '/app/_dream/components/DeckManager.native.tsx';
 import {listDecksWithVoices} from '/app/_dream/api/deckReadApi.ts';
 import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';import i18n from '/app/_dream/i18n.ts';
@@ -29,19 +32,21 @@ const dirty=id=>{const row=f.decks.find(deck=>deck.id===id);row.draft_revision++
 async function transport(input,init={}){
  const url=new URL(String(input),'http://fixture.invalid'),method=init.method||'GET',path=url.pathname,body=init.body?JSON.parse(init.body):undefined;
  f.calls.push({path:url.pathname+url.search,method,body,headers:Object.fromEntries(new Headers(init.headers))});
+ if(path==='/api/system-config'&&method==='GET')return Response.json({});
  if(path==='/api/decks/catalog'&&method==='GET'){
    if(f.holdCatalogFailure){
      f.holdCatalogFailure=false;
      await new Promise(resolve=>f.held.push(resolve));
      return Response.json({detail:'Catalog temporarily unavailable.'},{status:503});
    }
-   return Response.json({decks:structuredClone(f.decks)});
+   if(f.holdCatalogSuccess){f.holdCatalogSuccess=false;await new Promise(resolve=>f.held.push(resolve));}
+   return Response.json({decks:structuredClone(f.hideCreated?f.decks.filter(row=>!row.id.startsWith('created-')):f.decks)});
  }
  if(path==='/api/decks'&&method==='POST'&&f.failNextCreate){
    f.failNextCreate=false;
    return Response.json({detail:'Creation was rejected.'},{status:422});
  }
- if(path==='/api/decks'&&method==='POST'){const id='created-'+(++f.created);f.decks.push(deck(id,body.name,{...body,voices:[],deck_version:undefined,deck_version_dirty:true,deck_version_status:'unpublished'}));return Response.json({deck_id:id});}
+ if(path==='/api/decks'&&method==='POST'){const id='created-'+(++f.created);f.decks.push(deck(id,body.name,{...body,voices:[],deck_version:undefined,deck_version_dirty:true,deck_version_status:'unpublished'}));return Response.json(f.noCreatedId?{}:{deck_id:id});}
  if(path==='/api/voices'&&method==='POST'){const row=f.decks.find(deck=>deck.id===body.deck_id),record={...voice(row.id,'new-'+row.voices.length),...body};row.voices.push(record);dirty(row.id);return Response.json({voice_id:record.id});}
  const vm=/^\/api\/voices\/([^/]+)$/.exec(path);
  if(vm){const row=f.decks.find(deck=>deck.voices.some(voice=>voice.id===vm[1]));if(method==='PUT')Object.assign(row.voices.find(voice=>voice.id===vm[1]),body);else if(method==='DELETE')row.voices=row.voices.filter(voice=>voice.id!==vm[1]);else throw Error('UNEXPECTED_VOICE_HTTP');dirty(row.id);return new Response(null,{status:204});}
@@ -63,15 +68,27 @@ async function transport(input,init={}){
  if(path.startsWith('/api/claude-agent/threads/')&&method==='DELETE'){f.threads=f.threads.filter(row=>row.id!==path.split('/').pop());return new Response(null,{status:204});}
  throw Error('UNEXPECTED_FIXTURE_HTTP '+method+' '+path);
 }
-function Fixture(){const [decks,setDecks]=useState(structuredClone(f.decks));const refresh=async()=>{const next=await listDecksWithVoices(transport);setDecks(next);return next;};return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><DeckManager decks={decks} active loading={false} onRefresh={refresh} transport={transport} onSessionExpired={()=>f.expirations++} onTryDeck={(deck,voice,input)=>f.trials.push({deckId:deck.id,voiceId:voice.id,input})}/></div>;}
-createRoot(document.getElementById('root')).render(<Fixture/>);
+function Fixture(){const [active,setActive]=useState(true);f.setActive=setActive;const [decks,setDecks]=useState(structuredClone(f.decks));const refresh=async()=>{const next=await listDecksWithVoices(transport);setDecks(next);return next;};return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><DeckManager decks={decks} active={active} loading={false} onRefresh={refresh} transport={transport} onSessionExpired={()=>f.expirations++} onTryDeck={(deck,voice,input)=>f.trials.push({deckId:deck.id,voiceId:voice.id,input})}/></div>;}
+function SharedCatalog(){
+ const setup=useNativeChatSetup({transport});
+ const [work,setWork]=useState(false);
+ const props={decks:setup.decks,loading:setup.loading,error:setup.catalogError,onRefresh:setup.refreshDecks,transport,onTryDeck:()=>{}};
+ return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}>
+   <button onClick={()=>setWork(value=>!value)}>Toggle Settings</button>
+   <div style={{display:work?'none':'flex',flex:1,minHeight:0}}><DeckManager {...props} active={!work}/></div>
+   <div style={{display:work?'flex':'none',flex:1,minHeight:0}}><DeckManager {...props} active={work} managementOnly/></div>
+ </div>;
+}
+const shared=new URLSearchParams(location.search).has('shared');
+if(shared)NativeModules.InkRuntime={ensureStarted:async()=>({state:'ready',localWebOrigin:location.origin})};
+createRoot(document.getElementById('root')).render(shared?<SharedCatalog/>:<Fixture/>);
 `;
 let server:Awaited<ReturnType<typeof createServer>>,base:string;
 const diagnostics=new WeakMap<Page,string[]>();
 test.beforeAll(async()=>{
   const root=fileURLToPath(new URL('../',import.meta.url));
   server=await createServer({root,configFile:false,logLevel:'silent',cacheDir:'/tmp/ink-ios-deck-management-20261029/vite',
-    optimizeDeps:{noDiscovery:true,include:['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg','react-native-svg/lib/module/elements.web.js','i18next','react-i18next']},
+    optimizeDeps:{noDiscovery:true,include:['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg','react-native-svg/lib/module/elements.web.js','i18next','react-i18next','zod']},
     resolve:{alias:[{find:/^react-native$/,replacement:root+'e2e/native/platform-web-boundary.ts'},{find:/^react-native-svg$/,replacement:root+'e2e/native/svg-web-boundary.tsx'}]},
     server:{host:'127.0.0.1',port:0,strictPort:true},plugins:[{name:'native-deck-manager-fixture',enforce:'pre',resolveId(id){if(id==='/native-deck-manager-entry.tsx')return '\0native-deck-manager-entry';},
       async load(id){if(id==='\0native-deck-manager-entry')return transformWithEsbuild(entry,'native-deck-manager-entry.tsx',{loader:'tsx',jsx:'automatic',target:'esnext'});},
@@ -265,4 +282,118 @@ test('native preview remains on the selected Deck after an edit makes it a dirty
   await expect(launch).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Open Published Notes',exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Edit Published Notes',exact:true})).toHaveCount(0);
+});
+
+async function releaseCatalog(page:Page){
+  await expect.poll(()=>page.evaluate(()=>(window as any).__nativeDeckFixture.held.length)).toBe(1);
+  await page.evaluate(()=>(window as any).__nativeDeckFixture.held.shift()());
+}
+
+test('one creation survives a failed read and a successful read missing the draft before opening its own editor',async({page})=>{
+  const home=page.getByTestId('native-deck-home');
+  const create=home.getByRole('button',{name:'Create',exact:true});
+  const retry=home.getByRole('button',{name:'Retry',exact:true});
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.holdCatalogFailure=true;});
+  await create.click();
+  await releaseCatalog(page);
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(home.getByRole('alert')).toContainText('Draft created.');
+  await expect(home.getByRole('alert')).toContainText('Catalog temporarily unavailable.');
+  await expect(create).toBeDisabled();
+  await expect(home.getByTestId('native-deck-card-notes')).toBeVisible();
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.hideCreated=true;});
+  await retry.click();
+  await expect(home.getByRole('alert')).toContainText('Draft created.');
+  await expect(home.getByRole('alert')).not.toContainText('Catalog temporarily unavailable.');
+  await expect(create).toBeDisabled();
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.hideCreated=false;});
+  await retry.click();
+  await expect(page.getByRole('textbox',{name:'Kastention name',exact:true})).toHaveValue('New Kastention');
+  const requests=await calls(page);
+  expect(requests.filter((r:{method:string})=>r.method!=='GET')).toHaveLength(1);
+  expect(requests.filter((r:{path:string})=>r.path==='/api/decks/catalog')).toHaveLength(3);
+  await expect.poll(async()=>(await calls(page)).some((r:{path:string})=>r.path==='/api/decks/created-1/version-state')).toBe(true);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(create).toBeEnabled();
+  await expect(home.getByRole('alert')).toHaveCount(0);
+});
+
+test('success without a draft identifier reads the catalog and never opens a guessed item',async({page})=>{
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.noCreatedId=true;});
+  await page.getByRole('button',{name:'Create',exact:true}).click();
+  await expect(page.getByTestId('native-deck-home').getByRole('alert')).toContainText('Check it in Settings.');
+  await expect(page.getByRole('textbox',{name:'Kastention name',exact:true})).toHaveCount(0);
+  expect((await calls(page)).map((r:{method:string})=>r.method)).toEqual(['POST','GET']);
+  await work(page);
+  await page.getByRole('textbox',{name:'Search managed Kastention',exact:true}).fill('New Kastention');
+  await expect(page.getByRole('button',{name:'Edit New Kastention',exact:true})).toBeVisible();
+});
+
+for(const switchTo of ['preview','management','tab'])test('a late draft read cannot displace '+switchTo,async({page})=>{
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.holdCatalogSuccess=true;});
+  await page.getByRole('button',{name:'Create',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__nativeDeckFixture.held.length)).toBe(1);
+  if(switchTo==='preview')await page.getByTestId('native-deck-card-notes').click();
+  if(switchTo==='management')await work(page);
+  if(switchTo==='tab'){
+    await page.evaluate(()=>{(window as any).__nativeDeckFixture.setActive(false);});
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await page.evaluate(()=>{(window as any).__nativeDeckFixture.setActive(true);});
+  }
+  await releaseCatalog(page);
+  if(switchTo==='preview'){
+    await expect(page.getByTestId('native-deck-preview')).toBeVisible();
+    await page.getByRole('button',{name:'‹ Back to Kastention',exact:true}).click();
+  }
+  if(switchTo==='management')await page.getByRole('button',{name:'‹ Back to app',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Create',exact:true})).toBeEnabled();
+  await expect(page.getByRole('textbox',{name:'Kastention name',exact:true})).toHaveCount(0);
+  expect((await calls(page)).map((r:{method:string})=>r.method)).toEqual(['POST','GET']);
+});
+
+test('catalog failure replaces empty feedback until retry completes successfully',async({page})=>{
+  const home=page.getByTestId('native-deck-home');
+  const empty=home.getByText('No Kastention is available on this page.',{exact:true});
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.decks=[];});
+  await home.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(empty).toBeVisible();
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.holdCatalogFailure=true;});
+  await home.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(empty).toHaveCount(0);
+  await releaseCatalog(page);
+  await expect(home.getByRole('alert')).toHaveCount(1);
+  await expect(empty).toHaveCount(0);
+  await home.getByRole('button',{name:'Retry',exact:true}).click();
+  await expect(empty).toBeVisible();
+  await expect(home.getByRole('alert')).toHaveCount(0);
+});
+
+test('Settings refresh supersedes a pending home draft read without releasing the create lock',async({page})=>{
+  await page.goto(base+'?shared');
+  const home=page.getByTestId('native-deck-home');
+  const create=home.getByRole('button',{name:'Create',exact:true});
+  const toggle=page.getByRole('button',{name:'Toggle Settings',exact:true});
+  await expect(create).toBeEnabled();
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.holdCatalogSuccess=true;});
+  await create.click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__nativeDeckFixture.held.length)).toBe(1);
+  await toggle.click();
+  const refresh=page.getByTestId('native-deck-management').getByRole('button',{name:'Refresh',exact:true});
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  await releaseCatalog(page);
+  await expect(refresh).toBeEnabled();
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.hideCreated=true;});
+  await refresh.click();
+  await expect.poll(async()=>(await calls(page)).filter((c:{path:string})=>c.path==='/api/decks/catalog').length).toBe(3);
+  await expect(refresh).toBeEnabled();
+  await toggle.click();
+  await expect(home.getByRole('alert')).toContainText('Draft created.');
+  await expect(create).toBeDisabled();
+  await expect(page.getByRole('textbox',{name:'Kastention name',exact:true})).toHaveCount(0);
+  await page.evaluate(()=>{(window as any).__nativeDeckFixture.hideCreated=false;});
+  await home.getByRole('button',{name:'Retry',exact:true}).click();
+  await expect(page.getByRole('textbox',{name:'Kastention name',exact:true})).toHaveValue('New Kastention');
+  expect((await calls(page)).filter((c:{method:string})=>c.method!=='GET')).toHaveLength(1);
+  expect((await calls(page)).filter((c:{path:string})=>c.path==='/api/decks/catalog')).toHaveLength(4);
 });

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Use the existing isolated Web OAuth fixture for the packaged Work page.
 // [Input] Production Web/native Work plugin components and the same intercepted API/CSRF contracts.
 // [Output] Provider-free permissions, catalog revision confirmation, install/result, retry and polling cleanup receipts.
 // [Pos] Explicit UI/HTTP fixture; normal backend, database, CLI, account and model execution remain outside this lane.
@@ -6,7 +7,7 @@
 import {expect,test,type Page} from '@playwright/test';
 import {createServer,transformWithEsbuild} from 'vite';
 import {fileURLToPath} from 'node:url';
-import {installFixtures as installCalendarHarness} from './fixtures/calendarHarness';
+import {installWebCalendarFixtures as installCalendarHarness} from './fixtures/calendarHarness';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const entry=String.raw`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
@@ -74,6 +75,7 @@ test('Web retains original DOM keyboard menu/dialog and shared Marketplace insta
 test('production Next Work retains Web plugin DOM and one initial read batch after minification',async({page})=>{
  const origin=process.env.E2E_WEB_BASE;test.skip(!origin,'Explicit built production Next origin required');
  const harness=await installCalendarHarness(page);let reads=0;
+ await page.addInitScript(()=>localStorage.setItem('ink-language','zh'));
  await page.route('**/api/deck-plugins/installations',route=>route.fulfill({json:{installations:[],permissions:{canManage:false,canInstallLocal:false,canForcePurge:false}}}));
  await page.route('**/api/claude-plugins/**',route=>{const path=new URL(route.request().url()).pathname;reads++;if(path==='/api/claude-plugins/installations')return route.fulfill({json:{installations:[],permissions:{can_manage_shared_plugins:false}}});if(path==='/api/claude-plugins/operations')return route.fulfill({json:{operations:[]}});return route.fulfill({status:501,json:{error:{code:'UNEXPECTED_PLUGIN_HTTP'}}});});
  await page.goto(origin+'/story-workspace/settings/work?tab=plugins');const heading=page.getByRole('heading',{name:'Claude Code Plugins',exact:true});await expect(heading).toBeVisible();await expect(page.getByText('尚未安装任何插件',{exact:true})).toBeVisible();expect(reads).toBe(2);

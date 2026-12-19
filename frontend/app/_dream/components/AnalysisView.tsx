@@ -1,3 +1,7 @@
+// [Sync] 2026-12-19: Keep report numbers at the full muted text contrast when not selected.
+// [Sync] 2026-12-19: Announce task failures once and keep report titles free of decorative arrows.
+// [Sync] 2026-12-19: keep unmodified Home and End in the focused narrow report detail.
+// [Sync] 2026-12-19: return a manually opened report to the same history row and keyboard focus.
 // [Sync] 2026-12-18: pair each trait's evidence with one localized confidence label and a decorative scale.
 // [Sync] 2026-12-18: Keep the detail controls fixed and expose a single named scroll region for narrow reading.
 // [Sync] 2026-10-29: reuse original Reflections state via useReflections; Web dashboard, dialogs and report DOM remain.
@@ -30,7 +34,7 @@
 
 // [Sync] 2026-12-18: label both report navigators, preserve keyboard focus and contain long result queues.
 // [Sync] 2026-11-01: narrow report details gain handle-only drag and snapping; desktop and report selection remain.
-import { useState, useEffect, useCallback, useRef, useId } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type {ReflectionAnalysisContentOptions,ReflectionResult,ReflectionSectionConfig,ReflectionSectionKey} from '../api/voiceApi';
@@ -446,6 +450,23 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
 
   const {continuePreparedTask,echoes,traits,patterns,loading,streaming,errors,stats,savedReports,analysisContent,setAnalysisContent,reportSaveError,reportRetryTaskId,reportSaving,taskStatus,canStopAnalysis,stoppingTask,stopError,handleStopAnalysis,setActiveRecoveryTick,preparedTask,explicitStartTaskIdRef,recoveringTaskIdRef,setLoading,writeActiveReflectionTask,reanalysisDialog,setReanalysisDialog,viewMode,setViewMode,currentPaper,setCurrentPaper,selectedReport,historyLoading,historyError,requestedBlogSection,setRequestedBlogSection,configModal,setConfigModal,reloadSavedReports,handleOpenConfig,handleSaveConfig,handleResetConfig,openReflectionBlogReport,retryReportSave,handleAnalyzeAll,handleToggleReanalysisSession,handleToggleAllReanalysisSessions,handleConfirmReanalysis,anyLoading,hasAnyData,anyError}=useReflections({timezone,authenticated:isAuthenticated,authLoading:isAuthLoading});
 
+  const dashboard = useRef<HTMLDivElement>(null);
+  const historyOrigin = useRef<{ id: AnalysisReport['id']; offset: number } | null>(null);
+  useLayoutEffect(() => {
+    const origin = historyOrigin.current;
+    if (!origin) return;
+    const sameReport = selectedReport?.id === origin.id && !requestedBlogSection;
+    if (viewMode === 'blog' && sameReport) return;
+    historyOrigin.current = null;
+    const scroller = dashboard.current;
+    if (!sameReport || !scroller || viewMode !== 'dashboard') return;
+    const row = Array.from(scroller.querySelectorAll<HTMLButtonElement>('[data-analysis-report-id]'))
+      .find(button => button.dataset.analysisReportId === String(origin.id));
+    if (!row) return;
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - origin.offset;
+    row.focus({ preventScroll: true });
+  }, [viewMode, selectedReport, requestedBlogSection]);
+
   // ──────────────────────────────────────────────
   // BLOG VIEW — full-page editorial layout for a single Past Reflection
   // ──────────────────────────────────────────────
@@ -531,7 +552,7 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
   // DASHBOARD VIEW — warm vintage journal design
   // ──────────────────────────────────────────────
   return (
-    <div style={{
+    <div ref={dashboard} style={{
       width: '100%', height: '100%', overflowY: 'auto',
       background: 'linear-gradient(180deg, var(--color-bg-app) 0%, var(--color-bg-paper) 100%)',
       fontFamily: "'Excalifont', 'Xiaolai', Georgia, serif",
@@ -602,7 +623,14 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
                   key={report.id}
                   data-analysis-report-id={report.id}
                   aria-label={t('analysis.history.open', { date: new Date(report.timestamp).toLocaleString(dateLocale, { timeZone: timezone }) })}
-                  onClick={() => openReflectionBlogReport(report)}
+                  onClick={event => {
+                    const scroller = dashboard.current;
+                    if (scroller) historyOrigin.current = {
+                      id: report.id,
+                      offset: event.currentTarget.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+                    };
+                    openReflectionBlogReport(report);
+                  }}
                   style={{
                     textAlign: 'left', font: 'inherit', minWidth: 0, width: '100%',
                     padding: '1.5rem', background: 'var(--color-bg-surface)',
@@ -748,7 +776,7 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
 
         {/* Per-section controls + streaming */}
         <SectionControlsRow
-          loading={loading} streaming={streaming} errors={errors}
+          loading={loading} streaming={streaming}
           isAuthenticated={isAuthenticated} isMobile={isMobile}
           onConfig={handleOpenConfig}
           t={t}
@@ -756,7 +784,7 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
 
         {/* Global error display */}
         {anyError && !anyLoading && (
-          <div style={{
+          <div role="alert" style={{
             padding: '1rem',
             background: 'color-mix(in srgb, var(--color-state-danger) 8%, transparent)',
             border: '1px solid color-mix(in srgb, var(--color-state-danger) 25%, transparent)',
@@ -765,7 +793,7 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
             fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
             fontSize: '13px',
           }}>
-            {[errors.echoes, errors.traits, errors.patterns].filter(Boolean).join(' | ')}
+            {Array.from(new Set([errors.echoes, errors.traits, errors.patterns].filter(Boolean))).join(' | ')}
           </div>
         )}
 
@@ -847,11 +875,10 @@ export default function AnalysisView({ timezone }: { timezone: string }) {
 // Per-section controls row (dashboard area)
 // ──────────────────────────────────────────────
 function SectionControlsRow({
-  loading, streaming, errors, isAuthenticated, isMobile, onConfig, t,
+  loading, streaming, isAuthenticated, isMobile, onConfig, t,
 }: {
   loading: Record<string, boolean>;
   streaming: Record<string, string>;
-  errors: Record<string, string>;
   isAuthenticated: boolean;
   isMobile: boolean;
   onConfig: (s: SectionKey) => void;
@@ -863,7 +890,7 @@ function SectionControlsRow({
     { key: 'patterns', icon: '🌀', titleKey: 'analysis.papers.patterns.title' },
   ];
 
-  const anyActive = sections.some(s => loading[s.key] || streaming[s.key] || errors[s.key]);
+  const anyActive = sections.some(s => loading[s.key] || streaming[s.key]);
   if (!isAuthenticated && !anyActive) return null;
 
   return (
@@ -930,14 +957,6 @@ function SectionControlsRow({
               fontStyle: 'italic',
             }}>
               Waiting for backend Reflections task…
-            </div>
-          )}
-          {errors[key] && !loading[key] && (
-            <div style={{
-              fontSize: '11px', color: 'var(--color-state-danger)', textAlign: 'center',
-              fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            }}>
-              {errors[key]}
             </div>
           )}
         </div>
@@ -1609,11 +1628,11 @@ export function ReflectionBlogPage({
                     onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = 'color-mix(in srgb, var(--color-border-paper) 6%, transparent)'; }}
                     onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
                   >
-                    <span style={{ flexShrink: 0, fontSize: '11px', fontWeight: 600, letterSpacing: '1px', color: 'var(--color-text-muted)', fontFamily: 'Georgia, serif', minWidth: '20px', opacity: isSelected ? 1 : 0.5 }}>{num}</span>
+                    <span style={{ flexShrink: 0, fontSize: '11px', fontWeight: 600, letterSpacing: '1px', color: 'var(--color-text-muted)', fontFamily: 'Georgia, serif', minWidth: '20px' }}>{num}</span>
                     <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: isMobile ? '14px' : '15px', fontFamily: 'Georgia, serif', fontStyle: 'italic', color: isSelected ? 'var(--color-text-primary)' : 'var(--color-text-body)', fontWeight: isSelected ? 500 : 400, lineHeight: 1.4, transition: 'color 0.2s' }}>
                       {item.title}
                     </span>
-                    <span style={{ flexShrink: 0, fontSize: '13px', color: 'var(--color-text-muted)', display: 'inline-block', transition: 'transform 0.25s', transform: isSelected ? 'rotate(90deg)' : 'rotate(0deg)' }}>→</span>
+                    <span aria-hidden="true" style={{ flexShrink: 0, fontSize: '13px', color: 'var(--color-text-muted)', display: 'inline-block', transition: 'transform 0.25s', transform: isSelected ? 'rotate(90deg)' : 'rotate(0deg)' }}>→</span>
                   </button>
                 );
               })}
@@ -1658,6 +1677,16 @@ export function ReflectionBlogPage({
               role={isMobile ? 'region' : undefined}
               aria-labelledby={isMobile ? `${detailId}-heading` : undefined}
               tabIndex={isMobile ? 0 : undefined}
+              onKeyDown={isMobile ? event => {
+                const content = event.currentTarget;
+                if (event.target !== content || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (event.key !== 'Home' && event.key !== 'End') return;
+                // At either boundary the browser can otherwise scroll the outer report instead.
+                event.preventDefault();
+                const atStart = event.key === 'Home';
+                content.scrollTop = atStart ? 0 : content.scrollHeight;
+                content.scrollIntoView({ block: atStart ? 'start' : 'end', inline: 'nearest', behavior: 'instant' });
+              } : undefined}
             >
               <div className="reflection-detail__description">
                 <h2 id={`${detailId}-heading`} style={{ fontSize: isMobile ? '1.0625rem' : '1.375rem', fontWeight: 400, fontFamily: 'Georgia, serif', fontStyle: 'italic', color: 'var(--color-text-primary)', margin: '0 0 0.875rem', lineHeight: 1.3 }}>{selectedItem.title}</h2>

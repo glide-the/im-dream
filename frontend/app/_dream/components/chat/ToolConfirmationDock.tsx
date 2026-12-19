@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Use the button foreground for key hints and paper-aware warning and success colors for confirmations.
 // [Sync] 2026-10-11: label explicit image approvals by the requested operation while preserving the original approval policy.
 // [Input] PendingToolConfirmation descriptor from ChatPanel; confirmToolCall from toolConfirmation;
 //         AskUserQuestionUI (unframed variant) for askuser questions; toolInputSummary helpers.
@@ -44,7 +45,7 @@ interface ToolConfirmationDockProps {
 
 function KbdHint({ label }: { label: string }) {
   return (
-    <span style={{ marginLeft: '0.4rem', fontSize: '0.68rem', opacity: 0.55, fontWeight: 500, letterSpacing: '0.02em' }}>{label}</span>
+    <span style={{ marginLeft: '0.4rem', fontSize: '0.68rem', fontWeight: 500, letterSpacing: '0.02em' }}>{label}</span>
   );
 }
 
@@ -162,11 +163,11 @@ export default function ToolConfirmationDock({ confirmation, threadId, addToolRe
       }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem', flexShrink: 0 }}>
-        <span aria-hidden="true" style={{ marginTop: '0.35rem', width: '0.55rem', height: '0.55rem', borderRadius: '999px', background: '#f59e0b', flexShrink: 0 }} />
+        <span aria-hidden="true" style={{ marginTop: '0.35rem', width: '0.55rem', height: '0.55rem', borderRadius: '999px', background: 'var(--color-state-warning)', flexShrink: 0 }} />
         <div style={{ flex: 1, minWidth: 0, fontSize: '0.95rem', fontWeight: 600, lineHeight: 1.5, color: 'var(--color-text-primary)', wordBreak: 'break-word' }}>
           {title}
         </div>
-        <span style={{ flexShrink: 0, borderRadius: '999px', padding: '0.15rem 0.55rem', fontSize: '0.72rem', fontWeight: 600, color: '#b45309', background: 'color-mix(in srgb, #f59e0b 16%, transparent)' }}>
+        <span style={{ flexShrink: 0, borderRadius: '999px', padding: '0.15rem 0.55rem', fontSize: '0.72rem', fontWeight: 600, color: 'var(--color-state-warning)', background: 'color-mix(in srgb, var(--color-state-warning) 16%, var(--color-bg-paper))' }}>
           {isAskUser ? t('chat.toolConfirmation.pendingAnswer') : t('chat.toolConfirmation.pendingApproval')}
         </span>
       </div>
@@ -283,7 +284,7 @@ export default function ToolConfirmationDock({ confirmation, threadId, addToolRe
         </div>
       ) : null}
       {status === 'confirmed' ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', color: '#22c55e', fontSize: '0.85rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', color: 'var(--color-state-success)', fontSize: '0.85rem' }}>
           <IconCheck style={{ width: '1rem', height: '1rem' }} />
           {isAskUser ? t('chat.toolConfirmation.answerSubmitted') : t('chat.toolConfirmation.approved')}
         </div>

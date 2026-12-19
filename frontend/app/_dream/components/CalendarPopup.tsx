@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Initialize the date on open, retain the selected month and retire old note reads and insertions.
 // [Sync] 2026-12-18: isolate scheduled receipts by calendar selection and forward confirmed deletions after dismissal.
 // [Sync] 2026-12-18: scope diary reads to the current account and selection, and preserve explicit model choices.
 // [Sync] 2026-11-25: send the confirmed article address and title to the open journal.
@@ -857,13 +858,6 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
     }
   }, [requestContext]);
 
-  useEffect(() => {
-    if (!initialDateKey) return;
-    const initial = parseDateKey(initialDateKey);
-    setSelectedDate(initialDateKey); setCalendarFocusKey(initialDateKey);
-    setCurrentMonth(new Date(initial.getFullYear(), initial.getMonth(), 1));
-  }, [initialDateKey]);
-
   // Identity changes invalidate reads even if a later selection returns to the same date or account.
   useLayoutEffect(() => {
     setCalendarData({});
@@ -876,7 +870,7 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
     setOpeningEntry(null);
     setFailedEntry(null);
     return () => { diaryEntryRead.current++; };
-  }, [requestContext, activeTab]);
+  }, [requestContext, activeTab, currentEntryId]);
 
   const clearDeniedDiary = useCallback(() => {
     diaryListRead.current++;
@@ -1213,7 +1207,7 @@ export default function CalendarPopup({ onInsertArticle, onLoadEntry, onClose, c
           <section className="calendar-popup__section calendar-popup__notion-section" role="tabpanel"
             id={`${tabsId}-notion-panel`} aria-labelledby={`${tabsId}-notion-tab`} hidden={activeTab !== 'notion'} inert={activeTab !== 'notion'}
             ref={(element) => { if (element) panelRefs.current.set('notion', element); }}>
-            <CalendarNotionPanel onInsertArticle={onInsertArticle} active={activeTab === 'notion'} dateKey={selectedDate} timeZone={timezone}
+            <CalendarNotionPanel key={currentEntryId} onInsertArticle={onInsertArticle} active={activeTab === 'notion'} dateKey={selectedDate} timeZone={timezone}
               onToday={(date) => { handleDateClick(date); const parsed = parseDateKey(date); setCurrentMonth(new Date(parsed.getFullYear(), parsed.getMonth(), 1)); }}
               onSettings={() => { onClose(); onOpenSettings?.(); }} />
           </section>

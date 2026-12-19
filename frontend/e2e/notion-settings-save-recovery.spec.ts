@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Pre-scan the virtual Notion views in a worker-local cache to keep module URLs valid.
 // [Sync] 2026-12-18: Use Web Bearer in Next and retain the isolated Cookie contract in the standalone owner.
 // [Sync] 2026-12-18: Assert focus and scroll at both Notion return levels without changing saved resources or starting sync.
 // [Sync] 2026-10-13: verify due/blocked/recovered scheduled status through read-only polling while retaining policy drafts.
@@ -307,7 +308,7 @@ function Host() {
 }
 createRoot(document.querySelector('#root')).render(React.createElement(Host));
 `;
-test.beforeAll(async () => {
+test.beforeAll(async ({}, testInfo) => {
   const port = await new Promise<number>((resolve, reject) => {
     const probe = createNetServer(); probe.once('error', reject); probe.listen(0, '127.0.0.1', () => {
       const address = probe.address(); if (!address || typeof address === 'string') { probe.close(); reject(new Error('Missing Settings fixture port')); return; }
@@ -315,6 +316,16 @@ test.beforeAll(async () => {
     });
   });
   server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, logLevel: 'silent',
+    // The owner projection is a virtual entry and shares its server across tests.
+    cacheDir: `${testInfo.project.outputDir}/notion-settings-vite-${testInfo.workerIndex}`,
+    optimizeDeps: {
+      entries: [
+        'app/_dream/components/dashboard/ConnectorNotionDetailPage.tsx',
+        'app/_dream/components/dashboard/ConnectorSettingsSection.tsx',
+        'app/_dream/i18n.ts',
+      ],
+      include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'zod'],
+    },
     server: { host: '127.0.0.1', port, strictPort: true }, plugins: [{ name: 'settings-resource-owner-projection', enforce: 'pre',
       configureServer(vite) { vite.middlewares.use(async (request, response, next) => {
         if (request.url?.split('?')[0] !== '/settings-resource-owner') return next();

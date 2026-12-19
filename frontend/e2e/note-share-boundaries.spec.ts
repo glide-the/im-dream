@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Exercise the traced legacy endpoint with a real GET and ensure no second upstream read.
 // [Sync] 2026-12-18: Exercise the real anonymous not-found page, upstream 410 and temporary errors.
 // [Sync] 2026-11-12: declare UTF-8 and resolve isolated native owners before Vite externalization.
 // [Sync] 2026-11-12: scope Vite optimization artifacts to this isolated share validation.
@@ -181,5 +182,8 @@ test('the explicit public API bypasses account auth and retains credential-free 
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(reads).toEqual([{path: '/api/public/shares/' + token, authorization: undefined, cookie: undefined}]);
   const legacy = await server.ssrLoadModule('/app/api/public/note-shares/[token]/route.ts');
-  expect(legacy.GET().status).toBe(404);
+  const missing = await legacy.GET(new Request('https://public.example/api/public/note-shares/' + token), {params: Promise.resolve({token})});
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toEqual({error:'SHARE_UNAVAILABLE'});
+  expect(reads).toEqual([{path: '/api/public/shares/' + token, authorization: undefined, cookie: undefined}]);
 });

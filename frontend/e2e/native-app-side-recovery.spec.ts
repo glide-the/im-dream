@@ -1,6 +1,7 @@
 // [Input] Actual native App composition, original Chat/composer/recovery modules and explicit visual/HTTP boundaries.
 // [Output] Main-owned side restoration, Writing send protection, source return and pointer retirement journey specifications.
-// [Pos] APP-04 isolated technical fixture; authored while all mechanical validation is paused, never executed here.
+// [Pos] APP-04 isolated technical fixture for side Chat recovery and return to the original Writing note.
+// [Sync] 2026-12-19: Use the current account, Thread route and consumed input/turn DTOs, with isolated native drawing and upload boundaries.
 import {test,expect,type Page} from '@playwright/test';
 import {createServer,transformWithEsbuild} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -13,7 +14,7 @@ const empty='export default function Leaf(){return null;}';
 const stubs:Record<string,string>={
  transport:`export const clientFetch=(...args)=>window.fetch(...args);export const openResponse=(...args)=>window.__sideRecoveryFixture.stream(...args);`,
  frame:`import React from 'react';export default function Frame({children}){return <div>{children}</div>;}`,
- gate:`import React from 'react';export default function Gate({children}){return children(async()=>{},async()=>{window.__sideRecoveryFixture.sessionRefreshes++;},{id:'owner-A'});}`,
+ gate:`import React from 'react';export default function Gate({children}){return children(async()=>{},async()=>{window.__sideRecoveryFixture.sessionRefreshes++;},{id:'910000004'});}`,
  colors:`import {inkColors} from '/src/components/inkColors.ts';export default function colors(){return inkColors('light',false);}export const useNativeThemeMode=()=> 'light';`,
  setup:`export default function setup(){return {origin:'http://fixture.invalid',decks:[],configLoaded:true,config:{workspace_enabled:false,im_full_access_enabled:false},loading:false,error:null,revision:0,retry(){},refreshDecks(){},refreshConfig:async()=>{}};}`,
  history:`export default function history(){return {threads:[],loading:false,error:null,hasMore:false,reload:async()=>{},remove:async()=>false,search:async()=>{},loadMore:async()=>{}};}`,
@@ -28,7 +29,7 @@ const stubs:Record<string,string>={
  skills:`export default function skills(){return {matches:[],keyDown:()=>false,resetDismissal(){}};}`,
  controls:`import React from 'react';export default function Controls({draft,disabled}){return <button disabled={disabled||!draft.canSend} onClick={draft.handleSend}>Send fixture input</button>;}`,
  page:`import React from 'react';export default function Page({conversation,composer}){return <>{conversation}{composer}</>;}`,
- messages:`import React from 'react';export default function Messages({messages}){return <div>{messages.flatMap(message=>message.parts.filter(part=>part.type==='text').map(part=>part.text)).join(' ')}</div>;}`,
+ messages:`import React from 'react';export default function Messages({messages}){return <div>{messages.map(message=><div key={message.id}>{message.parts.filter(part=>part.type==='text').map(part=>part.text).join(' ')}</div>)}</div>;}`,
  badge:`export const ChatAgentBadge=()=>null;export default ()=>null;`,
  more:`import React from 'react';export default function More({editorJump,onOpenThread}){return <><output aria-label="Original writing target">{JSON.stringify(editorJump?.detail??null)}</output><button onClick={()=>onOpenThread('side-thread',{sessionId:'writing-session',prepareEditorState:async()=>{window.__sideRecoveryFixture.preparations++;return window.__sideRecoveryFixture.source.editor_state;}})}>Open original Writing conversation</button></>;}`,
 };
@@ -37,7 +38,7 @@ const emptyLeaves=new Set(['ToolConfirmationDock.native','DeckChatSelector.nativ
 const entry=String.raw`
 import React from 'react';import {createRoot} from 'react-dom/client';import App from '/src/App.tsx';
 import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';import i18n from '/app/_dream/i18n.ts';
-await i18n.changeLanguage('en');await loadBrowserSession(async()=>Response.json({user:{id:'owner-A',email:'fixture@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'a'.repeat(43)}));
+await i18n.changeLanguage('en');await loadBrowserSession(async()=>Response.json({user:{id:'910000004',email:'fixture@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'a'.repeat(43)}));
 const key='app04-side-service',read=()=>JSON.parse(sessionStorage.getItem(key)||'null')??{calls:[],messages:{}},save=value=>sessionStorage.setItem(key,JSON.stringify(value));
 const f=window.__sideRecoveryFixture={sessionRefreshes:0,preparations:0,rejectSource:false,holdSource:false,pendingSource:[],source:{id:'writing-session',editor_state:{id:'writing-session',writingThreadId:'side-thread',cells:[{id:'writing-cell',type:'text',content:'Saved source text'}],commentors:[],tasks:[],weightPath:[],overlappedPhrases:[],notFoundPhrases:[]}},read,
  settings:()=>{const raw=JSON.parse(localStorage.getItem('ink-appearance-fixture:ink-native-chat-recovery')||'null');return typeof raw==='string'?JSON.parse(raw):null;}};
@@ -48,17 +49,27 @@ window.fetch=async(input,init={})=>{
   const reply=()=>f.rejectSource?Response.json({detail:'Fixture source denied'},{status:403}):Response.json(f.source);
   return f.holdSource?new Promise(resolve=>f.pendingSource.push(()=>resolve(reply()))):reply();
  }
- const match=/^/api/claude-agent/threads/([^/]+)/(messages|status|inputs)$/.exec(path);
+ const match=/^\/api\/claude-agent\/threads\/([^/]+)\/(messages|status|inputs)$/.exec(path);
  if(match){const id=decodeURIComponent(match[1]),value=read(),messages=value.messages[id]??[{id:id+'-saved',role:'assistant',parts:[{type:'text',text:'Saved '+id+' reply'}],metadata:{turnStatus:'completed'},created_at:'2026-11-02T00:00:00Z'}];
   if(match[2]==='messages')return Response.json({thread:{id,title:id,deck_id:null,voice_id:null,created_at:'2026-11-02T00:00:00Z',updated_at:'2026-11-02T00:00:00Z'},messages,has_more:false,next_cursor:null,latest_message_id:messages.at(-1)?.id??null,unchanged:false});
   if(match[2]==='status')return Response.json({running:false,lifecycle:'not_found',turn_count:1,pending_tool_call_ids:[],tool_confirmation_observation:'known'});
-  if(match[2]==='inputs')return Response.json({entries:[],local_owner:false});
+  if(match[2]==='inputs')return Response.json({entries:value.input?.thread_id===id?[value.input]:[],local_owner:false,remote_running:false});
  }
  throw Error('UNEXPECTED_APP04_SIDE_REQUEST '+method+' '+path);
 };
 f.stream=async(path,init={})=>{
- const body=JSON.parse(init.body);log(path,init.method,body);const value=read();value.messages[body.id]=[body.message,{id:'fixture-new-reply',role:'assistant',parts:[{type:'text',text:'Saved follow-up reply'}],metadata:{turnStatus:'completed'}}];save(value);
- return {status:200,cancel(){},chunks:(async function*(){yield 'data: '+JSON.stringify({type:'finish',finishReason:'stop'})+String.fromCharCode(10,10);})()};
+ if(path!=='/api/claude-agent'||init.method!=='POST')throw Error('UNEXPECTED_APP04_SIDE_STREAM '+path);
+ const body=JSON.parse(init.body);log(path,init.method,body);
+ const value=read(),turnId='turn-'+body.message.id;
+ value.input={thread_id:body.id,message_id:body.message.id,queue_sequence:'1',revision:3,status:'consumed',
+   dispatch_turn_id:turnId,created_at:'2026-11-02T00:01:00Z',text:body.message.parts[0].text};
+ value.messages[body.id]=[body.message,{id:'fixture-new-reply',role:'assistant',parts:[{type:'text',text:'Saved follow-up reply'}],metadata:{turnId,turnStatus:'completed',finalPartIndex:0}}];
+ save(value);
+ const frame=event=>'data: '+JSON.stringify(event)+String.fromCharCode(10,10);
+ return {status:200,cancel(){},chunks:(async function*(){
+  yield frame({type:'message-metadata',turnId});
+  yield frame({type:'finish',finishReason:'stop'});
+ })()};
 };
 createRoot(document.getElementById('root')).render(<App/>);
 `;
@@ -66,13 +77,20 @@ createRoot(document.getElementById('root')).render(<App/>);
 let server:Awaited<ReturnType<typeof createServer>>,base:string,cacheRoot:string;
 test.beforeAll(async()=>{
  const root=fileURLToPath(new URL('../',import.meta.url));cacheRoot=await mkdtemp(join(tmpdir(),'ink-app04-side-recovery-'));
- server=await createServer({root,configFile:false,logLevel:'silent',define:{global:'globalThis'},cacheDir:join(cacheRoot,'vite'),server:{host:'127.0.0.1',port:0,strictPort:true},plugins:[{
+ server=await createServer({root,configFile:false,logLevel:'silent',define:{global:'globalThis'},cacheDir:join(cacheRoot,'vite'),
+  optimizeDeps:{noDiscovery:true,include:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg/lib/module/elements.web.js','ai','zod','react-i18next','i18next']},
+  resolve:{alias:[
+   {find:/^react-native$/,replacement:root+'e2e/native/chat-recovery-platform-web-boundary.ts'},
+   {find:/^react-native-svg$/,replacement:root+'e2e/native/svg-web-boundary.tsx'},
+  ]},
+  server:{host:'127.0.0.1',port:0,strictPort:true},plugins:[{
   name:'app04-original-side-composition',enforce:'pre',resolveId(id,importer){
-   if(id==='react-native')return root+'e2e/native/chat-recovery-platform-web-boundary.ts';
    if(/\/platform\/transport(?:\.native)?$/.test(id))return '\0app04-side-transport';
    if(id.endsWith('/useInkColors.native'))return '\0app04-side-colors';
    if(id==='/app04-side.tsx')return '\0app04-side-entry';
    const name=id.split('/').at(-1)!;
+   if(id==='./Icons'&&importer?.endsWith('.native.tsx'))return root+'app/_dream/components/chat/Icons.native.tsx';
+   if(name==='fileUpload.native')return '\0app04-side-upload';
    if(importer?.split('?')[0].endsWith('/src/App.tsx')&&id.startsWith('.')){
     if(leaves[name])return '\0app04-side-'+leaves[name];
     if(emptyLeaves.has(name))return '\0app04-side-empty';
@@ -93,7 +111,7 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>{try{await server?.close();}finally{if(cacheRoot)await rm(cacheRoot,{recursive:true,force:true});}});
 async function open(page:Page,writing=false){
  page.on('pageerror',cause=>{throw cause;});await page.route('**/*',route=>new URL(route.request().url()).origin===new URL(base).origin?route.continue():route.abort());
- await page.addInitScript(writing=>{const key='ink-appearance-fixture:ink-native-chat-recovery';if(localStorage.getItem(key))return;localStorage.setItem(key,JSON.stringify(JSON.stringify({ownerId:'owner-A',slots:{main:{threadId:'main-thread',sideChat:{threadId:'side-thread',...(writing?{writingSessionId:'writing-session'}:{})}},'thread:side-thread':{threadId:'side-thread',composer:{query:'Retained side draft',uploadedFiles:[],toolChoice:'manual',interruptedFiles:[]}}}})));},writing);
+ await page.addInitScript(writing=>{const key='ink-appearance-fixture:ink-native-chat-recovery';if(localStorage.getItem(key))return;localStorage.setItem(key,JSON.stringify(JSON.stringify({ownerId:'910000004',slots:{main:{threadId:'main-thread',sideChat:{threadId:'side-thread',...(writing?{writingSessionId:'writing-session'}:{})}},'thread:side-thread':{threadId:'side-thread',composer:{query:'Retained side draft',uploadedFiles:[],toolChoice:'manual',interruptedFiles:[]}}}})));},writing);
  await page.goto(base);await expect(page.getByText('Saved side-thread reply',{exact:true})).toBeVisible();
 }
 const draft=(page:Page)=>page.getByRole('textbox',{name:'Native draft'}).last();

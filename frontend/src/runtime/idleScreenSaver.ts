@@ -1,9 +1,10 @@
 // [Input] Genuine user interaction, foreground/blocked facts and a cancellable clock.
 // [Output] One idle deadline and overlay visibility without changing page or task state.
 // [Pos] App presentation policy; 25 seconds is the user-specified Notion requirement.
+// [Sync] 2026-12-19: Cancel the timer through its host binding on repeated touch and focus.
 export const IDLE_SCREEN_SAVER_DELAY_MS=25_000;
 type Clock={now:()=>number;set:(run:()=>void,delay:number)=>ReturnType<typeof setTimeout>;clear:(timer:ReturnType<typeof setTimeout>)=>void};
-const clock:Clock={now:()=>performance.now(),set:(run,delay)=>setTimeout(run,delay),clear:clearTimeout};
+const clock:Clock={now:()=>performance.now(),set:(run,delay)=>setTimeout(run,delay),clear:timer=>clearTimeout(timer)};
 export function createIdleScreenSaver({changed,eligible,delay=IDLE_SCREEN_SAVER_DELAY_MS,time=clock}:{changed:(visible:boolean)=>void;eligible:()=>boolean|Promise<boolean>;delay?:number;time?:Clock}) {
   let active=false,blocked=true,visible=false,disposed=false,epoch=0,last=time.now(),timer:ReturnType<typeof setTimeout>|undefined;
   function cancel(){epoch++;if(timer!==undefined)time.clear(timer);timer=undefined;}

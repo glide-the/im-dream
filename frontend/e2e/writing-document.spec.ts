@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Check that only the empty Next route announcer remains and frame the agent update with a real SSE delimiter.
 // [Sync] 2026-12-18: Cover cold, superseded and interrupted jumps through the original document protocol.
 // [Sync] 2026-11-28: deliver the actual native startup script and exercise Cookie authentication and session expiry.
 // [Input] Current production Next local Writing route, original editor lifecycle and public session DTO fixtures.
@@ -270,7 +271,10 @@ test.describe('opening an exact Writing note', () => {
     if (action === 'leave') await page.evaluate(() => (window as any).__writingDocument.send({active:true}));
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(editor).toHaveValue(action === 'leave' ? '普通日历笔记仍然可见' : 'Note jump-B');
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    const announcer = page.locator('next-route-announcer').getByRole('alert');
+    await expect(announcer).toHaveId('__next-route-announcer__');
+    await expect(announcer).toBeEmpty();
+    await expect(page.getByRole('alert')).toHaveCount(1);
    }
    expect(f.errors).toEqual([]);
    expect(f.createRequests).toEqual([]);
@@ -303,7 +307,7 @@ test.describe('opening an exact Writing note', () => {
   }, {times:1});
   const event = {type:'session_updated', source:'agent', sessionId:id, toolCallId:'delayed-editor-write'};
   await page.route('**/api/sessions/events', route => route.fulfill({
-   contentType:'text/event-stream', body:'data: '+JSON.stringify(event)+'\\n\\n',
+   contentType:'text/event-stream', body:'data: '+JSON.stringify(event)+'\n\n',
   }), {times:1});
   const read = page.waitForResponse(r => r.headers()['x-fixture-reload'] === 'agent');
   try {

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Match authenticated default Voice and bulk Deck catalog reads across login, reload and migration.
 // [Sync] 2026-12-18: Exercise rejected device writes, ordered General PUTs, explicit retry and persistence on reload.
 // [Input] Production Next shell, App, Settings, auth forms and intercepted public boot/import DTOs.
 // [Output] Regression receipts for language/theme retention after login, repeated reloads and migration cleanup.
@@ -92,6 +93,12 @@ async function fixture(page: Page, completed = true, markerFailsOnce = false) {
       await route.fulfill({ json: { data: { workspace_enabled: false } } });
     } else if (path === '/api/storage') {
       await route.fulfill({ json: { type: 'unknown', supportsDirectUpload: false, isConfigured: true } });
+    } else if (request.method() === 'GET' && (path === '/api/default-voices' || path === '/api/decks/catalog')) {
+      expect(authenticated).toBe(true);
+      const headers = await request.allHeaders();
+      expect(headers.authorization).toBe('Bearer language-access');
+      expect(headers['x-ink-csrf']).toBeUndefined();
+      await route.fulfill({ json: path === '/api/decks/catalog' ? { decks: [] } : {} });
     } else if (request.method() === 'GET') {
       await route.fulfill({ json: path === '/api/decks' ? { decks: [] }
         : path === '/api/claude-agent/threads' ? { threads: [] }

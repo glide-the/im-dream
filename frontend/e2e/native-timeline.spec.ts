@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Check the actual past date and its ancestors without constraining placeholder artwork.
+// [Sync] 2026-12-19: Check the initial bottom, earlier/retry control bounds and retained row after prepending dates.
 // [Sync] 2026-12-18: retries refresh only their own historical picture or comment request.
 // [Input] Production Native Timeline, shared Web data state and original report/session/picture DTO fixtures.
 // [Output] Read-only report/picture/comment navigation, read retry and retained-page evidence.
@@ -31,7 +33,7 @@ test.beforeAll(async()=>{
  server=await createServer({root,configFile:false,logLevel:'silent',cacheDir:'/tmp/ink-more-app-navigation-20261029/vite-timeline',optimizeDeps:{noDiscovery:true,include:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','react-native-web','react-native-svg','react-native-svg/lib/module/elements.web.js','i18next','react-i18next','zod','ai']},resolve:{alias:[{find:/^react-native$/,replacement:root+'e2e/native/reflections-platform-web-boundary.ts'},{find:/^react-native-svg$/,replacement:root+'e2e/native/svg-web-boundary.tsx'}]},server:{host:'127.0.0.1',port:0,strictPort:true},plugins:[{name:'native-timeline-fixture',enforce:'pre',resolveId(id){if(id==='/reflections-entry.tsx')return '\0reflections-entry';},async load(id){return id==='\0reflections-entry'?(await transformWithEsbuild(entry,'reflections-entry.tsx',{loader:'tsx',jsx:'automatic',target:'esnext'})).code:null;},configureServer(vite){vite.middlewares.use(async(req,res,next)=>{if(req.url?.split('?')[0]!=='/native-timeline')return next();res.setHeader('Content-Type','text/html');res.end(await vite.transformIndexHtml('/native-timeline','<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body style="margin:0"><div id="root"></div><script type="module" src="/reflections-entry.tsx"></script></body></html>'));});}}]});await server.listen();const address=server.httpServer?.address();if(!address||typeof address==='string')throw Error('TIMELINE_FIXTURE_LISTENER');base='http://127.0.0.1:'+address.port+'/native-timeline';
 });
 test.afterAll(async()=>{await server?.close();});
-async function open(page:Page,query=''){await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));await page.route('**/app/_dream/**',route=>route.continue());await page.route('**/node_modules/**',route=>route.continue());await page.setViewportSize({width:390,height:844});await page.goto(base+query);await expect(page.getByRole('heading',{name:'Timeline',exact:true})).toBeVisible();}
+async function open(page:Page,query='',viewport={width:390,height:844}){await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));await page.route('**/app/_dream/**',route=>route.continue());await page.route('**/node_modules/**',route=>route.continue());await page.setViewportSize(viewport);await page.goto(base+query);await expect(page.getByRole('heading',{name:'Timeline',exact:true})).toBeVisible();}
 const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
 async function timelineFixture(page:Page,options:Parameters<typeof installReflectionFixtures>[1]={}){
  const f=await installReflectionFixtures(page,options),reads:{path:string;method:string;body:unknown}[]=[];
@@ -43,6 +45,53 @@ async function timelineFixture(page:Page,options:Parameters<typeof installReflec
  });
  return Object.assign(f,{reads});
 }
+
+test('native Timeline reserves space for retry and wrapped earlier days, then keeps the same date in place',async({page},testInfo)=>{
+ const f=await timelineFixture(page);
+ f.historyReadFailureOnce=true;
+ await open(page,'',{width:320,height:568});
+ const scroll=page.getByTestId('timeline-scroll');
+ const retry=page.getByRole('button',{name:'Analysis history could not be loaded. Retry',exact:true});
+ await expect(retry).toHaveCount(1);
+ await expect.poll(()=>scroll.evaluate(node=>node.scrollTop>0&&Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1)).toBe(true);
+ await scroll.evaluate(node=>{node.scrollTop=0;});
+ await expect(retry).toBeInViewport({ratio:1});
+ const first=page.getByTestId('timeline-row-day:2026-09-30');
+ await expect(first).toBeInViewport({ratio:1});
+ const emptyDate=first.getByText('Sep 30, 2026',{exact:true});
+ await expect(emptyDate).toBeVisible();
+ await expect.poll(()=>emptyDate.evaluate(label=>{
+   for(let node:Element|null=label;node;node=node.parentElement){
+     const opacity=getComputedStyle(node).opacity;
+     if(opacity!=='1')return {element:node.tagName,className:node.className,opacity};
+   }
+   return null;
+ })).toBeNull();
+ const upperEdge=()=>first.evaluate(node=>node.getBoundingClientRect().top);
+ expect(await upperEdge()).toBeGreaterThan(await retry.evaluate(node=>node.getBoundingClientRect().bottom));
+ await page.screenshot({path:testInfo.outputPath('timeline-retry-320.png')});
+ await retry.click();
+ const earlier=page.getByRole('button',{name:'Load earlier days',exact:true});
+ await expect(earlier).toBeInViewport({ratio:1});
+ await page.addStyleTag({content:'[data-testid="timeline-scroll"] [role="button"] * {font-size: 32px !important; line-height: 40px !important;}'});
+ await expect.poll(()=>earlier.evaluate(node=>node.getBoundingClientRect().height)).toBeGreaterThan(44);
+ await expect(earlier).toBeInViewport({ratio:1});
+ const before=await upperEdge();
+ expect(before).toBeGreaterThan(await earlier.evaluate(node=>node.getBoundingClientRect().bottom));
+ expect(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+ await page.screenshot({path:testInfo.outputPath('timeline-earlier-large-320.png')});
+ await earlier.click();
+ await expect.poll(()=>f.reads.filter(call=>call.path.startsWith('/api/sessions/range')).length).toBe(2);
+ await expect(earlier).toBeEnabled();
+ await expect.poll(()=>scroll.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
+ await expect.poll(async()=>Math.abs(await upperEdge()-before)).toBeLessThanOrEqual(1);
+ await expect(first).toBeInViewport({ratio:1});
+ expect(f.historyRequests).toHaveLength(2);
+ expect(f.historyRequests[1]).toBe(f.historyRequests[0]);
+ expect(f.createRequests).toEqual([]);
+ expect(f.startRequests).toEqual([]);
+ expect(f.errors).toEqual([]);
+});
 
 test('native Timeline opens the original saved report and returns to the same list and Chat draft',async({page})=>{
  const f=await timelineFixture(page,{seedReport:true});await open(page);const report=page.getByRole('button',{name:/Open analysis created/});await expect(report).toHaveCount(1);await report.click();await expect(page.getByText('Diary scope · 1 entries',{exact:true})).toBeVisible();await page.getByRole('tab',{name:'Recurring Themes',exact:true}).click();await page.getByRole('button',{name:'Repeated concern',exact:true}).click();await expect(page.getByText('A stable provider-free reflection result.',{exact:true})).toBeVisible();await page.getByRole('button',{name:'← Timeline',exact:true}).click();await expect(report).toBeInViewport({ratio:1});await expect(page.getByRole('button',{name:'← More',exact:true})).toBeInViewport({ratio:1});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Existing Chat draft');expect(f.createRequests).toEqual([]);expect(f.startRequests).toEqual([]);expect(f.errors).toEqual([]);await page.screenshot({path:'/tmp/ink-more-app-navigation-20261029/native-timeline.png'});

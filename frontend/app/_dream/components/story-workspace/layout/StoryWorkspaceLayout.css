@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-19: Wrap scaled narrow labels within their individual columns without changing the desktop rail. */
 /* [Sync] 2026-12-18: Keep the bottom bar full width after collapse and clear it under a modal activity view. */
 /* [Sync] 2026-12-18: Align More title, five cards and account in one safe-area column. */
 /* [Sync] 2026-11-01: narrow More delegates cards to the shared RN/RNW content; keep Modal scrolling and desktop geometry. */
@@ -1145,6 +1146,17 @@
     flex-direction: column;
     gap: 0.2rem;
     font-size: 0.68rem;
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .story-workspace-layout .story-workspace-sidebar__nav > .story-workspace-sidebar__nav-button .story-workspace-sidebar__label {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 
   .story-workspace-layout .story-workspace-sidebar__more-button {

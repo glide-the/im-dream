@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Defer Thread receipt reads until a slash draft, and retire a late result on context change.
 // [Sync] 2026-11-13: scope the single Send/Stop assertion separately from the migrated model selector.
 // [Sync] 2026-10-12: builtin compact survives catalog failure while existing keyboard selection stays intact.
 // [Sync] 2026-11-08: cover system Markdown copy/paste, selection undo, plain/code/HTML and unsupported-node source preservation.
@@ -57,7 +58,7 @@ async function reserveEphemeralPort(): Promise<number> {
   });
 }
 
-function harnessModule(sentLogKey: string): string {
+function harnessModule(sentLogKey: string, withThread = false): string {
   return `
     import React, { useState } from 'react';
     import { createRoot } from 'react-dom/client';
@@ -77,10 +78,13 @@ function harnessModule(sentLogKey: string): string {
       const [loading, setLoading] = useState(false);
       const [activeTurn, setActiveTurn] = useState(false);
       const [rejectSend, setRejectSend] = useState(false);
+      const [thread, setThread] = useState(${withThread} ? 'first' : null);
       return React.createElement(
         'main',
         { style: { width: '100%', maxWidth: '52rem', margin: '0 auto' } },
         React.createElement(AIInputDock, {
+          threadId: thread ?? undefined,
+          deckId: thread ? 'deck-' + thread : undefined,
           disabled,
           loading,
           onStop: activeTurn ? () => {} : undefined,
@@ -99,6 +103,9 @@ function harnessModule(sentLogKey: string): string {
         React.createElement('button', { 'data-testid': 'toggle-loading', onClick: () => setLoading((value) => !value) }, 'Toggle loading'),
         React.createElement('button', { 'data-testid': 'toggle-active-turn', onClick: () => setActiveTurn((value) => !value) }, 'Toggle active turn'),
         React.createElement('button', { 'data-testid': 'toggle-reject-send', onClick: () => setRejectSend((value) => !value) }, 'Toggle rejection'),
+        thread && React.createElement('button', {
+          onMouseDown: event => event.preventDefault(), onClick: () => setThread('second'),
+        }, 'Switch thread'),
       );
     }
 
@@ -109,6 +116,7 @@ function harnessModule(sentLogKey: string): string {
 async function startHarness(page: Page, options: {
   readonly catalogStatus: number;
   readonly sentLogKey: string;
+  readonly withThread?: boolean;
 }): Promise<ViteDevServer> {
   const harnessPort = await reserveEphemeralPort();
   const server = await createServer({
@@ -142,7 +150,7 @@ async function startHarness(page: Page, options: {
       },
       load(id) {
         return id === '\0ai-input-dock-slash-menu-harness.js'
-          ? harnessModule(options.sentLogKey)
+          ? harnessModule(options.sentLogKey, options.withThread)
           : null;
       },
     }],
@@ -352,6 +360,56 @@ test('retains Markdown for nodes absent from the composer schema', async ({ page
       expect(sent).toContain('后文');
     }
   } finally {
+    await server.close();
+  }
+});
+
+test('only a focused slash draft requests its Thread receipt and ignores a retired menu', async ({page}) => {
+  const receipts: string[] = [];
+  const references: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/claude-agent/threads/*/plugin-load-receipt', async route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    receipts.push(id);
+    if (id === 'first') await held;
+    await route.fulfill({json: {
+      thread_id: id, deck_id: 'deck-' + id, workspace_found: false, receipt: null, launch_manifest: null,
+    }});
+  });
+  await page.route('**/api/decks/*/claude-plugins', async route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    references.push(id);
+    await route.fulfill({json: {deck_id: id, refs: []}});
+  });
+  await page.route('**/api/claude-plugins/installations', route => route.fulfill({json: {installations: []}}));
+  const server = await startHarness(page, {catalogStatus: 200, sentLogKey: 'deferredSkills', withThread: true});
+  try {
+    const editor = page.locator('#chat-input');
+    await editor.click();
+    await editor.fill('A sentence with /scene');
+    await expect(editor).toContainText('A sentence with /scene');
+    expect(receipts).toEqual([]);
+    await editor.fill('/');
+    await expect(page.getByRole('option', {name: '/compact'})).toBeVisible();
+    await expect.poll(() => receipts).toEqual(['first']);
+    await editor.fill('/s');
+    await editor.fill('/sc');
+    await expect(editor).toContainText('/sc');
+    await page.getByRole('button', {name: 'Switch thread'}).click();
+    const scene = page.getByRole('option', {name: '/scene-beat'});
+    await expect(scene).toBeVisible();
+    expect(receipts).toEqual(['first', 'second']);
+    const retired = page.waitForResponse('**/api/claude-agent/threads/first/plugin-load-receipt');
+    release();
+    await (await retired).finished();
+    await editor.press('Enter');
+    await expect(editor).toContainText('/scene-beat');
+    await expect(page.getByRole('listbox', {name: 'Chat commands'})).toBeHidden();
+    expect(references).toEqual(['deck-second']);
+    await expect(page.getByTestId('sent-count')).toHaveText('0');
+  } finally {
+    release();
     await server.close();
   }
 });

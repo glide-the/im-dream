@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Observe duplicate prevention inside the submitting document before navigation commits.
 // [Sync] 2026-12-18: Exercise production account layout, contrast and form keyboard access.
 // [Input] Original AuthProvider/AuthEntry and isolated public session/options DTOs.
 // [Sync] 2026-11-24: verify pressed and pending buttons, single submission and retained-form recovery in the iOS sheet.
@@ -5,7 +6,7 @@
 // [Pos] Provider-free browser regression; no real credentials, accounts, database or model requests.
 // [Sync] 2026-10-25: retry reloads the original page; credential errors retain the normal form interaction.
 // [Sync] 2026-11-02: qualify original login/register switching and host error delivery without creating accounts.
-import { expect, test, type ElementHandle, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createServer as createNetServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -225,24 +226,37 @@ test.describe('iOS login sheet feedback', () => {
       });
       try {
         const box = (await submit.boundingBox())!;
-        // Keep a reference to the visible document while its top-level POST is waiting for a response.
-        const element = await submit.elementHandle() as ElementHandle<HTMLButtonElement>;
+        // Observe the original document from its submit event. A new evaluate call
+        // can wait for the same navigation whose response this fixture is holding.
+        let feedback: unknown;
+        await page.exposeFunction('recordPendingFeedback', (sample: unknown) => { feedback = sample; });
+        await submit.evaluate(node => {
+          const button = node as HTMLButtonElement;
+          const form = button.form!;
+          form.addEventListener('submit', () => {
+            requestAnimationFrame(() => {
+              const { x, y, width, height } = button.getBoundingClientRect();
+              let duplicatePrevented = false;
+              document.addEventListener('submit', event => {
+                duplicatePrevented = event.target === form && event.defaultPrevented;
+              }, { once: true });
+              form.requestSubmit();
+              void (window as unknown as Window & {recordPendingFeedback: (value: unknown) => Promise<void>}).recordPendingFeedback({
+                label: button.textContent,
+                announcement: document.querySelector('[role="status"]')?.textContent,
+                allDisabled: Array.from(document.querySelectorAll('button')).every(control => control.disabled),
+                box: { x, y, width, height },
+                duplicatePrevented,
+              });
+            });
+          }, { once: true });
+        });
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
         await expect(submit).toHaveCSS('opacity', '0.72');
         await page.mouse.up();
         const label = mode === 'login' ? 'Signing in…' : 'Creating account…';
-        const feedback = await element.evaluate(button => {
-          const { x, y, width, height } = button.getBoundingClientRect();
-          return {
-            label: button.textContent,
-            announcement: document.querySelector('[role="status"]')?.textContent,
-            allDisabled: Array.from(document.querySelectorAll('button')).every(control => control.disabled),
-            box: { x, y, width, height },
-          };
-        });
-        expect(feedback).toEqual({ label, announcement: label, allDisabled: true, box });
-        await element.evaluate(button => button.form!.requestSubmit());
+        await expect.poll(() => feedback).toEqual({ label, announcement: label, allDisabled: true, box, duplicatePrevented: true });
         await expect.poll(() => posts.length).toBe(1);
       } finally { release(); }
       await expect(page.getByRole('alert')).toBeVisible();

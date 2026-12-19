@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Assert account-scoped Deck projection and the shared Settings return callback on both routes.
 // [Sync] 2026-12-18: Bind jumps to a ready editor, original owner, note content and latest visible request.
 // [Sync] 2026-11-01: include shared More theme mode and follow existing subscription copy/navigation owners.
 // [Input] Story Workspace sidebar, router, App Decks projection and subscription page sources.
@@ -83,7 +84,7 @@ test('Decks stays inside the workspace and projects the existing DeckManager int
   expect(ROUTER).toContain('decksContent: ReactNode;');
   expect(ROUTER).toContain('{decksContent}</div>');
   expect(ROUTER).toContain('story-workspace-decks-surface');
-  expect(APP).toContain('<StoryWorkspaceRouter\n            decksContent={storyWorkspaceDeckManager}');
+  expect(APP).toMatch(/<StoryWorkspaceRouter\s+key=\{user\?\.id\}\s+mobileMoreNonce=\{mobileMoreNonce\}\s+onMobileMoreOpenChange=\{setMobileMoreOpen\}\s+decksContent=\{storyWorkspaceDeckManager\}/);
   expect(APP).toContain('<DeckManager\n      onUpdate={handleDeckManagerUpdate}\n      onChatWithDeck={handleChatWithDeck}');
   expect(APP).toContain('onChatWithDeck={handleChatWithDeck}');
   expect(APP).not.toContain('onOpenDreamWithDeck');
@@ -143,7 +144,10 @@ test('subscription moves into the focused Settings layout', () => {
   expect(SETTINGS).toContain('StoryWorkspaceSubscriptionPage');
   expect(ROUTER).toContain("case 'settings':");
   expect(ROUTER).toContain("case 'subscription':");
-  expect(ROUTER).toContain('renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate)');
+  const render = 'renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate, onBackToApp)';
+  expect(ROUTER.slice(ROUTER.indexOf("case 'subscription':"), ROUTER.indexOf("case 'settings':"))).toContain(render);
+  expect(ROUTER.slice(ROUTER.indexOf("case 'settings':"))).toContain(render);
+  expect(SETTINGS).toContain("onClick={onBackToApp ?? (() => onNavigate('/story-workspace/dream'))}");
   expect(APP).not.toContain("setCurrentView('settings')");
   expect(SETTINGS).toContain('<section aria-labelledby=');
   expect(SETTINGS).toContain('className="story-workspace-settings__section"');

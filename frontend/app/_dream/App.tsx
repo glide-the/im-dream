@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Scope Calendar and voice sources to the account. Catalog ownership is independent of preference response order.
 // [Sync] 2026-12-18: Keep pending writing jumps and source reads with their visible page, account and unchanged editor.
 // [Sync] 2026-12-18: Scope writing feedback and More visibility to the active account, route and entry.
 // [Sync] 2026-12-18: Keep account prompts, settings return and writing comments scoped to the current screen.
@@ -92,7 +93,7 @@ import StateChooser from './components/StateChooser';
 import type { WritingChooserView, WritingContextRequest, WritingContextResult } from './components/Editor/WritingDocument.protocol';
 import type { ImportSummary, VoiceConfig } from './api/voiceApi';
 import { getBrowserCsrfToken } from './lib/browserSession';
-import { getVoices, getStateConfig } from './utils/voiceStorage';
+import { getStateConfig } from './utils/voiceStorage';
 import { getDefaultVoices, chatWithVoiceSSE, getPreferences, getSession, importLocalData, markFirstLoginCompleted, loadVoicesFromDecks, ensureVoiceThread } from './api/voiceApi';
 import { useMobile } from './utils/mobileDetect';
 import { CommentGroupCard, commentColors } from './components/CommentCard';
@@ -313,6 +314,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   useLayoutEffect(() => {
     activeAccount.current = account;
     setMobileMoreOpen(false);
+    setShowCalendarPopup(false);
     migrationBusy.current = false;
     setShowMigrationDialog(false);
     setPendingImport(null);
@@ -345,7 +347,12 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   const [showCalendarPopup, setShowCalendarPopup] = useState(false);
   useEffect(()=>{if(writingDocument)setShowEnergyBar(writingDocument.showEnergyBar);},[writingDocument?.showEnergyBar]);
 
-  const [voiceConfigs, setVoiceConfigs] = useState<Record<string, VoiceConfig>>({});
+  const [catalogVoices, setCatalogVoices] = useState<Record<string, VoiceConfig> | null>(null);
+  const [preferredVoices, setPreferredVoices] = useState<Record<string, VoiceConfig>>({});
+  const [defaultVoices, setDefaultVoices] = useState<Record<string, VoiceConfig>>({});
+  // A confirmed empty catalog after maintenance is authoritative. Only an
+  // initially empty catalog falls back to this account's preferences or defaults.
+  const voiceConfigs = catalogVoices ?? (Object.keys(preferredVoices).length ? preferredVoices : defaultVoices);
   // [Sync] 2026-07-08: track whether the dedicated Notion "具体配置页面" is open; navigating into it
   //                    replaces the whole Settings viewport instead of expanding inline within the
   //                    resource-link card, matching the connector interaction design's page navigation.
@@ -455,7 +462,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     hasPendingInput,
     isAuthenticated,
     browserTimezone,
-    setVoiceConfigs,
+    setVoiceConfigs: setPreferredVoices,
     setStateConfig
   });
 
@@ -750,10 +757,23 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   }, [selectedState]);
 
 
+  // Clear the previous owner's editor projection without changing any stored configuration.
+  const voiceRead = useRef(0);
+  useLayoutEffect(() => {
+    voiceRead.current++;
+    setCatalogVoices(null);
+    setPreferredVoices({});
+    setDefaultVoices({});
+    engineRef.current?.setVoiceConfigs({});
+  }, [account, engineRef]);
+
   // @@@ Fetch default voices from backend and load from deck system
   useEffect(() => {
-    let active = true;
+    if (isLoading || !isAuthenticated || !stillCurrent()) return;
+    const read = ++voiceRead.current;
+    const current = () => read === voiceRead.current && stillCurrent();
     getDefaultVoices().then(async backendVoices => {
+      if (!current()) return;
       const converted: Record<string, VoiceConfig> = {};
       for (const [name, data] of Object.entries(backendVoices)) {
         const v = data as Omit<VoiceConfig, 'name' | 'enabled'>;
@@ -766,24 +786,19 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
         };
       }
 
-      // @@@ Try loading from deck system first, then localStorage, then defaults
-      const deckVoices = isAuthenticated ? await loadVoicesFromDecks() : {};
-      if (!active) return;
-      const hasDecks = Object.keys(deckVoices).length > 0;
-      const configs = hasDecks ? deckVoices : (getVoices() || converted);
-      setVoiceConfigs(configs);
-
-      console.log(`📚 Loaded voices from: ${hasDecks ? 'deck system' : 'localStorage or defaults'}`);
-
-      // Update engine with voice configs
-      if (engineRef.current) {
-        engineRef.current.setVoiceConfigs(configs);
-      }
+      // Unscoped local voices belong to the explicit import flow. Preserve
+      // current account preferences if they arrived before the empty catalog.
+      const deckVoices = await loadVoicesFromDecks();
+      if (!current()) return;
+      if (Object.keys(deckVoices).length) setCatalogVoices(deckVoices);
+      else setDefaultVoices(converted);
+    }).catch(() => {
+      if (current()) console.error('Could not read the current voice configuration.');
     });
     return () => {
-      active = false;
+      if (voiceRead.current === read) voiceRead.current++;
     };
-  }, [engineRef, isAuthenticated]);
+  }, [engineRef, isAuthenticated, isLoading, stillCurrent]);
 
   // @@@ Update engine when voice configs change
   useEffect(() => {
@@ -1318,16 +1333,16 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   }, []);
 
   const handleDeckManagerUpdate = async () => {
-    // @@@ Reload voice configs from deck system.
-    console.log('Deck system updated, reloading voices...');
-    const updatedVoices = await loadVoicesFromDecks();
-    setVoiceConfigs(updatedVoices);
-
-    if (engineRef.current) {
-      engineRef.current.setVoiceConfigs(updatedVoices);
+    if (!isAuthenticated || !stillCurrent()) return;
+    const read = ++voiceRead.current;
+    try {
+      const updatedVoices = await loadVoicesFromDecks();
+      if (read !== voiceRead.current || !stillCurrent()) return;
+      setCatalogVoices(updatedVoices);
+      engineRef.current?.setVoiceConfigs(updatedVoices);
+    } catch {
+      if (read === voiceRead.current && stillCurrent()) console.error('Could not refresh the current voice configuration.');
     }
-
-    console.log(`✅ Loaded ${Object.keys(updatedVoices).length} enabled voices`);
   };
 
   const storyWorkspaceDeckManager = (
@@ -2374,7 +2389,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
 
       {showCalendarPopup && (
         <CalendarPopup
-          key={JSON.stringify([user?.id, state?.id])}
+          key={user?.id}
           onInsertArticle={async (href, title) => {
             const engine = engineRef.current;
             const note = engine?.getState();

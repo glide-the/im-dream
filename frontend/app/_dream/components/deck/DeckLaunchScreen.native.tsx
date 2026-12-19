@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Keep the measured icon targets above 44 points at fractional screen coordinates.
+// [Sync] 2026-12-19: Keep creation and catalog feedback in the scroll area and reserve empty states for completed reads.
 // [Sync] 2026-12-19: Share preview back with the native gesture and restore the original home scroll offset.
 // [Sync] 2026-12-19: Use one responsive heading, labeled actions and a search field separate from the preview cover.
 // [Sync] 2026-12-18: Announce the preview action separately from editing an owned Kastention.
@@ -21,10 +23,11 @@ import {isSystemDeckDisplay,isDeckHomeVisible,matchesDeckHomeQuery,deckPreviewVo
 
 interface Props {
   decks:Deck[];active:boolean;loading:boolean;error?:string;onRefresh:()=>void;
+  operationError?:string;pendingCreation?:boolean;onPreviewOpen?:()=>void;
   onTryDeck:(deck:Deck,voice:Voice,input?:string)=>void;
   onOpenSettings?:()=>void;onCreateDeck?:()=>void;creatingDeck?:boolean;onEditDeck?:(id:string)=>void;
 }
-export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,onTryDeck,onOpenSettings,onCreateDeck,creatingDeck,onEditDeck}:Props) {
+export default function DeckLaunchScreen({decks,active,loading,error,operationError,pendingCreation,onPreviewOpen,onRefresh,onTryDeck,onOpenSettings,onCreateDeck,creatingDeck,onEditDeck}:Props) {
   const {t,i18n}=useTranslation();
   const colors=useInkColors(),wide=useWindowDimensions().width>=768;
   const [query,setQuery]=useState(''),[agentType,setAgentType]=useState<'all'|'chat'>('all'),[previewId,setPreviewId]=useState<string|null>(null);
@@ -33,7 +36,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
   const eligible=decks.filter(deck=>deck.agent_type!=='dream' && isDeckHomeVisible(deck));
   const visible=eligible.filter(deck=>matchesDeckHomeQuery(deck,query) && (agentType==='all'||deck.agent_type===agentType));
   const preview=decks.find(deck=>deck.id===previewId&&deck.agent_type!=='dream');
-  const openPreview=(id:string)=>{setSearchFocused(false);setPreviewId(id);};
+  const openPreview=(id:string)=>{onPreviewOpen?.();setSearchFocused(false);setPreviewId(id);};
   const back=()=>{const y=homeOffset.current;setPreviewId(null);requestAnimationFrame(()=>homeScroll.current?.scrollTo({y,animated:false}));};
   const label=(text:string,kind:'primary'|'secondary'|'muted'='secondary',style:object={})=><InkLabel style={[{color:colors[`color-text-${kind}`]},style]}>{text}</InkLabel>;
   const tryDeck=(deck:Deck,voice:Voice,input?:string)=>{if(deck.agent_type!=='dream')onTryDeck(deck,voice,input);};
@@ -81,6 +84,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
   const actionColor = colors['color-text-secondary'];
   const createInk = colors['color-text-on-action'];
   const createLabel = t('deck.actions.createMenu');
+  const createDisabled=Boolean(creatingDeck||pendingCreation||loading);
   return <ScrollView ref={homeScroll} testID="native-deck-home" style={styles.fill}
     contentContainerStyle={[styles.content,styles.home]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
     scrollEventThrottle={100} onScroll={event=>{if(active)homeOffset.current=event.nativeEvent.contentOffset.y;}}>
@@ -96,8 +100,8 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
             {loading ? <ActivityIndicator color={actionColor}/> : <IconRefresh width={18} height={18} color={actionColor}/>}
           </Pressable>
           {onCreateDeck ? <Pressable accessibilityRole="button" accessibilityLabel={creatingDeck?t('deck.actions.creating'):createLabel}
-            disabled={creatingDeck} aria-busy={creatingDeck} onPress={onCreateDeck}
-            style={({pressed})=>[styles.createButton,{backgroundColor:colors['color-action-primary'],opacity:pressed?0.8:1}]}>
+            disabled={createDisabled} aria-busy={creatingDeck} onPress={onCreateDeck}
+            style={({pressed})=>[styles.createButton,{backgroundColor:colors['color-action-primary'],opacity:createDisabled?0.5:pressed?0.8:1}]}>
             <View style={styles.createIcon}>
               {creatingDeck ? <ActivityIndicator color={createInk} size="small"/> : <IconPlus width={16} height={16} color={createInk}/>}
             </View>
@@ -118,6 +122,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
         </View>
       </View>
     </View>
+    {operationError?<View accessibilityRole="alert">{label(operationError,'primary')}</View>:null}
     {error?<View accessibilityRole="alert">{label(error,'primary')}<Pressable accessibilityRole="button" onPress={onRefresh} disabled={loading} style={styles.back}>{label(t('deck.actions.retry'))}</Pressable></View>:null}
     <View style={styles.installed}>
       <View testID="native-deck-installed-heading" style={styles.installedHeading}>
@@ -133,7 +138,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
           <DeckAgentIcon name={deck.icon || 'brain'} size={24} color={deckAgentColor(deck.color || 'blue',colors)}/>
         </Pressable>)}
       </ScrollView>
-      {!eligible.length && !loading?label(t('deck.home.availableEmpty')):null}
+      {!eligible.length && !loading && !error?label(t('deck.home.availableEmpty')):null}
     </View>
     {eligible.length?<>
       <View accessibilityRole="tablist" accessibilityLabel={t('deck.creator.agentTypeFilter')} style={styles.filters}>
@@ -141,7 +146,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
           {label(`${t(`deck.creator.agentTypeTabs.${type}`)} ${eligible.filter(deck=>type==='all'||deck.agent_type===type).length}`,'primary')}
         </Pressable>)}
       </View>
-      {!visible.length?<View style={styles.section}>{label(t('deck.creator.noResults'))}<Pressable accessibilityRole="button" onPress={()=>{setQuery('');setAgentType('all');}} style={styles.back}>{label(t('deck.actions.clearFilters'))}</Pressable></View>:
+      {!visible.length?(loading||error?null:<View style={styles.section}>{label(t('deck.creator.noResults'))}<Pressable accessibilityRole="button" onPress={()=>{setQuery('');setAgentType('all');}} style={styles.back}>{label(t('deck.actions.clearFilters'))}</Pressable></View>):
         [false,true].map(system=><View key={String(system)} style={styles.section}>
           {label(t(system?'deck.home.systemListTitle':'deck.home.availableListTitle'),'primary',styles.sectionTitle)}
           <View style={styles.grid}>{visible.filter(deck=>isSystemDeckDisplay(deck)===system).map(deck=><Pressable key={deck.id} testID={`native-deck-card-${deck.id}`} accessibilityRole="button"
@@ -152,7 +157,7 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
               {label(`${t('deck.labels.agentType.chat')} · ${system?t('deck.labels.systemBuiltIn'):t('deck.labels.contentVersion',{version:deck.deck_version})}`,'muted',{fontSize:11})}
             </View>{label('›','muted',{fontSize:20})}
           </Pressable>)}</View>
-          {!visible.some(deck=>isSystemDeckDisplay(deck)===system)?label(t(system?'deck.home.systemListEmpty':'deck.home.availableListEmpty')):null}
+          {!loading&&!error&&!visible.some(deck=>isSystemDeckDisplay(deck)===system)?label(t(system?'deck.home.systemListEmpty':'deck.home.availableListEmpty')):null}
         </View>)}
     </>:null}
   </ScrollView>;
@@ -163,7 +168,7 @@ const styles=StyleSheet.create({fill:{flex:1,minWidth:0},content:{width:'100%',m
   topbar:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',minHeight:44,columnGap:8,rowGap:4},
   homeTitle:{fontSize:22,fontWeight:'600',maxWidth:'100%'},
   topActions:{flexDirection:'row',alignItems:'center',marginStart:'auto',gap:4,maxWidth:'100%'},
-  iconButton:{width:44,height:44,alignItems:'center',justifyContent:'center',borderRadius:8},
+  iconButton:{width:48,height:48,alignItems:'center',justifyContent:'center',borderRadius:8},
   createButton:{flexDirection:'row',alignItems:'center',justifyContent:'center',flexShrink:1,minHeight:44,minWidth:44,paddingHorizontal:12,paddingVertical:8,borderRadius:9,gap:4},
   createIcon:{width:20,height:20,alignItems:'center',justifyContent:'center'},
   createLabel:{minWidth:0,flexShrink:1,fontSize:14,fontWeight:'600'},

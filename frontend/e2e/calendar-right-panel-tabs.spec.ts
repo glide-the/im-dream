@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Observe Calendar dismissal and confirm the open journal before issuing a delayed delete.
 // [Sync] 2026-12-18: protect the open journal on Settings return, delayed reads and diary refresh failures.
 // [Sync] 2026-10-07: freeze each metadata fixture response mode before async date evaluation; recovery journeys await actual complete verification and settled two-row UI before fault injection.
 // [Sync] 2026-10-07: explicit-refresh completion waits for its fourth verification and cleared error; retained old title/idle state cannot stand in for the new request completing.
@@ -405,10 +406,15 @@ test('deleting the current journal still detaches it when Calendar closes before
   const diary = dialog.getByRole('tab', {name:'日记',exact:true});
   await diary.click();
   await dialog.getByRole('button',{name:'打开: 普通日历笔记仍然可见'}).click();
+  // The previous editor can already contain this text while the selection is pending.
+  await expect(dialog).toBeHidden();
   const editor = page.locator('textarea.writing-prose').first();
   await expect(editor).toHaveValue('普通日历笔记仍然可见');
+  await calendarButton.focus();
   await calendarButton.press('Enter');
+  await expect(dialog).toBeVisible();
   await diary.click();
+  await expect(dialog.getByText('当前笔记', { exact: true })).toBeVisible();
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
   let deletes = 0;

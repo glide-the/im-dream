@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Exercise scroll and explicit keyboard paging separately after deletion and retry.
 // [Sync] 2026-12-18: cover ordinary and Dream launch rejection, explicit retry and fallback navigation.
 // [Sync] 2026-12-18: delay DELETE to cover selection changes, account changes and the live composer.
 // [Sync] 2026-12-18: Mount Chat inside the production workspace to check the activity drawer against the bottom rail.
@@ -276,13 +277,18 @@ test('history paging retries preserve the next raw page after deletion and rejec
     await sidebar.locator('[data-activity-key="history:recent-0"]').hover(); await sidebar.locator('[data-activity-key="history:recent-0"]').getByRole('button', { name: '删除对话' }).click();
     await expect(sidebar.locator('[data-activity-key="history:recent-0"]')).toHaveCount(0);
     await expect(sidebar.locator('[data-activity-key="chat:recent-0"]')).toHaveCount(0);
-    fixture.failHistoryOffset = 19; await sidebar.getByRole('button', { name: '加载更多历史' }).click();
+    const loadMore = sidebar.getByRole('button', { name: '加载更多历史' });
+    await expect(loadMore).toBeEnabled();
+    fixture.failHistoryOffset = 19;
+    // Scrolling to the button already requests a page and unmounts the button while pending.
+    await body.evaluate((node) => { node.scrollTop = node.scrollHeight; });
     const historyError = sidebar.locator('.activity-sidebar__feedback--error').filter({ hasText: '历史暂时无法加载' }); await expect(historyError).toBeVisible();
+    expect(harness.reads.filter((read) => read.includes('limit=21&offset=19'))).toHaveLength(1);
     await expect(sidebar.getByText('已显示全部会话')).toHaveCount(0);
     fixture.failHistoryOffset = undefined; await historyError.getByRole('button').click();
     await expect(sidebar.locator('[data-activity-key="history:recent-20"]')).toHaveCount(1);
     await expect(sidebar.locator('[data-activity-key="history:recent-0"]')).toHaveCount(0);
-    expect(harness.reads.some((read) => read.includes('limit=21&offset=19'))).toBe(true);
+    expect(harness.reads.filter((read) => read.includes('limit=21&offset=19'))).toHaveLength(2);
     // A pre-delete reload response must not resurrect the row or overwrite its corrected consumed offset.
     await body.evaluate((node) => { node.scrollTop = 0; });
     let releaseHistory!: () => void; fixture.delayHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
@@ -290,7 +296,13 @@ test('history paging retries preserve the next raw page after deletion and rejec
     await sidebar.locator('[data-activity-key="history:recent-1"]').hover(); await sidebar.locator('[data-activity-key="history:recent-1"]').getByRole('button', { name: '删除对话' }).click();
     await expect(sidebar.locator('[data-activity-key="history:recent-1"]')).toHaveCount(0);
     fixture.delayHistory = undefined; releaseHistory(); await expect(sidebar.getByText('正在加载历史…')).toHaveCount(0);
-    await sidebar.getByRole('button', { name: '加载更多历史' }).click(); await expect(sidebar.locator('[data-activity-key="history:recent-21"]')).toHaveCount(1);
+    await expect(sidebar.locator('[data-activity-key="history:recent-39"]')).toHaveCount(1);
+    await loadMore.evaluate((node) => node.focus({ preventScroll: true }));
+    await expect(loadMore).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sidebar.locator('[data-activity-key="history:recent-40"]')).toHaveCount(1);
+    expect(harness.reads.filter((read) => read.includes('limit=21&offset=38'))).toHaveLength(1);
+    await expect(sidebar.locator('[data-activity-key="history:recent-21"]')).toHaveCount(1);
     await expect(sidebar.locator('[data-activity-key="history:recent-1"]')).toHaveCount(0);
     expect(harness.mutations).toEqual(['DELETE /api/claude-agent/threads/recent-0', 'DELETE /api/claude-agent/threads/recent-1']); expect(harness.pageErrors).toEqual([]);
   } finally { await harness.close(); }

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Serve the same fixture shell with the initial closed-state search parameter.
 // [Sync] 2026-12-18: cover initial close, folder reentry, late replies, revoked access and recoverable loads.
 // [Input] Original Web FileSidebar, shared Workspace API/model, public-shaped fixtures and installed Chrome.
 // [Output] DELETE/CSRF, failure recovery, folder upload/download and shared tree/read contracts without business data writes.
@@ -30,7 +31,7 @@ test.beforeAll(async()=>{
       React.createElement('button',{onClick:()=>setSession('thread-b')},'Switch Thread')),
     React.createElement(FileSidebar,{sessionId,open,onClose:()=>setOpen(false)}));
  }
- createRoot(document.querySelector('#root')).render(React.createElement(Harness));`;},configureServer(vite){vite.middlewares.use(async(req,res,next)=>{if(req.url!=='/workspace-sidebar')return next();res.setHeader('Content-Type','text/html');res.end(await vite.transformIndexHtml('/workspace-sidebar','<html><head><link rel="icon" href="data:,"></head><body style="margin:0"><div id="root"></div><script type="module" src="/workspace-sidebar.js"></script></body></html>'));});}}]});await server.listen();base=`http://127.0.0.1:${port}/workspace-sidebar`;
+ createRoot(document.querySelector('#root')).render(React.createElement(Harness));`;},configureServer(vite){vite.middlewares.use(async(req,res,next)=>{if(req.url?.split('?')[0]!=='/workspace-sidebar')return next();res.setHeader('Content-Type','text/html');res.end(await vite.transformIndexHtml('/workspace-sidebar','<html><head><link rel="icon" href="data:,"></head><body style="margin:0"><div id="root"></div><script type="module" src="/workspace-sidebar.js"></script></body></html>'));});}}]});await server.listen();base=`http://127.0.0.1:${port}/workspace-sidebar`;
 });
 test.afterAll(async()=>{await server?.close();});
 test.beforeEach(async({page})=>{page.on('pageerror',error=>{throw error;});});

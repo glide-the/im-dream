@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Isolate optimized modules per Playwright run so concurrent preview servers retain their dependency URLs.
 // [Sync] 2026-11-24: inject a reader failure at the component export independently of its shared data type.
 // [Sync] 2026-11-18: replay actual tab-numbered Read envelopes through the production message list and history recovery.
 // [Input] Production ChatMessageList/Modal/NotionRenderer and original public tool/history DTOs.
@@ -62,7 +63,8 @@ createRoot(document.querySelector('#root')).render(React.createElement(Harness))
 `;
 
 async function harness(rendererFault = false) {
-  const server = await createServer({root: fileURLToPath(new URL('../../../../../', import.meta.url)), configFile: false, logLevel: 'error',
+  const server = await createServer({root: fileURLToPath(new URL('../../../../../', import.meta.url)), configFile: false,
+    cacheDir: test.info().outputPath('vite-cache'), logLevel: 'error',
     optimizeDeps: {entries: [], include: ['react', 'react-dom/client', 'react/jsx-runtime', 'mermaid', 'react-notion-x', 'react-notion-x/third-party/code', 'htmlparser2', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm']},
     server: {host: '127.0.0.1', port: 0}, plugins: [{name: 'notion-preview-isolated-harness', enforce: 'pre',
       transform(code, id) {

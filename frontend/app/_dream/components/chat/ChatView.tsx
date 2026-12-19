@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep loaded history pages across deletion and discard pre-delete refreshes.
 // [Sync] 2026-12-18: scope delayed history deletions and keep landing drafts until queue handoff or Dream acceptance.
 // [Sync] 2026-12-18: align the landing composer and tab panels, keep short columns scrollable and restore keyboard history actions.
 // [Sync] 2026-12-18: restore explicit sidebar close focus and bound history search to the visible viewport.
@@ -622,18 +623,21 @@ function ChatViewContent({
     }
   }, [hasMoreThreads, isLoadingMoreThreads, isLoadingThreads, loadMoreThreads, threadHistoryMoreError]);
 
+  const cancelHistoryRead = useCallback(() => {
+    threadFetchRequestSeqRef.current += 1;
+    threadHistoryControllerRef.current?.abort();
+    threadLoadMoreInFlightRef.current = false;
+    setIsLoadingThreads(false);
+    setIsLoadingMoreThreads(false);
+  }, []);
+
   useEffect(() => {
     if (!threadSidebarOpen || !activity.active) return;
     void reloadThreads();
     return () => {
-      if (!threadHistoryActivityOwnedRef.current) return;
-      threadFetchRequestSeqRef.current += 1;
-      threadHistoryControllerRef.current?.abort();
-      threadLoadMoreInFlightRef.current = false;
-      setIsLoadingThreads(false);
-      setIsLoadingMoreThreads(false);
+      if (threadHistoryActivityOwnedRef.current) cancelHistoryRead();
     };
-  }, [threadSidebarOpen, activity.active, reloadThreads]);
+  }, [threadSidebarOpen, activity.active, reloadThreads, cancelHistoryRead]);
 
   useEffect(() => {
     if (activeThreadId || landingTab !== 'history') return;
@@ -1229,6 +1233,9 @@ function ChatViewContent({
     }
     historyPreview.forget(threadId);
     deletedThreadIdsRef.current.add(threadId);
+    // Keep a visible page and its cursor when a refresh started before DELETE.
+    // The first read still has to populate an empty history and filters tombstones.
+    if (threadHistoryConsumedIdsRef.current.size) cancelHistoryRead();
     if (threadHistoryConsumedIdsRef.current.delete(threadId)) {
       threadHistoryOffsetRef.current = Math.max(0, threadHistoryOffsetRef.current - 1);
     }
@@ -1252,7 +1259,7 @@ function ChatViewContent({
     setThreads((prev) => prev.filter((t) => t.id !== threadId));
     removeActivityChat(threadId);
     setThreadSearchResults((previous) => previous.filter((thread) => thread.id !== threadId));
-  }, [historyPreview, removeActivityChat]);
+  }, [cancelHistoryRead, historyPreview, removeActivityChat]);
 
   const defaultLandingQuickActions = useMemo(() => buildDefaultLandingQuickActions(t), [t]);
   const landingQuickActions = quickActions && quickActions.length > 0 ? quickActions : defaultLandingQuickActions;

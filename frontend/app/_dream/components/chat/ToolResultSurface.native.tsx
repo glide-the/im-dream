@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Deliver state, replies and disposal only to the owned local document via the session-aware script.
 // [Sync] 2026-10-31: close the scoped original MCP session before Native navigation removes its WebView.
 // [Input] One selected Thread/tool call, original persisted part and App-owned callbacks.
 // [Output] Persistent local MCP App/editor document, measured height and identity-matched domain events.
@@ -13,7 +14,7 @@ import {isEditorWriteTool,resolveEditorWriteJumpTarget,type EditorJumpToCellDeta
 import {resolveToolName} from './toolConfirmation';
 import type {ChatUserMessage} from './chatUserMessageIngress';
 import {MCP_APPS_HOST_MANIFEST} from './mcp-apps/host-policy';
-import {readToolResultEvent,toolResultDocumentUrl,toolResultNavigationAllowed,type ToolPart,type ToolResultReply,type ToolResultState,type ToolResultDispose} from './ToolResultDocument.protocol';
+import {readToolResultEvent,toolResultDocumentScript,toolResultDocumentUrl,toolResultNavigationAllowed,type ToolPart,type ToolResultReply,type ToolResultState,type ToolResultDispose} from './ToolResultDocument.protocol';
 const documents=new Set<{owner?:object;close:()=>Promise<void>}>();
 export async function closeToolResultDocuments(owner?:object):Promise<void>{
   await Promise.allSettled([...documents].filter(document=>owner===undefined||document.owner===owner).map(document=>document.close()));
@@ -32,7 +33,9 @@ export default function ToolResultSurface(props:ToolResultSurfaceProps){
   const disposal=useRef<{requestId:string;promise:Promise<void>;resolve:()=>void;timer:ReturnType<typeof setTimeout>}|null>(null);
   const [ready,setReady]=useState(false),[error,setError]=useState(false),[height,setHeight]=useState(64);
   let url='';try{url=toolResultDocumentUrl(props.origin);}catch{/* The App runtime owns the loopback origin. */}
-  function post(value:ToolResultState|ToolResultReply|ToolResultDispose){view.current?.injectJavaScript(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(JSON.stringify(value))}}));true;`);}
+  function post(value:ToolResultState|ToolResultReply|ToolResultDispose){
+    if(url)view.current?.injectJavaScript(toolResultDocumentScript(props.origin,value));
+  }
   function sync(){const current=latest.current;if(!id.current||disposal.current)return;post({type:'state',documentId:id.current,revision:++revision.current,threadId:current.threadId,toolCallId:current.part.toolCallId,part:current.part,presentation:current.presentation,editorCompleted:current.editorCompleted??false,settledToolCallIds:[...(current.settledToolCallIds??[])],active:current.active,theme,language:i18n.language});}
   function finishDisposal(){const pending=disposal.current;if(!pending)return;clearTimeout(pending.timer);disposal.current=null;pending.resolve();}
   function closeDocument():Promise<void>{

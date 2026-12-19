@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Establish the article position after its writing fonts load, before the first paper tap.
 // [Input] Actual Writing route, installed Chrome, isolated session/connector HTTP fixtures.
 // [Sync] 2026-11-25: verify the actual Calendar save payload against the closed text-cell shape.
 // [Output] Actual card/input geometry, explicit Calendar confirmation, cancellation and title-to-link identity across two articles, clipboard, undo and narrow-screen evidence.
@@ -86,6 +87,10 @@ for (const width of [1220, 360]) {
         ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
 
       await expect(card).toContainText('2026 11 24');
+      await card.evaluate(async element => {
+        element.getBoundingClientRect();
+        await document.fonts.ready;
+      });
       const bounds = (await card.boundingBox())!;
       await clickPaper(bounds.x + bounds.width + 12, bounds.y + bounds.height / 2);
       const row = page.getByRole('textbox', {name: '日记第 2 行'});

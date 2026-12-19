@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Name earlier-day loading and its pending state in the timeline.
 // [Sync] 2026-12-19: Provide a compact native preview and draft-management hint.
 // [Sync] 2026-12-18: Name navigation failures, accepted runs and confidence levels in both languages.
 // [Sync] 2026-12-18: Localize writing status and clipboard feedback.
@@ -536,6 +537,8 @@ const resources = {
         }
       },
       timeline: {
+        loadEarlier: "Load earlier days",
+        loadingEarlier: "Loading…",
         openImage: "View image for {{date}}",
         starredComments: "Starred comments",
         loadingComments: "Loading comments…",
@@ -1845,6 +1848,8 @@ const resources = {
         }
       },
       timeline: {
+        loadEarlier: "加载更早记录",
+        loadingEarlier: "正在加载更早记录…",
         openImage: "查看 {{date}} 的图片",
         starredComments: "星标评论",
         loadingComments: "正在读取评论…",

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep the inactive sandbox network choice legible and allow the control to grow with text.
 // [Sync] 2026-10-29: consume shared model-settings lifecycle; original Web DOM, CSS and business controls remain.
 // [Input] Shared Settings model/configuration state and original dashboard design tokens.
 // [Output] Original Web model, prompt, workspace, approval and tool environment controls.
@@ -238,7 +239,7 @@ export default function ModelConfigSection() {
           <p style={{ margin: '0 0 0.55rem', fontSize: '0.88rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
             代理网络访问
           </p>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.25rem', borderRadius: '999px', background: 'var(--color-disabled-bg)' }}>
+          <div role="group" aria-label="代理网络访问" style={{ display: 'inline-flex', width: '10rem', maxWidth: '100%', boxSizing: 'border-box', alignItems: 'center', gap: '0.25rem', padding: '0.25rem', borderRadius: '999px', background: 'var(--color-disabled-bg)' }}>
             {SANDBOX_NETWORK_ACCESS_OPTIONS.map((option) => {
               const active = sandboxNetworkEnabled === option.enabled;
               return (
@@ -248,12 +249,14 @@ export default function ModelConfigSection() {
                   onClick={() => handleSandboxNetworkAccessToggle(option.enabled)}
                   aria-pressed={active}
                   style={{
-                    minWidth: '4.6rem',
-                    height: '2.25rem',
+                    flex: '1 1 4.6rem',
+                    minWidth: '44px',
+                    minHeight: '44px',
+                    overflowWrap: 'anywhere',
                     border: 'none',
                     borderRadius: '999px',
                     background: active ? 'var(--color-bg-paper)' : 'transparent',
-                    color: active ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
+                    color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
                     cursor: 'pointer',
                     fontSize: '0.86rem',
                     fontWeight: 700,

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Identify the model combobox by its accessible name independently of its selected option.
 // [Sync] 2026-12-18: retain unknown run identities across dates, and isolate delayed mutations and conflict reads.
 // [Sync] 2026-12-18: require explicit model recovery without changing the user's task draft.
 // [Sync] 2026-10-07: edit v3 repeat presets, custom cadence, Chat mode and model through the production task DTO.
@@ -514,16 +515,19 @@ for (const alias of [null, 'retired-model']) {
     const edit = dialog.locator('.calendar-popup__task').first().getByRole('button', {name:/编辑/});
     await edit.click();
     const editor = page.getByRole('dialog', {name:/编辑/});
-    const model = editor.getByLabel('模型', {exact:true});
+    const model = editor.getByRole('combobox', {name:'模型',exact:true});
     const save = editor.getByRole('button', {name:'保存',exact:true});
     await expect(editor.getByRole('alert')).toContainText('模型目录暂不可用');
     await expect(save).toBeDisabled();
+    await expect(model).toBeDisabled();
     await expect(model).toHaveValue(alias ?? '');
     await editor.getByLabel('重复').selectOption('workdays');
     catalog = 'empty';
     await editor.getByRole('button',{name:'重试',exact:true}).click();
     await expect(editor.getByRole('alert')).toContainText('当前没有可用模型。');
     await expect(save).toBeDisabled();
+    await expect(model).toBeDisabled();
+    await expect(model).toHaveValue(alias ?? '');
     catalog = 'ready';
     await editor.getByRole('button',{name:'重试',exact:true}).click();
     await expect(model).toBeEnabled();
@@ -557,7 +561,7 @@ test('repeat presets and advanced Chat/model choices submit the v3 production DT
   await repeat.selectOption('hourly');
   await editor.getByRole('button', { name: '高级', exact: true }).click();
   await editor.getByLabel(/每次运行时都开启新聊天/).check();
-  await editor.getByLabel('模型').selectOption('dream-fast');
+  await editor.getByRole('combobox', {name:'模型',exact:true}).selectOption('dream-fast');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor).toBeHidden();
   expect(fixture.getEditBodies().at(-1)).toMatchObject({

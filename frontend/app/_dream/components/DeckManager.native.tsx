@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Retain successful draft receipts across read failures and prevent abandoned reads from opening an editor.
 // [Sync] 2026-12-19: Use the current management screen or related-thread modal as the single native back target.
 // [Sync] 2026-11-02: include the selected Deck or Agent name in the existing destructive confirmation.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
@@ -5,7 +6,7 @@
 // [Output] Native launcher, Settings/Work inventory and original maintenance workflows.
 // [Pos] Native Deck UI coordinator; App owns backend/session/catalog and business APIs retain authority.
 import NativeBackView from '../../../src/components/NativeBackView.native';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ActivityIndicator,Alert,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import type {Deck,Voice} from '../api/voiceApi';
@@ -35,6 +36,10 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
   const [creating,setCreating]=useState(false),[creatingVoice,setCreatingVoice]=useState<string|null>(null),[busy,setBusy]=useState<string|null>(null),[refreshing,setRefreshing]=useState(false),[operationError,setOperationError]=useState('');
   const [query,setQuery]=useState(''),[type,setType]=useState<'all'|'chat'>('all'),[status,setStatus]=useState<'all'|'enabled'|'disabled'>('all'),[page,setPage]=useState(1),[menu,setMenu]=useState<string|null>(null);
   const [related,setRelated]=useState<Deck|null>(null),[threads,setThreads]=useState<ChatHistoryThread[]>([]),[relatedLoading,setRelatedLoading]=useState(false),[relatedError,setRelatedError]=useState(''),[hasMore,setHasMore]=useState(false),[deletingThread,setDeletingThread]=useState<string|null>(null);
+  const [pendingDraft,setPendingDraft]=useState<{id:string|null}|null>(null),[readError,setReadError]=useState('');
+  const navigation=useRef(0),creatingNow=useRef(false),readingNow=useRef(false);
+  const leaveEntry=()=>{navigation.current++;};
+  useLayoutEffect(()=>{leaveEntry();},[active,work,editorId,related,menu]);
   const expired=useRef(onSessionExpired);expired.current=onSessionExpired;
   const read=useMemo<typeof fetch>(()=>async(input,init)=>{const response=await transport(input,init);if(response.status===401)expired.current?.();return response;},[transport]);
   const relatedGeneration=useRef(0),relatedController=useRef<AbortController|null>(null),mounted=useRef(true);
@@ -56,9 +61,75 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
     style={[styles.button,{borderColor:colors['color-border-paper'],opacity:disabled?0.5:1}]}>{label(text)}</Pressable>;
   const formatDate=(value?:string)=>!value||Number.isNaN(new Date(value).getTime())?t('deck.labels.updateUnknown'):new Intl.DateTimeFormat(i18n.resolvedLanguage==='zh'?'zh-CN':'en-US',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
   const owned=(id:string)=>{const deck=catalog.find(item=>item.id===id);if(!deck||isSystemDeckDisplay(deck))throw new Error(t('deck.labels.systemDeck'));return deck;};
-  const refresh=async()=>{setRefreshing(true);setOperationError('');try{await onRefresh();}catch(cause){setOperationError(cause instanceof Error?cause.message:t('deck.messages.loadFailed'));}finally{if(mounted.current)setRefreshing(false);}};
-  const mutate=async(id:string,action:()=>Promise<unknown>)=>{owned(id);setBusy(id);setOperationError('');try{await action();await onRefresh();}catch(cause){setOperationError(cause instanceof Error?cause.message:t('deck.messages.updateFailed'));throw cause;}finally{if(mounted.current)setBusy(null);}};
-  const create=async()=>{if(creating)return;setCreating(true);setOperationError('');try{const result=await createDeck({name:t('deck.defaults.newName'),description:t('deck.defaults.newDescription'),...DEFAULT_DECK_CREATE_VISUAL},read);await onRefresh();if(mounted.current){setEditorId(result.deck_id);}}catch(cause){setOperationError(cause instanceof Error?cause.message:t('deck.messages.createFailed'));}finally{if(mounted.current)setCreating(false);}};
+  const chinese=i18n.resolvedLanguage==='zh';
+  const unavailable=chinese?'已创建草稿，暂时无法读取。请重试读取。':'Draft created. Retry to load it.';
+  const unidentified=chinese?'已创建草稿，请前往设置核对。':'Draft created. Check it in Settings.';
+  const catalogError=error??readError;
+  const feedback=pendingDraft&&!refreshing&&!creating
+    ?[pendingDraft.id?unavailable:unidentified,catalogError].filter(Boolean).join(' '):catalogError;
+  const reload=async()=>{
+    try{
+      const next=await onRefresh();
+      if(mounted.current)setReadError('');
+      return next;
+    }catch(cause){
+      if(mounted.current&&error===undefined)setReadError(cause instanceof Error?cause.message:t('deck.messages.loadFailed'));
+      throw cause;
+    }
+  };
+  const refresh=async(draft=pendingDraft,entry=navigation.current)=>{
+    if(readingNow.current)return;
+    readingNow.current=true;
+    setRefreshing(true);
+    try{
+      const next=await reload();
+      if(!mounted.current||!draft)return;
+      // A successful response without a usable ID cannot identify a draft by name.
+      if(!draft.id){setPendingDraft(null);setOperationError(unidentified);return;}
+      const created=next.find(deck=>deck.id===draft.id&&deck.agent_type!=='dream');
+      if(!created||isSystemDeckDisplay(created))return;
+      setPendingDraft(null);
+      if(active&&entry===navigation.current)setEditorId(created.id);
+    }catch{
+      // The catalog owner reports the failure. Keep the receipt for a read-only retry.
+    }finally{
+      readingNow.current=false;
+      if(mounted.current)setRefreshing(false);
+    }
+  };
+  const mutate=async(id:string,action:()=>Promise<unknown>)=>{
+    owned(id);setBusy(id);setOperationError('');
+    try{
+      try{await action();}catch(cause){if(mounted.current)setOperationError(cause instanceof Error?cause.message:t('deck.messages.updateFailed'));throw cause;}
+      await reload();
+    }finally{if(mounted.current)setBusy(null);}
+  };
+  const create=async()=>{
+    if(!active||loading||creatingNow.current||readingNow.current||pendingDraft)return;
+    creatingNow.current=true;
+    setCreating(true);setOperationError('');
+    const entry=navigation.current;
+    let accepted=false;
+    try{
+      const result=await createDeck({name:t('deck.defaults.newName'),description:t('deck.defaults.newDescription'),...DEFAULT_DECK_CREATE_VISUAL},async(input,init)=>{
+        const response=await read(input,init);
+        accepted=response.ok;
+        return response;
+      }).catch(cause=>{
+        if(!accepted)throw cause;
+        return null;
+      });
+      if(!mounted.current)return;
+      const draft={id:typeof result?.deck_id==='string'&&result.deck_id.trim()?result.deck_id:null};
+      setPendingDraft(draft);
+      await refresh(draft,entry);
+    }catch(cause){
+      if(mounted.current)setOperationError(cause instanceof Error?cause.message:t('deck.messages.createFailed'));
+    }finally{
+      creatingNow.current=false;
+      if(mounted.current)setCreating(false);
+    }
+  };
   const saveDeck=(id:string,data:Partial<Deck>)=>mutate(id,()=>updateDeck(id,data,read));
   const voiceOwner=(id:string)=>{const deck=catalog.find(item=>item.voices?.some(voice=>voice.id===id));if(!deck)throw new Error(t('deck.messages.updateAgentFailed'));owned(deck.id);return deck;};
   const saveVoice=(id:string,data:Partial<Voice>)=>{const deck=voiceOwner(id);return mutate(deck.id,()=>updateVoice(id,data,read));};
@@ -84,8 +155,9 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
     {work?<ScrollView style={styles.fill} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" testID="native-deck-management">
       {!managementOnly?<View style={styles.wrap}>{button(`‹ ${t('settings.workspace.backToApp')}`,leaveWork)}{label(`${t('nav.settings')} / ${t('settings.workspace.navigation.work')}`)}</View>:null}
       <InkLabel accessibilityRole="header" style={[styles.title,{color:colors['color-text-primary']}]}>{t('deck.home.allTitle')}</InkLabel>
-      <View style={styles.wrap}>{button(creating?t('deck.actions.creating'):t('deck.actions.create'),()=>{void create();},creating)}{button(t('deck.actions.refresh'),()=>{void refresh();},refreshing||loading)}</View>
-      {operationError||error?<View accessibilityRole="alert">{label(operationError||error||'')}</View>:null}
+      <View style={styles.wrap}>{button(creating?t('deck.actions.creating'):t('deck.actions.create'),()=>{void create();},creating||loading||refreshing||!!pendingDraft)}{button(t('deck.actions.refresh'),()=>{void refresh();},creating||refreshing||loading)}</View>
+      {operationError?<View accessibilityRole="alert">{label(operationError)}</View>:null}
+      {feedback?<View accessibilityRole="alert">{label(feedback)}{button(t('deck.actions.retry'),()=>{void refresh();},loading||creating||refreshing)}</View>:null}
       <TextInput accessibilityLabel={t('deck.creator.searchLabel')} placeholder={t('deck.creator.searchPlaceholder')} value={query} onChangeText={value=>{setQuery(value);setPage(1);}} autoCorrect={false} autoCapitalize="none"
         placeholderTextColor={colors['color-text-muted']} style={[styles.input,{color:colors['color-text-primary'],borderColor:colors['color-border-paper']}]} />
       <View style={styles.wrap} accessibilityRole="tablist" accessibilityLabel={t('deck.creator.agentTypeFilter')}>{(['all','chat'] as const).map(value=><Pressable key={value} accessibilityRole="tab" accessibilityState={{selected:type===value}} onPress={()=>{setType(value);setPage(1);}} style={[styles.button,{backgroundColor:type===value?colors['color-bg-hover']:'transparent'}]}>
@@ -93,7 +165,7 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
       <View style={styles.wrap} accessibilityLabel={t('deck.creator.statusFilter')}>{(['all','enabled','disabled'] as const).map(value=><Pressable key={value} accessibilityRole="radio" accessibilityState={{checked:status===value}} aria-checked={status===value} onPress={()=>{setStatus(value);setPage(1);}} style={styles.button}>
         {label(t(value==='all'?'deck.creator.statusAll':`deck.labels.${value}`))}</Pressable>)}</View>
       {query||type!=='all'||status!=='all'?button(t('deck.actions.clearFilters'),()=>{setQuery('');setType('all');setStatus('all');setPage(1);}):null}
-      {!filtered.length&&!loading?label(t(catalog.length?'deck.creator.noResults':'deck.creator.empty')):null}
+      {!filtered.length&&!loading&&!creating&&!refreshing&&!feedback?label(t(catalog.length?'deck.creator.noResults':'deck.creator.empty')):null}
       {visible.map(deck=>{const system=isSystemDeckDisplay(deck),disabled=busy===deck.id;return <View key={deck.id} testID={`native-deck-work-${deck.id}`} style={[styles.row,{borderColor:colors['color-border-paper']}]}>
         <View style={styles.identity}><DeckAgentIcon name={deck.icon||'brain'} color={deckAgentColor(deck.color||'blue',colors)}/><Pressable accessibilityRole="button" accessibilityLabel={`${t('deck.actions.edit')} ${deck.name}`} disabled={system||disabled} accessibilityState={{disabled:system||disabled}} style={styles.grow} onPress={()=>setEditorId(deck.id)}>
           {label(`${deck.name}${system?` · ${t('deck.labels.system')}`:''}`)}{label(deck.description||t('deck.labels.noDescription'),true)}{label(`${t('deck.labels.agentType.chat')} · ${t('deck.labels.agentCount',{count:deck.voice_count||deck.voices?.length||0})}`,true)}
@@ -106,11 +178,11 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
       </View>;})}
       {pages>1?<View style={styles.wrap} accessibilityLabel={t('deck.pagination.ariaLabel')}>{button(t('deck.pagination.previous'),()=>setPage(value=>Math.max(1,value-1)),page===1)}{label(t('deck.pagination.summary',{page,pages}))}{button(t('deck.pagination.next'),()=>setPage(value=>Math.min(pages,value+1)),page===pages)}</View>:null}
       {refreshing||loading?<ActivityIndicator/>:null}
-    </ScrollView>:<>
-      {operationError?<View accessibilityRole="alert">{label(operationError)}</View>:null}
-      <DeckLaunchScreen decks={decks} active={active&&!editor&&!related} loading={loading||refreshing} error={error} onRefresh={()=>{void refresh();}} onTryDeck={onTryDeck}
+    </ScrollView>:
+      <DeckLaunchScreen decks={decks} active={active&&!editor&&!related} loading={loading||refreshing||creating} error={feedback} onRefresh={()=>{void refresh();}} onTryDeck={onTryDeck}
+        operationError={operationError} pendingCreation={!!pendingDraft} onPreviewOpen={leaveEntry}
         onOpenSettings={()=>setWork(true)} onCreateDeck={()=>{void create();}} creatingDeck={creating} onEditDeck={id=>{owned(id);setEditorId(id);}}/>
-    </>}
+    }
     {editor?<DeckEditorModal key={editor.id} active={active} deck={editor} isSystem={isSystemDeckDisplay(editor)} creatingVoiceId={creatingVoice} selectedVoiceId={selected[editor.id]??editor.voices?.find(voice=>voice.enabled)?.id??editor.voices?.[0]?.id??null}
       onSelectVoice={id=>setSelected(current=>({...current,[editor.id]:id}))} transport={read} onClose={()=>setEditorId(null)} onAddVoice={addVoice} onUpdateDeck={saveDeck} onUpdateVoice={saveVoice} onToggleVoice={(id,enabled)=>saveVoice(id,{enabled:!enabled})}
       onDeleteVoice={removeVoice} onVersionChanged={async()=>{await onRefresh();}} onChatWithDeck={useVoice}/>:null}

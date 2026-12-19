@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: reserve vertical touch input on the resize grip from touch-down, leaving the text scrollable.
+// [Sync] 2026-12-19: defer outer reader positioning until split measurement settles and the handle is released.
 // [Sync] 2026-12-19: Return to the presenting list and keep split resizing independent of the iOS edge gesture.
 // [Sync] 2026-12-18: keep detail controls and a scrollable body at every stop, with one evidence passage and named confidence.
 // [Sync] 2026-12-18: show a light source-aware reader header and scroll long notices separately from the detail handle.
@@ -32,6 +34,7 @@ export default function ReflectionBlogPage({active=true,report,timezone,initialS
   const sheet=useReflectionDetailSheet(),readingHeight=useRef(0),[measuredHeight,setMeasuredHeight]=useState(0);
   const fixedSplit=Boolean(selected)&&measuredHeight>0,detailHeight=measuredHeight*sheet.fraction,listHeight=measuredHeight-detailHeight;
   const reader=useRef<ScrollView>(null);
+  const dragging=useRef(false);
   const {fontScale}=useWindowDimensions();
   const [viewport,setViewport]=useState(0),[readingTop,setReadingTop]=useState(0);
   const [headerHeight,setHeaderHeight]=useState(minTarget+2*s.header.paddingVertical);
@@ -43,18 +46,22 @@ export default function ReflectionBlogPage({active=true,report,timezone,initialS
     ? Math.ceil((minTarget+headerHeight+playerHeight+minBody+StyleSheet.hairlineWidth)*100/sheet.minPercent)
     : 2*minTarget;
   useEffect(()=>{
-    if(!fixedSplit||!viewport)return;
-    // Reveal the split in a short viewport without changing the inner reading offset.
+    if(!fixedSplit||!viewport||resizing||measuredHeight<minReadingHeight)return;
+    // A late layout event can coincide with touch-down, before the resizing render.
+    // Scrolling the ancestor then would transfer the active handle gesture to it.
     const y=Math.min(readingTop+listHeight,Math.max(0,readingTop+measuredHeight-viewport));
-    reader.current?.scrollTo({y,animated:false});
-  },[fixedSplit,readingTop,measuredHeight,listHeight,viewport]);
+    const frame=requestAnimationFrame(()=>{
+      if(!dragging.current)reader.current?.scrollTo({y,animated:false});
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[fixedSplit,readingTop,measuredHeight,minReadingHeight,listHeight,viewport,resizing]);
   const {begin,move,finish}=sheet;
   const pan=useMemo(()=>PanResponder.create({
     onStartShouldSetPanResponder:()=>true,
-    onPanResponderGrant:event=>{setResizing(true);begin(event.nativeEvent.pageY,readingHeight.current);},
+    onPanResponderGrant:event=>{dragging.current=true;setResizing(true);begin(event.nativeEvent.pageY,readingHeight.current);},
     onPanResponderMove:(_event,gesture)=>move(gesture.moveY),
-    onPanResponderRelease:()=>{setResizing(false);finish();},
-    onPanResponderTerminate:()=>{setResizing(false);finish(true);},
+    onPanResponderRelease:()=>{dragging.current=false;setResizing(false);finish();},
+    onPanResponderTerminate:()=>{dragging.current=false;setResizing(false);finish(true);},
     onPanResponderTerminationRequest:()=>true,
   }),[begin,move,finish]);
   const open=async(url:string)=>{setLinkError(false);try{if(!url.startsWith('https://'))throw Error('REFLECTION_LINK_INVALID');await openLink(url);}catch{setLinkError(true);}};
@@ -96,7 +103,7 @@ export default function ReflectionBlogPage({active=true,report,timezone,initialS
       </Pressable>)}
     </ScrollView>
     {selected?<View testID="reflection-detail" style={[s.fill,fixedSplit?[s.fixedHeight,{height:detailHeight,flexBasis:detailHeight}]:null,{borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:c['color-border-paper']}]}>
-      <View {...pan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={t('analysis.detailResize.label')} accessibilityHint={t('analysis.detailResize.hint')} aria-valuemin={sheet.minPercent} aria-valuemax={sheet.maxPercent} aria-valuenow={Math.round(sheet.fraction*100)} accessibilityActions={[{name:'increment'},{name:'decrement'}]} onAccessibilityAction={event=>sheet.adjust(event.nativeEvent.actionName==='increment'?'up':'down')} style={{minHeight:minTarget,flexShrink:0,alignItems:'center',justifyContent:'center'}}>
+      <View {...pan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={t('analysis.detailResize.label')} accessibilityHint={t('analysis.detailResize.hint')} aria-valuemin={sheet.minPercent} aria-valuemax={sheet.maxPercent} aria-valuenow={Math.round(sheet.fraction*100)} accessibilityActions={[{name:'increment'},{name:'decrement'}]} onAccessibilityAction={event=>sheet.adjust(event.nativeEvent.actionName==='increment'?'up':'down')} style={gripStyle}>
         <View style={{width:36,height:4,borderRadius:2,backgroundColor:c['color-text-muted']}}/>
       </View>
       <View style={s.header} onLayout={event=>setHeaderHeight(event.nativeEvent.layout.height)}><Text style={[muted,{flex:1}]}>{t(`analysis.papers.${r.activeSection}.title`)} · {r.selectedItemIdx!+1} / {r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} style={button} onPress={()=>r.setSelectedItemIdx(null)}><Text style={text}>×</Text></Pressable></View>
@@ -117,6 +124,8 @@ export default function ReflectionBlogPage({active=true,report,timezone,initialS
   </NativeBackView>;
 }
 const minTarget=44;
+// RN Web decides whether to pan the ancestor before the scrollEnabled update reaches it.
+const gripStyle={minHeight:minTarget,flexShrink:0,alignItems:'center',justifyContent:'center',touchAction:'none'} as const;
 const serif=Platform.OS==='ios'?'Georgia':'serif';
 const s=StyleSheet.create({
   back:{minHeight:44,minWidth:44,maxWidth:'45%',justifyContent:'center'},

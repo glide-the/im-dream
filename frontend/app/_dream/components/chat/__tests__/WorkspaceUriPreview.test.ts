@@ -1,3 +1,6 @@
+// [Sync] 2026-12-19: Pre-scan Workspace Markdown dependencies before opening the generated test page.
+// [Sync] 2026-12-19: Isolate optimized modules per Playwright run so concurrent preview servers retain their dependency URLs.
+// [Sync] 2026-12-19: Check the full new export filename required by app-brand.md, retaining its Workspace and Thread identity.
 // [Input] Untrusted workspace:// Markdown references, mocked authenticated Workspace responses, and current Thread/Workspace state.
 // [Output] Parser and real-Chromium regression evidence for secure responsive thumbnails, fixed-sheet/content-only zoom, authenticated long-image export, reload, fallback, and compatibility paths.
 // [Pos] workspace URI Chat Markdown browser contract test in frontend/app/_dream/components/chat/__tests__
@@ -223,6 +226,17 @@ test('renders three authenticated Workspace images and preserves safe fallbacks 
   const server = await createServer({
     root: fileURLToPath(new URL('../../../../../', import.meta.url)),
     configFile: false,
+    cacheDir: test.info().outputPath('vite-cache'),
+    // The HTML module is generated at request time. Discover its imports before the first navigation.
+    optimizeDeps: {
+      entries: [
+        'app/_dream/components/chat/ChatMarkdown.tsx',
+        'app/_dream/components/chat/exportThreadImage.tsx',
+        'app/_dream/i18n.ts',
+        'app/_dream/contexts/WorkspaceContext.tsx',
+      ],
+      include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'html-to-image', 'mermaid'],
+    },
     logLevel: 'silent',
     server: { host: '127.0.0.1', port: harnessPort, strictPort: true },
     plugins: [{
@@ -513,7 +527,7 @@ test('renders three authenticated Workspace images and preserves safe fallbacks 
     expect(exportResult.parts).toBe(1);
     expect(exportResult.width).toBe(2160);
     expect(exportResult.height).toBeGreaterThan(2500);
-    expect(exportResult.fileName).toMatch(/^ink-memory-Workspace-export-thread-p\.png$/);
+    expect(exportResult.fileName).toBe('kastention-Workspace-export-thread-p.png');
     const exportRequests = fileRequests.slice(exportRequestsBefore);
     expect(exportRequests).toHaveLength(5);
     expect(exportRequests.every((request) => request.sessionId === 'thread-preview')).toBe(true);

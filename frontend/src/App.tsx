@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep catalog notices in the active Deck scroll area and runtime/configuration notices in the shell.
 // [Sync] 2026-12-19: Route iOS edge gestures, sheet dismissal and Android back to the visible page or panel.
 // [Sync] 2026-12-19: Keep the shared toolbar with Chat and let the Deck launcher, preview and management screens own their headings.
 // [Sync] 2026-11-27: dismiss history search when an authenticated task card opens its conversation.
@@ -239,6 +240,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
       await selectThread(taskCard.threadId,current);
     })().catch(()=>{if(current())setError(t('chat.activity.historyFailed'));});
   },[taskCard]);
+  const setupNotice=section==='chat'?setup.error:[setup.runtimeError,setup.configError].filter(Boolean).join(' ');
   const showSaver=saverVisible&&!idle.blocked;
   const covered = showSaver || activityOpen || scheduledDetail!==null || fileSidebarOpen || sketchOpen
     || sideChat!==null || workspaceUri!==null || history.searchOpen;
@@ -255,7 +257,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
         onSelectAgent={thread?voiceId=>{if(!selectedDeck?.voices?.some(voice=>voice.enabled && voice.id===voiceId))return;setBoundContext(current=>current.threadId===thread?{...current,voiceId}:current);}:undefined}/>}
         onNewChat={newChat} onToggleActivity={toggleActivity} onToggleWorkspace={toggleWorkspace} onShare={()=>{setActivityOpen(false);setFileSidebarOpen(false);setScheduledDetail(null);setWorkspaceUri(null);setSketchOpen(false);share.current?.open();}}/>}</View> : null}
     {session.remoteRunning && <Text accessibilityRole="text" style={{color:foreground}}>{t('chat.continuation.busy')}</Text>}
-    {writingRecoveryBlocked || error || setup.error || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setup.error || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setup.error)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
+    {writingRecoveryBlocked || error || setupNotice || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setupNotice || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setupNotice)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
     <NativeBackView route={sideChatBack} android={false} onBack={dismissSideChat}
       style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
       quickActions={buildDefaultLandingQuickActions(t)} quickActionsDisabled={!configLoaded} onSelectThread={id=>void selectThread(id)}
@@ -293,12 +295,12 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
           onStop={thread && canStop?stop:undefined} stopPending={stopping} loadingLabel={t(session.recovering?'chat.historyTurn.loading':'chat.inputDock.generating')} onOpenSketch={()=>setSketchOpen(true)}
           deckId={boundContext.threadId?boundContext.deckId:selection?.deckId} threadId={thread ?? undefined}
           workspaceEnabled={configLoaded && config.workspace_enabled!==false} workspaceSessionId={configLoaded && config.workspace_enabled ? thread ?? undefined : undefined}
-          agentSelection={{loading:setup.loading,error:setup.error||null,decks:thread?(selectedDeck?[selectedDeck]:[]):decks.filter(deck=>deck.enabled && deck.agent_type!=='dream'),selectedAgentId:thread?selectedVoice?.id:selection?.agentId,allowNone:!thread,onChange:value=>{if(thread){if(value&&selectedDeck?.voices?.some(voice=>voice.enabled&&voice.id===value.agentId))setBoundContext(current=>current.threadId===thread?{...current,voiceId:value.agentId}:current);}else setSelection(value);}}} onModelConfigSaved={()=>{void setup.refreshConfig().catch(()=>setError('配置暂时无法读取，请重试。'));}} onModelSessionExpired={()=>void refreshSession()} />
+          agentSelection={{loading:setup.loading,error:setup.error||null,decks:thread?(selectedDeck?[selectedDeck]:[]):decks.filter(deck=>deck.enabled && deck.agent_type!=='dream'),selectedAgentId:thread?selectedVoice?.id:selection?.agentId,allowNone:!thread,onChange:value=>{if(thread){if(value&&selectedDeck?.voices?.some(voice=>voice.enabled&&voice.id===value.agentId))setBoundContext(current=>current.threadId===thread?{...current,voiceId:value.agentId}:current);}else setSelection(value);}}} onModelConfigSaved={()=>{void setup.refreshConfig().catch(()=>undefined);}} onModelSessionExpired={()=>void refreshSession()} />
       </View>:null}
       </View>}
     /></NativeBackView>
     <View style={[styles.fill,section!=='decks'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='decks'} importantForAccessibility={section==='decks'?'auto':'no-hide-descendants'}>
-      <DeckManager decks={decks} active={section==='decks'} loading={setup.loading} error={setup.error} onRefresh={setup.refreshDecks} onSessionExpired={()=>void refreshSession()}
+      <DeckManager decks={decks} active={section==='decks'} loading={setup.loading||!origin} error={setup.catalogError} onRefresh={setup.refreshDecks} onSessionExpired={()=>void refreshSession()}
         onTryDeck={tryDeck} />
     </View>
     <View style={[styles.fill,section!=='more'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='more'} importantForAccessibility={section==='more'?'auto':'no-hide-descendants'}>
@@ -323,8 +325,8 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
           setEditorJump({nonce:++editorJumpNonce.current, detail:{cellId:cell.id,editorSessionId:source.id}});
           openSection('more');
         }} ownerId={ownerId} origin={origin} active={settingsActive} navigation={settingsNavigation}
-          decks={decks} loading={setup.loading} error={setup.error} onRefreshDecks={setup.refreshDecks} onTryDeck={tryDeck} onBack={back} logout={logout}
-          onSessionExpired={()=>void refreshSession()} onConfigSaved={()=>void setup.refreshConfig().catch(()=>setError('配置暂时无法读取，请重试。'))}/>}/>:null}
+          decks={decks} loading={setup.loading||!origin} error={setup.catalogError} onRefreshDecks={setup.refreshDecks} onTryDeck={tryDeck} onBack={back} logout={logout}
+          onSessionExpired={()=>void refreshSession()} onConfigSaved={()=>void setup.refreshConfig().catch(()=>undefined)}/>}/>:null}
     </View>
     {!onClose?<View accessibilityRole="tablist" style={styles.tabs}>{(['chat','decks','more'] as const).map(value => <Pressable key={value} testID={`main-tab-${value}`} accessibilityRole="tab" accessibilityState={{selected:section===value}} style={styles.action} onPress={() => openSection(value)}><InkLabel style={{color:foreground}}>{value==='chat'?t('nav.chat'):value==='decks'?t('nav.decks'):t('nav.more')}</InkLabel></Pressable>)}</View>:null}
   </KeyboardAvoidingView>

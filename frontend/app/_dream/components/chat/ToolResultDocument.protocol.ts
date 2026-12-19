@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Select the native cookie session before delivering state to the exact top-level tool document.
 // [Sync] 2026-10-31: bind explicit document disposal and acknowledgement to the same document/Thread/tool/request identity.
 // [Input] Original tool parts, selected Thread and fixed local document events.
 // [Output] Tool/document-bound state, one-message Chat requests and editor confirmation notifications.
@@ -35,6 +36,19 @@ export type ToolResultReply=z.infer<typeof result>;
 export type ToolResultEvent=z.infer<typeof event>;
 export const TOOL_RESULT_DOCUMENT_PATH='/native/tool-result';
 export function toolResultDocumentUrl(origin:string):string {composerDocumentUrl(origin);return origin.replace(/\/$/,'')+TOOL_RESULT_DOCUMENT_PATH;}
+export function toolResultDocumentScript(origin:string, message:ToolResultState|ToolResultReply|ToolResultDispose):string {
+  const url=toolResultDocumentUrl(origin);
+  // The independent WebView shares cookies, but does not inherit the app shell's host marker.
+  return `(() => {
+    if (window.top !== window || window.location.href !== ${JSON.stringify(url)}) return;
+    if (${message.type==='state'} && !window.__INK_NATIVE_HOST__) {
+      Object.defineProperty(window, '__INK_NATIVE_HOST__', {
+        value: Object.freeze({framework:'react-native'}), writable:false,
+      });
+    }
+    window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(JSON.stringify(message))}}));
+  })(); true;`;
+}
 export function readToolResultState(value:unknown):ToolResultState|null {const parsed=state.safeParse(value);return parsed.success?parsed.data:null;}
 export function readToolResultDispose(value:unknown):ToolResultDispose|null {const parsed=dispose.safeParse(value);return parsed.success?parsed.data:null;}
 export function readToolResultReply(value:unknown):ToolResultReply|null {const parsed=result.safeParse(value);return parsed.success?parsed.data:null;}

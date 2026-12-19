@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Check the actual rotation pivot of all three v4.2 hands.
 // [Input] Production Writing comments and EditorEngine, Dream re-entry, theme tokens and native StartupArtwork.
 // [Output] Keyboard feedback, composition-safe Voice replies, retry/search/navigation and theme/clock evidence.
 // [Pos] Isolated Playwright component journeys with production hooks and HTTP DTOs. No account, DB or model access.
@@ -420,6 +421,7 @@ async function checkArtwork(page: Page, mode: InkThemeMode, system: Scheme) {
   await expect(lines).toHaveCount(3);
   for (const [index, hex] of hands.entries()) {
     await expect(lines.nth(index)).toHaveCSS('stroke', 'rgb(' + rgb(hex).join(', ') + ')');
+    await expect(lines.nth(index)).toHaveAttribute('transform', /^rotate\(\d+ 625 650\)$/);
   }
   const shared = [...paper, ...text, 'color-border-focus', 'color-action-primary', 'color-text-on-action'] as const;
   const web = await page.evaluate(keys => {

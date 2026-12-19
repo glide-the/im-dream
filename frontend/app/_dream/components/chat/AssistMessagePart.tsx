@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Use the shared refresh icon at the original retry size.
 // [Sync] 2026-12-18: Announce clipboard results and keep the existing action available after failure.
 // [Sync] 2026-11-13: share the original message presentation with public and image read-only surfaces.
 // [Sync] 2026-10-10: bind image operation/model ownership and preserve real call identity through original authorization, files and history.
@@ -21,7 +22,7 @@ import type { UseChatHelpers } from '@ai-sdk/react';
 import CopyFeedback from './CopyFeedback';
 import { useCopy, useMessageTranslation } from '../../hooks/useCopy';
 import type { ChatMetadata } from '../../lib/chat-schema';
-import { IconCheck, IconCopy, IconLoader, IconTrash } from './Icons';
+import { IconCheck, IconCopy, IconLoader, IconRefresh, IconTrash } from './Icons';
 import ChatMarkdown from './ChatMarkdown';
 import type { ChatUserMessage } from './chatUserMessageIngress';
 
@@ -41,16 +42,6 @@ interface AssistMessagePartProps {
   workspaceSessionId?: string;
   afterContent?: ReactNode;
   onAddImageMaterial?: (file: File) => void;
-}
-
-function IconRefresh() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ width: '0.95rem', height: '0.95rem' }}>
-      <polyline points="23 4 23 10 17 10" />
-      <polyline points="1 20 1 14 7 14" />
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-    </svg>
-  );
 }
 
 function IconEllipsis() {
@@ -159,7 +150,7 @@ export const AssistMessagePart = memo(function AssistMessagePart({
           </ActionButton>
           {!readonly && prevMessage && sendMessage ? (
             <ActionButton title="Regenerate" onClick={() => void handleRetry()} disabled={isRetrying || isStreamLoading}>
-              {isRetrying ? <IconLoader style={{ width: '0.95rem', height: '0.95rem' }} /> : <IconRefresh />}
+              {isRetrying ? <IconLoader style={{ width: '0.95rem', height: '0.95rem' }} /> : <IconRefresh style={{ width: '0.95rem', height: '0.95rem' }} />}
             </ActionButton>
           ) : null}
           {!readonly ? (

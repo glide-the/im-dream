@@ -1,4 +1,5 @@
 'use client';
+// [Sync] 2026-12-19: Retry transient session reads in the original tool document, reserving expiry for a missing session.
 // [Sync] 2026-10-31: acknowledge Native disposal after original Host session cleanup; iframe messages retain their source boundary.
 // [Input] Original tool parts and document-bound native state; same-origin browser session owns authentication.
 // [Output] Original MCP App Host or editor confirmation/completion UI with matched Chat message acknowledgements.
@@ -23,6 +24,12 @@ function Content({state,emit,send}:{state:ToolResultState;emit:(event:Payload)=>
   const auth=useAuth();
   useEffect(()=>{if(!auth.isLoading&&!auth.isAuthenticated&&!auth.authError)emit({type:'session-expired'});},[auth.isLoading,auth.isAuthenticated,auth.authError,emit]);
   if(auth.isLoading)return <p role="status">{state.language.startsWith('zh')?'正在读取…':'Loading…'}</p>;
+  if(auth.authError)return <div className="tool-result-session-error">
+    <span role="alert">{state.language.startsWith('zh')?'暂时无法读取账户信息。':'Unable to check your session.'}</span>
+    <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent('ink:auth-state',{detail:{restore:true}}))}>
+      {i18n.t('chat.activity.retry',{lng:state.language})}
+    </button>
+  </div>;
   if(!auth.isAuthenticated)return <p role="alert">{state.language.startsWith('zh')?'请重新登录。':'Please sign in again.'}</p>;
   if(state.presentation==='editor'&&state.editorCompleted)return <EditorWriteCompletedCard toolName={resolveToolName(state.part)} input={(readToolInput(state.part)??{}) as Record<string,unknown>} output={getEditorWriteOutput(state.part,state.part.state==='output-error')}/>;
   return <ToolMessagePart part={state.part} threadId={state.threadId} presentation={state.presentation==='app-only'?'app-only':'complete'}

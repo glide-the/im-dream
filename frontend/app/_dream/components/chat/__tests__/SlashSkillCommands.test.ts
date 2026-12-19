@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep catalog demand and visible filtering aligned for valid and completed drafts.
 // [Sync] 2026-10-12: verify builtin compact is independent of Skill catalog and removes name collisions.
 // [Sync] 2026-11-02: expect the renamed application display text; existing behavior checks remain.
 // [Input] Backend common commands plus installed Claude-plugin inventories, Deck refs, and receipts.
@@ -15,6 +16,7 @@ import {
   mergeSkillCommands,
   resolveCommonSkillCommands,
   resolveInstalledSkillCommands,
+  skillCommandQuery,
   withBuiltinCompact,
 } from '../slashSkillCommands';
 
@@ -150,6 +152,10 @@ test('treats Markdown serializer trailing newlines as a standalone slash draft',
   // getMarkdown() serializes a standalone "/" paragraph as "/\n\n"; the trigger
   // must still fire while the intentional trailing space after a selection and
   // ordinary sentence text keep the menu closed.
+  expect(skillCommandQuery('/\n\n')).toBe('');
+  expect(skillCommandQuery('/DRAMA-P\n')).toBe('drama-p');
+  expect(skillCommandQuery('/drama-script ')).toBeNull();
+  expect(skillCommandQuery('/\ntext')).toBeNull();
   expect(filterInstalledSkillCommands('/\n\n', commands)).toHaveLength(13);
   expect(filterInstalledSkillCommands('/drama-p\n', commands).map((item) => item.command)).toEqual([
     '/drama-plan', '/drama-prompt', '/drama-promote', '/drama-payoff',

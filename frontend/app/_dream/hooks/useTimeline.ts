@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Preserve the visible date on first-page retries and use the current scroll callback for delayed reads.
 // [Sync] 2026-12-18: isolate image and comment retries and discard results after switching or closing the viewer.
 // [Input] Original Timeline session/picture/history reads and concrete platform storage/scroll callbacks.
 // [Output] One date range, report cursor, image and comment state shared by Web/native.
@@ -18,7 +19,10 @@ export default function useTimeline(options:Options){
  const {authenticated:isAuthenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll}=options;
  const owner=useRef({transport:options.transport??fetch,historyApi:options.historyApi??getAnalysisHistory,storage:options.storage??browserStorage});
  const {transport,historyApi,storage:localStorage}=owner.current;
- const rememberScrollRef=useRef(rememberScroll);rememberScrollRef.current=rememberScroll;
+ const rememberScrollRef=useRef(rememberScroll);
+ // A retry can reset the history cursor after the user has already scrolled.
+ // Only the initial bottom positioning takes precedence over the visible row.
+ rememberScrollRef.current=()=>{if(!pendingInitialScroll)rememberScroll();};
   const [days, setDays] = useState<TimelineDay[]>([]);
   const [sessionSummaries, setSessionSummaries] = useState<Map<string, SessionSummary>>(new Map());
   const [datesWithSessions, setDatesWithSessions] = useState<Set<string>>(new Set());
@@ -56,8 +60,8 @@ export default function useTimeline(options:Options){
     try {
       const page = await historyApi({ before: reset ? null : historyCursorRef.current, signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (!reset) rememberScrollRef.current();
       const reports = page.reports.map(historyReportForReading);
+      rememberScrollRef.current();
       setAnalysisReports(previous => reset ? appendHistoryReports([], reports) : appendHistoryReports(previous, reports));
       historyCursorRef.current = page.next_cursor;
       setHasMoreAnalyses(page.next_cursor !== null);
@@ -236,7 +240,7 @@ export default function useTimeline(options:Options){
     }
 
     const newDays = buildDayRange(actualStart, actualEnd);
-    rememberScroll();
+    rememberScrollRef.current();
 
     setDays(prev => {
       const existing = new Set(prev.map(d => d.date));
@@ -251,7 +255,7 @@ export default function useTimeline(options:Options){
     const reachedMin = actualStart.getTime() <= minDate.getTime();
     setHasMorePast(!reachedMin);
     setLoadingPast(false);
-  }, [days, hasMorePast, hasMoreAnalyses, historyError, initialLoading, pendingInitialScroll, isAuthenticated, loadRange, loadAnalysisHistory, loadingPast, rememberScroll]);
+  }, [days, hasMorePast, hasMoreAnalyses, historyError, initialLoading, pendingInitialScroll, isAuthenticated, loadRange, loadAnalysisHistory, loadingPast]);
 
   // @@@ Group items by date
   const timelineByDate = useMemo(() => {

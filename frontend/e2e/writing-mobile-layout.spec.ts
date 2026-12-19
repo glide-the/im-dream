@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Reopen the same diary and mood from acknowledged writes after failed autosave, explicit retry and a further edit.
 // [Sync] 2026-12-18: Keep a late day-change mood selection from writing into a separately opened note.
 // [Sync] 2026-12-18: Cover manual saves, late receipts and new-note recovery through the visible Writing controls.
 // [Sync] 2026-12-18: Cover centered page titles and reachable mood controls at compact widths.
@@ -23,7 +24,7 @@ if(!base)throw Error('E2E_WEB_BASE_REQUIRED');
 const evidence=process.env.INK_WRITING_EVIDENCE_DIR??'/tmp/ink-writing-mobile-implementation-20261101/validation';
 const states={happy:{name:'Happy',prompt:'happy'},ok:{name:'OK',prompt:'ok'},unhappy:{name:'Unhappy',prompt:'unhappy'}};
 async function open(page:Page,{width=390,height=844,selected='happy',document=false,long=false,fail=false,widgetOnly=false}:{width?:number;height?:number;selected?:string|null;document?:boolean;long?:boolean;fail?:boolean;widgetOnly?:boolean}={}){
- const f=await installReflectionFixtures(page),writes:unknown[]=[],saves:{session_id:string;editor_state?:{cells:{content?:string}[]}}[]=[],errors=f.errors;let failNext=fail;
+ const f=await installReflectionFixtures(page),writes:unknown[]=[],saves:{session_id:string;name?:string;editor_state?:{cells:{content?:string}[]}}[]=[],errors=f.errors;let failNext=fail;
  if(fail)f.allowHttpError(503,'/api/preferences');
  await page.addInitScript(()=>{
   localStorage.setItem('ink-language','zh');
@@ -35,7 +36,12 @@ async function open(page:Page,{width=390,height=844,selected='happy',document=fa
  }}}));
  await page.route('**/api/preferences',async route=>{
   if(route.request().method()==='GET')return route.fulfill({json:{first_login_completed:true,timezone:'UTC',selected_state:selected,updated_at:'2026-09-28T12:00:00Z',state_config:{states,greeting:long?'Today is a day to explore how you feel. '.repeat(45):'How are you feeling today?'}}});
-  const body=route.request().postDataJSON();if('selected_state' in body){writes.push(body);if(failNext){failNext=false;return route.fulfill({status:503,json:{detail:'fixture preference save failed'}});}}
+  const body=route.request().postDataJSON();
+  if('selected_state' in body){
+   writes.push(body);
+   if(failNext){failNext=false;return route.fulfill({status:503,json:{detail:'fixture preference save failed'}});}
+   selected=body.selected_state;
+  }
   return route.fulfill({json:{success:true}});
  });
  await page.route('**/api/sessions',async route=>{if(route.request().method()!=='POST')return route.fallback();saves.push(route.request().postDataJSON());return route.fulfill({json:{success:true}});});
@@ -258,6 +264,83 @@ for (const mode of ['light','dark'] as const) test('manual save failure preserve
   await expect(editor).toHaveValue(text);
   expect(writes).toEqual([id,id]);
   expect(errors).toEqual([]);
+});
+
+test('Writing reopens the same note and mood after a failed save, retry and further editing', async ({page}) => {
+  const {f, writes, saves, errors} = await open(page);
+  const id = 'note_existing_qa';
+  const original = '普通日历笔记仍然可见';
+  const editor = page.locator('textarea.writing-prose').first();
+  const header = page.locator('.writing-page-header');
+  const mood = header.getByRole('button',{name:'OK',exact:true});
+  const snapshot = (content:string) => ({
+    session_id:id,
+    editor_state:{id,selectedState:'ok',cells:[{type:'text',content}]},
+  });
+  await expect(editor).toHaveValue(original);
+  await header.getByRole('button',{name:'Happy',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'OK',exact:true}).click();
+  await expect(mood).toBeVisible();
+  await expect.poll(() => saves.at(-1),{timeout:10000}).toMatchObject(snapshot(original));
+  expect(writes).toEqual([{selected_state:'ok'}]);
+
+  // Keep both attempts offline. Wait for the actual autosave instead of racing its timer.
+  const rejected:unknown[] = [];
+  let unavailable = true;
+  f.allowHttpError(503,'/api/sessions');
+  await page.route('**/api/sessions', route => {
+    if (!unavailable || route.request().method() !== 'POST') return route.fallback();
+    rejected.push(route.request().postDataJSON());
+    return route.fulfill({status:503,json:{detail:'Writing fixture storage unavailable'}});
+  });
+  await page.setViewportSize({width:1280,height:844});
+  const manual = page.getByRole('button',{name:'Save today',exact:true});
+  await expect(manual).toBeVisible();
+  const edited = 'Morning notes. 今天的正文需要在重新打开后保留。';
+  await editor.fill(edited);
+  await expect.poll(() => rejected.length,{timeout:10000}).toBe(1);
+  await manual.click();
+  const failed = page.getByRole('alert').filter({hasText:'保存失败，请重新保存。'});
+  await expect(failed).toBeVisible();
+  await expect(editor).toHaveValue(edited);
+  expect(rejected).toMatchObject([snapshot(edited),snapshot(edited)]);
+  expect(saves.at(-1)).toMatchObject(snapshot(original));
+
+  unavailable = false;
+  await manual.click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+  expect(saves.at(-1)).toMatchObject(snapshot(edited));
+
+  // Return only the last successful POST for this ID, independent of the live editor.
+  await page.route('**/api/sessions/'+id, route => {
+    const saved = saves.at(-1);
+    if (route.request().method() !== 'GET' || saved?.session_id !== id) return route.fallback();
+    return route.fulfill({json:{id:saved.session_id,name:saved.name,editor_state:saved.editor_state,
+      created_at:'2026-09-28T07:30:00Z',updated_at:'2026-09-28T12:00:00Z'}});
+  });
+  const reopen = async (content:string) => {
+    const read = (path:string) => page.waitForResponse(response =>
+      response.request().method() === 'GET' && response.ok() && new URL(response.url()).pathname === path);
+    await Promise.all([read('/api/sessions/'+id),read('/api/preferences'),page.reload({waitUntil:'domcontentloaded'})]);
+    await expect(editor).toHaveValue(content);
+    await expect(mood).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText:'保存失败'})).toHaveCount(0);
+  };
+  await page.setViewportSize({width:390,height:844});
+  await header.getByRole('button',{name:'← 更多',exact:true}).click();
+  await page.getByRole('dialog',{name:'更多',exact:true}).getByRole('button',{name:'写作',exact:true}).click();
+  await expect(editor).toHaveValue(edited);
+  await reopen(edited);
+  const continued = edited + ' 接着写完今天的记录。';
+  await editor.fill(continued);
+  await expect.poll(() => saves.at(-1),{timeout:10000}).toMatchObject(snapshot(continued));
+  await reopen(continued);
+  expect([...new Set(saves.map(save => save.session_id))]).toEqual([id]);
+  expect(writes).toEqual([{selected_state:'ok'}]);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain('console: Auto-save failed:');
+  expect(errors[0]).toContain('Writing fixture storage unavailable');
 });
 
 test('new note retains the previous draft through a failure and edits while a retry is pending', async ({page}) => {
