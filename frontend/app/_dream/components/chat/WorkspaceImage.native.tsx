@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Handle edge back in the standalone image modal. Embedded images use the file preview owner.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Strict Workspace image URI, selected Thread, original availability and native resource leases.
 // [Output] Original image card/full-size preview, system download and explicit add-material ownership transfer.
@@ -5,6 +6,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Image,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,View,useWindowDimensions} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {workspaceResources,type WorkspaceAvailability,type WorkspaceResources} from '../../../../src/platform/workspaceFiles.native';
@@ -47,8 +49,9 @@ export default function WorkspaceImage({uri,threadId,availability,alt,resources=
       {file&&!failure?<Pressable accessibilityRole="button" accessibilityLabel={t('chat.workspaceFile.previewAction',{name:title})} onPress={()=>setExpanded(true)} style={[styles.frame,{backgroundColor:colors['color-bg-paper'],borderColor:colors['color-border-paper']}]}>{picture(false)}<View style={styles.badge}><IconMaximize width={16} height={16} color={colors['color-text-primary']}/><InkLabel style={{color:colors['color-text-primary']}}>{t('chat.workspaceFile.previewBadge')}</InkLabel></View></Pressable>:null}
     </>:null}
     <Modal visible={expanded} animationType="fade" presentationStyle="fullScreen" onRequestClose={close} supportedOrientations={['portrait','landscape']}>
-      {surface}
-
+      <NativeBackView route={expanded ? 'chat-workspace-image' : null} onBack={close} android={false}>
+        {surface}
+      </NativeBackView>
     </Modal>
   </View>;
 }

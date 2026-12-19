@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-19: 原生端登记页面级手势、系统返回与侧聊窗口分发。 -->
 <!-- [Sync] 2026-12-19: 说明关于页有序仓库导航及原生按行恢复。 -->
 <!-- [Sync] 2026-11-01: 移动应用PRD迁至docs/prd/mobile-app/mobile-app.md，更新现行引用，保留历史回执。 -->
 <!-- [Sync] 2026-11-01: 写作排版、心情滚动与页头入口的最小实现归writing-mobile-layout；设备与浏览器资格分项。 -->
@@ -1875,7 +1876,7 @@ stateDiagram-v2
 - Try now和示例调用App的原newChat，分别设置空稿或示例稿及Deck/Agent。原`AIInputDock.native`的prefill/prefillNonce接收意图，原Send独立触发生产提交。目录/预览/选择均无模型请求、自动提交或业务写入。
 - 原MarkdownInputEditor在placeholder变化时由useEditor重建Tiptap。value、editable及ARIA属性同步effect只操作存活实例；已销毁实例退出当前effect，新实例接收原value及属性。该检查覆盖首次ready同时提供非空稿与placeholder的时序，Markdown解析、输入、IME、权限和提交合同保持。Native局部文档在RN Debug构建开放标准WebKit检查入口，Release关闭；业务页面与远程网页范围保持。
 - 普通Chat/Decks/More切换只隐藏场景，保留Chat输入及上传资源；关闭键盘与局部浮层。显式New/试用重置本地选择，原Thread reader停止读取，服务端任务继续原生命周期。停止任务继续由原Stop负责。
-- 返回列表恢复查询和滚动位置；Android硬件返回在Deck预览激活时消费，离开栏目或组件卸载移除监听。iOS沿可见返回入口及辅助功能Escape。进程重开重新读取原目录，页面查询和预览选择按本地初始状态建立。
+- 返回列表恢复查询和滚动位置；Android硬件返回在Deck预览激活时消费，离开栏目或组件卸载移除监听。iOS 支持从内容左缘右滑、点击原返回按钮及辅助功能 Escape。进程重开重新读取原目录，页面查询和预览选择按本地初始状态建立。
 
 ### 实例生命周期
 
@@ -2577,6 +2578,7 @@ stateDiagram-v2
 | 本地未确认保存记录 | [memoryBehavior.native](../../../frontend/src/platform/memoryBehavior.native.ts#L7)沿原ink-memory-behavior-pending-v1，JSON带owner、requestId、expected_revision和desired | iOS复用内置Settings；读取匹配当前owner；清除前匹配同一requestId；Web保留sessionStorage | 原生持久化跨进程资格独立验收；显示偏好三项键集合保持 |
 | 请求ID | [InkReactNative.swift](../../../frontend/ios/InkMemory/InkReactNative.swift#L37)、[ObjC导出](../../../frontend/ios/InkMemory/InkRuntimeModule.m#L13) | 原模块调用Foundation UUID；Web沿原crypto.randomUUID；重试复用原ID和请求体 | 新方法需目标编译和实际桥接检查 |
 | 订阅读取 | [原订阅Hook](../../../frontend/app/_dream/hooks/story-workspace/useStoryWorkspaceSubscription.ts#L116)、[Native页面](../../../frontend/app/_dream/views/story-workspace/StoryWorkspaceSubscriptionPage.native.tsx#L24) | 沿原Product API注入clientFetch；三栏信息/额度/方案、失败保留快照与显式重读保持 | 未新增开通、支付、续费按钮；真实账本写入退出本阶段范围 |
+| 原生页面返回 | [NativeBackView](../../../frontend/src/components/NativeBackView.native.tsx)、[InkEdgeBack](../../../frontend/ios/InkMemory/InkReactNativeBridge.m) | iOS 视图注册局部手势，Android 使用 BackHandler。覆盖时移除底层监听，Modal 由 onRequestClose 分发。 | [返回顺序](ui-guidelines-interaction.md#原生端手势与返回顺序) |
 | 关于展示 | [aboutPresentation](../../../frontend/app/_dream/components/aboutPresentation.ts)、[Native About](../../../frontend/app/_dream/components/AboutView.native.tsx) | 两端共用 ABOUT_REPOSITORIES。网页按顺序提供独立链接，原生 RepositoryLink 经 openExternalLink 调用 Linking.openURL | 每行独立记录打开状态，失败后重新选择同一行，其他行的结果保持 |
 | 平台兼容 | 原订阅Hook使用DOMException；Native Hook采用显式字段复制 | DOMException构造器先检查存在；配置复制保留字段和值，无Hermes structuredClone依赖 | Web分支与原HTTP行为保持 |
 

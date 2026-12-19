@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Give image and report their own back actions before leaving the retained timeline.
 // [Sync] 2026-12-18: keep the historical thumbnail and offer localized image and comment retry actions.
 // [Sync] 2026-10-29: retain original narrow card typography, size, opacity, dots and placeholder gradient.
 // [Sync] 2026-10-29: ignore hidden/report layout events so they cannot overwrite the saved anchor or load earlier days.
@@ -5,6 +6,7 @@
 // [Output] Native Timeline with the original date/report rows, historical image/comments and earlier-page reads.
 // [Pos] More destination; list and report instances persist while hidden, server tasks remain independently owned.
 // [Sync] 2026-10-29: share Web data state and card geometry; native scroll/image controls replace DOM access.
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Image,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
@@ -35,7 +37,7 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
  useEffect(()=>{if(!active||report||data.initialLoading||data.historyLoading||!pendingInitialScroll||!viewport)return;const frame=requestAnimationFrame(()=>initialBottom(Math.max(80,(data.timelineRows.length-1)*SLOT_HEIGHT+CARD_HEIGHT+44)));return()=>cancelAnimationFrame(frame);},[active,report,data.initialLoading,data.historyLoading,pendingInitialScroll,viewport,data.timelineRows.length]);
  const first=Math.max(0,Math.floor(Math.max(0,scrollTop-20)/SLOT_HEIGHT)-5),last=viewport?Math.min(data.timelineRows.length,first+Math.ceil(viewport/SLOT_HEIGHT)+11):data.timelineRows.length;
  const {viewingImage:image,comments,visibleComments}=data;
- return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
+ return <NativeBackView route={active&&!report&&!image?'timeline':null} onBack={onBack} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
   <View style={[s.fill,report?s.hidden:undefined]} accessibilityElementsHidden={Boolean(report)} importantForAccessibility={report?'no-hide-descendants':'auto'}>
    <View style={s.header}><Pressable accessibilityRole="button" onPress={onBack} style={button}><InkLabel style={text}>{`← ${t('nav.more')}`}</InkLabel></Pressable><InkLabel accessibilityRole="header" style={[s.heading,text]}>{t('nav.timeline')}</InkLabel></View>
    {data.initialLoading?<ActivityIndicator color={c['color-text-primary']}/>:<ScrollView ref={scroller} accessibilityLabel={t('nav.timeline')} style={s.fill} scrollEventThrottle={32}
@@ -63,9 +65,10 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
     </View>
    </ScrollView>}
   </View>
-  {report?<ReflectionBlogPage key={report.id} report={report} timezone={timezone} backLabel={t('nav.timeline')} onBack={()=>setReport(null)}/>:null}
+  {report?<ReflectionBlogPage active={active&&!image} key={report.id} report={report} timezone={timezone} backLabel={t('nav.timeline')} onBack={()=>setReport(null)}/>:null}
   <Modal visible={Boolean(image)&&active} animationType="fade" onRequestClose={data.closeImage} supportedOrientations={['portrait','landscape']}>
-   {image?<SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-app']}]}><View style={s.header}><InkLabel style={[text,{flex:1}]}>{formatDate(image.date+'T12:00:00',dateLocale)}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={data.closeImage} style={button}><InkLabel style={text}>×</InkLabel></Pressable></View>
+   {image?<NativeBackView android={false} route={active?`timeline-image:${image.date}`:null} onBack={data.closeImage}>
+    <SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-app']}]}><View style={s.header}><InkLabel style={[text,{flex:1}]}>{formatDate(image.date+'T12:00:00',dateLocale)}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={data.closeImage} style={button}><InkLabel style={text}>×</InkLabel></Pressable></View>
     <Image source={{uri:imageUri(image.full_base64||image.base64)}} accessibilityLabel={image.prompt} resizeMode="contain" style={{width:'100%',height:'40%'}}/>
     <ScrollView contentContainerStyle={s.comments}>
      {data.imageFailed && <View><InkLabel accessibilityRole="alert" style={body}>{t('timeline.imageFailed')}</InkLabel>
@@ -79,8 +82,9 @@ export default function CollectionsView({timezone,authenticated,api,voiceConfigs
      </View>)}
      {!data.commentsFailed && !data.loadingCommentsForDate && <InkLabel style={muted}>{t('timeline.entryCount',{count:comments.length})}</InkLabel>}
     </ScrollView>
-   </SafeAreaView>:null}
+    </SafeAreaView>
+   </NativeBackView>:null}
   </Modal>
- </View>;
+ </NativeBackView>;
 }
 const s=StyleSheet.create({fill:{flex:1,minHeight:0},hidden:{display:'none'},header:{paddingHorizontal:16,paddingVertical:8,gap:12,flexDirection:'row',alignItems:'center'},heading:{fontSize:22},date:{fontSize:13,fontWeight:'600',marginBottom:4},button:{minHeight:44,minWidth:44,padding:10,justifyContent:'center',alignItems:'center',borderWidth:StyleSheet.hairlineWidth,borderRadius:22},earlier:{position:'absolute',top:0,alignSelf:'center',zIndex:1000},card:{flex:1,padding:8,gap:12,flexDirection:'row',alignItems:'center',borderRadius:8},thumbnail:{width:64,height:64,borderRadius:6},placeholder:{alignItems:'center',justifyContent:'center'},comments:{padding:16,gap:16},comment:{borderWidth:StyleSheet.hairlineWidth,borderRadius:8,padding:16,gap:12}});

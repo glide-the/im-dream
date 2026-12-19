@@ -2,6 +2,7 @@
 // [Sync] 2026-12-18: name each record menu and reserve empty states for confirmed reads.
 // [Sync] 2026-11-13: copy/view/settings overlay and shared-access controls match the Web management flow.
 // [Sync] 2026-11-12: format display labels and counts as single strings for the original native typography adapter.
+// [Sync] 2026-12-19: Route back through the access panel, share overlay, category and external links overview.
 // [Input] Shared link-management hook, native account/visibility and original system actions.
 // [Output] Native overview/records, copy/view/settings overlay and access/recovery controls.
 // [Pos] Native Settings presenter; it shares the production API and business state with Web.
@@ -9,6 +10,7 @@ import {useEffect, useState} from 'react';
 import {Modal, NativeModules, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import InkLabel from '../../../../src/components/InkLabel.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {openExternalLink} from '../../../../src/platform/externalLinks.native';
 import {useExternalLinks, type OpenShareSource} from '../../hooks/useExternalLinks';
@@ -33,8 +35,12 @@ export default function ExternalLinksSettings({ownerId, origin, active, transpor
     } catch (failure) {if (addressReady) setDetails(share.id); model.setError(t(failure instanceof ShareApiError && failure.status === 410 ? 'externalShare.noLongerActive' : !open && addressReady ? 'noteShare.copyManually' : 'externalShare.openFailed'));}
   }
   const closeOverlay = () => {if (accessOpen) setAccessOpen(false); else {setMenu(null); setSettings(null);}};
-  return <><ScrollView style={s.fill} contentContainerStyle={s.body}>
-    {button('‹ ' + (model.kind ? t('externalShare.title') : t('nav.settings')), () => {setMenu(null); setDetails(null); if (model.kind) model.setKind(null); else onBack();})}
+  const back = () => {setMenu(null); setDetails(null); if (model.kind) model.setKind(null); else onBack();};
+  const overlayVisible = active && Boolean(menuShare || selected);
+  const overlayRoute = accessOpen ? 'access' : selected ? 'settings' : 'menu';
+  return <NativeBackView route={active && !overlayVisible ? `settings-external-${model.kind ?? 'home'}` : null} onBack={back}>
+  <ScrollView style={s.fill} contentContainerStyle={s.body}>
+    {button('‹ ' + (model.kind ? t('externalShare.title') : t('nav.settings')), back)}
     <InkLabel accessibilityRole="header" style={[text, s.title]}>{model.kind ? label(model.kind) : t('externalShare.title')}</InkLabel><InkLabel style={muted}>{t('externalShare.description')}</InkLabel>
     {!model.kind ? (['chat', 'note'] as const).map(kind => <Pressable key={kind} accessibilityRole="button" onPress={() => {model.setStatus('active'); model.setKind(kind);}} style={[s.card, {borderColor: c['color-border-paper'], backgroundColor: c['color-bg-paper']}]}><InkLabel style={text}>{`${label(kind)} ›`}</InkLabel><InkLabel style={[text, s.title]}>{model.loading ? '…' : model.loaded ? String(model.counts[kind]) : '—'}</InkLabel><InkLabel style={muted}>{t('externalShare.activeCount')}</InkLabel><InkLabel numberOfLines={1} style={muted}>{`${model.latestTitles[kind] || (model.loaded && !model.counts[kind] ? t('externalShare.emptyActive') : '')}${model.counts[kind] > 1 ? ` +${model.counts[kind] - 1}` : ''}`}</InkLabel></Pressable>) : <View style={s.actions}>{button(t('externalShare.active'), () => model.setStatus('active'), model.status === 'active')}{button(t('externalShare.revoked'), () => model.setStatus('revoked'), model.status === 'revoked')}{button(t('externalShare.refresh'), () => void model.load(), model.loading)}</View>}
     {model.error ? <InkLabel accessibilityRole="alert" style={{color: c['color-state-error']}}>{model.error}</InkLabel> : null}{notice || model.notice ? <InkLabel accessibilityLiveRegion="polite" style={text}>{notice || model.notice}</InkLabel> : null}
@@ -51,8 +57,8 @@ export default function ExternalLinksSettings({ownerId, origin, active, transpor
     {model.kind && model.loaded && !model.loading && !model.error && !model.shares.length ? <InkLabel style={muted}>{t(model.status === 'active' ? 'externalShare.emptyActive' : 'externalShare.emptyRevoked')}</InkLabel> : null}
     {model.cursor ? button(t('externalShare.loadMore'), () => void model.load(true), model.loading) : null}
   </ScrollView>
-    <Modal visible={active && Boolean(menuShare || selected)} transparent animationType="fade" onRequestClose={closeOverlay}>
-      <View style={[s.scrim, {backgroundColor: c['color-shadow-medium']}]}>
+    <Modal visible={overlayVisible} transparent animationType="fade" onRequestClose={closeOverlay}>
+      <NativeBackView route={overlayVisible ? `settings-external-${overlayRoute}` : null} onBack={closeOverlay} android={false} style={[s.scrim, {backgroundColor: c['color-shadow-medium']}]}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={closeOverlay}/>
         <View accessibilityViewIsModal style={[s.dialog, {backgroundColor: c['color-bg-surface-solid'], borderColor: c['color-border-paper']}, !selected && s.menu]}>
           <View style={s.actions}>
@@ -97,8 +103,8 @@ export default function ExternalLinksSettings({ownerId, origin, active, transpor
             </> : null}
           </ScrollView>
         </View>
-      </View>
+      </NativeBackView>
     </Modal>
-  </>;
+  </NativeBackView>;
 }
 const s = StyleSheet.create({scrim: {flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16}, dialog: {width: '100%', maxWidth: 640, maxHeight: '85%', borderWidth: 1, borderRadius: 20, padding: 20, gap: 18}, menu: {maxWidth: 320}, dialogBody: {gap: 16, paddingBottom: 8}, fill: {flex: 1}, body: {padding: 20, gap: 16}, title: {fontSize: 24}, card: {padding: 18, borderWidth: 1, borderRadius: 12, gap: 10}, record: {borderTopWidth: 1, paddingVertical: 16, gap: 10}, actions: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10}, button: {minHeight: 44, minWidth: 44, maxWidth: '100%', borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, justifyContent: 'center'}});

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Suspend underlying back actions during startup, login or a diagnostics overlay.
 // [Sync] 2026-12-18: let signed-out and recovery actions scroll within the safe area on short screens.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
@@ -20,6 +21,7 @@ import { BRAND_NAME } from '../../app/_dream/constants/brand';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ActivityIndicator,AppState,Keyboard,NativeEventEmitter,NativeModules,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,View} from 'react-native';
 import useInkColors from '../components/useInkColors.native';
+import {NativeBackBlocked} from '../components/NativeBackView.native';
 import RuntimeDiagnostics from '../components/RuntimeDiagnostics.native';
 import StartupScreen from '../components/StartupScreen.native';
 import useStartupPresentation from './useStartupPresentation.native';
@@ -135,7 +137,7 @@ export default function SessionGate({children,beforeRelease}: {beforeRelease?:()
     </SafeAreaView>
   );
   return <IdlePresentationBlocked.Provider value={diagnostics||showStartup||loggingIn}><View style={{flex:1}}>
-    <View style={{flex:1}} pointerEvents={diagnostics||showStartup?'none':'auto'} aria-hidden={diagnostics||showStartup} accessibilityElementsHidden={diagnostics||showStartup} importantForAccessibility={diagnostics||showStartup?'no-hide-descendants':'auto'}>{content}</View>
+    <View style={{flex:1}} pointerEvents={diagnostics||showStartup?'none':'auto'} aria-hidden={diagnostics||showStartup} accessibilityElementsHidden={diagnostics||showStartup} importantForAccessibility={diagnostics||showStartup?'no-hide-descendants':'auto'}><NativeBackBlocked blocked={diagnostics||showStartup||loggingIn}>{content}</NativeBackBlocked></View>
     {showStartup?<View style={{position:'absolute',top:0,bottom:0,left:0,right:0}} pointerEvents={diagnostics?'none':'auto'} aria-hidden={diagnostics} accessibilityElementsHidden={diagnostics} importantForAccessibility={diagnostics?'no-hide-descendants':'auto'}><StartupScreen visible={!diagnostics} checkingSession={checkingSession} onDiagnostics={openDiagnostics}/></View>:null}
     {diagnostics?<View style={{position:'absolute',top:0,bottom:0,left:0,right:0}}><RuntimeDiagnostics onBack={()=>setDiagnostics(false)}/></View>:null}
   </View></IdlePresentationBlocked.Provider>;

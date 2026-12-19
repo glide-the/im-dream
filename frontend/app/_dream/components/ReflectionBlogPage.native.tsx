@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Return to the presenting list and keep split resizing independent of the iOS edge gesture.
 // [Sync] 2026-12-18: keep detail controls and a scrollable body at every stop, with one evidence passage and named confidence.
 // [Sync] 2026-12-18: show a light source-aware reader header and scroll long notices separately from the detail handle.
 // [Sync] 2026-11-01: handle-only drag shares bounded detail height and snap stops with narrow Web; content scrolling stays independent.
@@ -8,6 +9,7 @@
 // [Sync] 2026-11-01: open report links through the shared system-browser action with the original error feedback.
 // [Sync] 2026-11-03: allocate list/detail from the same measured reading height; keep fixed controls outside the flexible body scroller.
 // [Sync] 2026-11-03: expose the existing body scroller identifier for native frame and content-reachability acceptance.
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,useWindowDimensions,View} from 'react-native';
 import {openExternalLink} from '../../../src/platform/externalLinks.native';
@@ -18,8 +20,8 @@ import type {ReflectionSectionKey} from '../api/reflectionsApi';
 import type {AnalysisReport} from './reflectionHistory';
 import useReflectionReport from '../hooks/useReflectionReport';
 import useReflectionDetailSheet from '../hooks/useReflectionDetailSheet';
-export interface NativeReflectionBlogProps {report:AnalysisReport;timezone:string;initialSection?:ReflectionSectionKey|null;onBack:()=>void;backLabel?:string;saveError?:string;saving?:boolean;onRetrySave?:()=>void;openLink?:(url:string)=>Promise<unknown>}
-export default function ReflectionBlogPage({report,timezone,initialSection,onBack,backLabel,saveError,saving,onRetrySave,openLink=openExternalLink}:NativeReflectionBlogProps) {
+export interface NativeReflectionBlogProps {active?:boolean;report:AnalysisReport;timezone:string;initialSection?:ReflectionSectionKey|null;onBack:()=>void;backLabel?:string;saveError?:string;saving?:boolean;onRetrySave?:()=>void;openLink?:(url:string)=>Promise<unknown>}
+export default function ReflectionBlogPage({active=true,report,timezone,initialSection,onBack,backLabel,saveError,saving,onRetrySave,openLink=openExternalLink}:NativeReflectionBlogProps) {
   const {t,i18n}=useTranslation(),c=useInkColors(),dateLocale=getDateLocale(i18n.language),zh=dateLocale.startsWith('zh');
   const r=useReflectionReport(report,initialSection),[sourcesOpen,setSourcesOpen]=useState(false),[linkError,setLinkError]=useState(false);
   const date=new Date(report.timestamp),fullDate=date.toLocaleDateString(dateLocale,{weekday:'long',year:'numeric',month:'long',day:'numeric',timeZone:timezone});
@@ -56,7 +58,8 @@ export default function ReflectionBlogPage({report,timezone,initialSection,onBac
     onPanResponderTerminationRequest:()=>true,
   }),[begin,move,finish]);
   const open=async(url:string)=>{setLinkError(false);try{if(!url.startsWith('https://'))throw Error('REFLECTION_LINK_INVALID');await openLink(url);}catch{setLinkError(true);}};
-  return <ScrollView ref={reader} scrollEnabled={!fixedSplit||!resizing} testID="reflection-reader" style={[s.fill,{backgroundColor:c['color-bg-app']}]}
+  return <NativeBackView route={active&&(Platform.OS==='android'||!resizing)?`report:${report.id}`:null} onBack={onBack}>
+    <ScrollView ref={reader} scrollEnabled={!fixedSplit||!resizing} testID="reflection-reader" style={[s.fill,{backgroundColor:c['color-bg-app']}]}
     contentContainerStyle={{flexGrow:1}} onLayout={event=>setViewport(event.nativeEvent.layout.height)}
     accessibilityLabel={t('analysis.history.report')}>
     <View style={[s.header,{borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:c['color-border-paper'],backgroundColor:c['color-bg-paper']}]}>
@@ -110,7 +113,8 @@ export default function ReflectionBlogPage({report,timezone,initialSection,onBac
       <View onLayout={event=>setPlayerHeight(event.nativeEvent.layout.height)} style={[s.player,{backgroundColor:c['color-bg-paper'],borderTopColor:c['color-border-paper']}]}><Text numberOfLines={1} style={[text,{flex:1,fontFamily:serif}]}>{selected.title}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'上一条':'Previous result'} disabled={r.selectedItemIdx===0} onPress={r.goToPrev} style={[button,{opacity:r.selectedItemIdx===0?0.4:1}]}><Text style={text}>◀</Text></Pressable><Text style={[muted,{flexShrink:1,textAlign:'center'}]}>{r.selectedItemIdx!+1}/{r.activeItems.length}</Text><Pressable accessibilityRole="button" accessibilityLabel={zh?'下一条':'Next result'} disabled={r.selectedItemIdx===r.activeItems.length-1} onPress={r.goToNext} style={[button,{opacity:r.selectedItemIdx===r.activeItems.length-1?0.4:1}]}><Text style={text}>▶</Text></Pressable></View>
     </View>:null}
     </View>
-  </ScrollView>;
+    </ScrollView>
+  </NativeBackView>;
 }
 const minTarget=44;
 const serif=Platform.OS==='ios'?'Georgia':'serif';

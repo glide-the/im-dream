@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Exercise Android back ownership for active, retained and unmounted settings destinations.
 // [Sync] 2026-12-19: Cover ordered GitHub destinations, keyboard traversal and per-repository native retries.
 // [Sync] 2026-12-19: Check the project introduction and the distinction between available tools and planned collaboration.
 // [Sync] 2026-12-19: Cover localized About history, keyboard scrolling and stable window geometry with fixed viewport fixtures.
@@ -53,7 +54,7 @@ function Harness(){const [page,setPage]=useState(query.get('page')||'memory'),[m
  <div><button onClick={()=>{setMemoryMounted(true);setPage('memory');}}>Open memory</button><button onClick={()=>setPage('subscription')}>Open subscription</button><button onClick={()=>setPage('about')}>Open about</button><button onClick={()=>{setMemoryMounted(false);setPage('home');}}>Unmount memory</button></div>
  <div style={{display:page==='memory'?'flex':'none',flexDirection:'column',flex:1,minHeight:0}}>{memoryMounted?(web?<MemoryWeb/>:<MemoryNative transport={transport} onBack={()=>setPage('home')} onSessionExpired={expired}/>):null}</div>
  {page==='subscription'?<div style={{display:'flex',flexDirection:'column',flex:1,minHeight:0}}>{web?<SubscriptionWeb/>:<SubscriptionNative transport={transport} onBack={()=>setPage('home')} onSessionExpired={expired}/>}</div>:null}
- {page==='about'?<div style={{display:'flex',flexDirection:'column',flex:1,minHeight:0}}>{web?<AboutWeb/>:<AboutNative onBack={()=>setPage('home')} openLink={async url=>{f.links.push(url);if(f.linkFailure)throw Error('fixture link failure');}}/>}</div>:null}
+ {page==='about'||(query.has('retainAbout')&&page==='memory')?<div style={{display:page==='about'?'flex':'none',flexDirection:'column',flex:1,minHeight:0}}>{web?<AboutWeb/>:<AboutNative active={page==='about'} onBack={()=>setPage('home')} openLink={async url=>{f.links.push(url);if(f.linkFailure)throw Error('fixture link failure');}}/>}</div>:null}
  </div>;}
 createRoot(document.querySelector('#root')).render(<Harness/>);
 `;
@@ -154,6 +155,40 @@ async function openAbout(page:Page,query='') {
     await expect(page.getByText(previous,{exact:true})).toHaveCount(0);
   }
 }
+
+test('Android back returns from diagnostics to About once and releases inactive listeners',async({page})=>{
+  const count=()=>page.evaluate(()=>(window as any).__settingsBack.count);
+  const press=()=>page.evaluate(()=>(window as any).__settingsBack.press());
+  const about=page.getByRole('heading',{name:'About the Project',exact:true});
+  const diagnosticsPage=page.getByRole('heading',{name:'开发者控制页',exact:true});
+  await open(page,'?platform=android&retainAbout');
+  const draft=page.getByLabel('Existing Chat draft');
+  await draft.fill('Unsent draft before opening settings');
+  await page.getByRole('button',{name:'Open about',exact:true}).click();
+  await expect(about).toBeVisible();
+  expect(await count()).toBe(1);
+  await page.getByRole('button',{name:'开发者控制页',exact:true}).click();
+  await expect(diagnosticsPage).toBeVisible();
+  expect(await count()).toBe(1);
+
+  await page.getByRole('button',{name:'Open memory',exact:true}).click();
+  await expect(diagnosticsPage).toBeHidden();
+  expect(await count()).toBe(0);
+  expect(await press()).toBe(false);
+  await page.getByRole('button',{name:'Open about',exact:true}).click();
+  await expect(diagnosticsPage).toBeVisible();
+  expect(await count()).toBe(1);
+  expect(await press()).toBe(true);
+  await expect(about).toBeVisible();
+  await expect(diagnosticsPage).toHaveCount(0);
+  expect(await count()).toBe(1);
+  expect(await press()).toBe(true);
+  await expect(about).toHaveCount(0);
+  expect(await count()).toBe(0);
+  expect(await press()).toBe(false);
+  await expect(draft).toHaveValue('Unsent draft before opening settings');
+  expect((await calls(page)).every(call=>call.method==='GET')).toBe(true);
+});
 
 const repositories=['im-dream','dream-im-platform','ink-claude-code-dream','ink-claude-dream-agent-sdk-python'];
 const repositoryURLs=repositories.map(name=>'https://github.com/glide-the/'+name);

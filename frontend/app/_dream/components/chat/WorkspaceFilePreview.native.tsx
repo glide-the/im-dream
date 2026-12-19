@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Bind edge dismissal to the current workspace target and retain the native modal close action.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Existing Workspace URI, selected Thread, availability and native byte/text/export capabilities.
 // [Output] Original report/image preview and one user-initiated generic file export with cancellation/retry feedback.
@@ -5,6 +6,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ActivityIndicator,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {workspaceResources,type WorkspaceAvailability,type WorkspaceResources} from '../../../../src/platform/workspaceFiles.native';
@@ -17,7 +19,11 @@ import {IconDownload,IconX} from './Icons';
 export interface NativeWorkspaceFilePreviewProps {uri:string;threadId?:string;availability:WorkspaceAvailability;resources?:WorkspaceResources;onClose:()=>void;onOpenWorkspace:(uri:string)=>void;onOpenLink?:(url:string)=>void;onAddImageMaterial?:(file:NativePickedFile)=>Promise<boolean>;}
 export default function WorkspaceFilePreview(props:NativeWorkspaceFilePreviewProps){
   const parsed=useMemo(()=>parseWorkspaceUri(props.uri),[props.uri]);
-  return <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={props.onClose} supportedOrientations={['portrait','landscape']}>{parsed.ok&&parsed.canPreviewImage?<WorkspaceImage {...props} expandedInitially embedded/>:<DocumentPreview {...props}/>}</Modal>;
+  return <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={props.onClose} supportedOrientations={['portrait','landscape']}>
+    <NativeBackView route={`chat-workspace-file:${props.uri}`} onBack={props.onClose} android={false}>
+      {parsed.ok&&parsed.canPreviewImage?<WorkspaceImage {...props} expandedInitially embedded/>:<DocumentPreview {...props}/>}
+    </NativeBackView>
+  </Modal>;
 }
 function DocumentPreview({uri,threadId,availability,resources=workspaceResources,onClose,onOpenWorkspace,onOpenLink,onAddImageMaterial}:NativeWorkspaceFilePreviewProps){
   const {t}=useTranslation(),colors=useInkColors();

@@ -1,10 +1,12 @@
+// [Sync] 2026-12-19: Use the current management screen or related-thread modal as the single native back target.
 // [Sync] 2026-11-02: include the selected Deck or Agent name in the existing destructive confirmation.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] App-owned Deck catalog, original CRUD/defaults, native HTTP and Chat draft callback.
 // [Output] Native launcher, Settings/Work inventory and original maintenance workflows.
 // [Pos] Native Deck UI coordinator; App owns backend/session/catalog and business APIs retain authority.
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ActivityIndicator,Alert,BackHandler,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
+import {ActivityIndicator,Alert,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import type {Deck,Voice} from '../api/voiceApi';
 import {createDeck,createVoice,deleteDeck,deleteVoice,syncDeck,updateDeck,updateVoice} from '../api/deckMutationApi';
@@ -48,10 +50,7 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
   const filtered=catalog.filter(deck=>matchesDeckHomeQuery(deck,query)&&(type==='all'||deck.agent_type===type)&&(status==='all'||(status==='enabled'?deck.enabled:!deck.enabled)));
   const pages=Math.max(1,Math.ceil(filtered.length/DECK_MANAGEMENT_PAGE_SIZE)),visible=filtered.slice((page-1)*DECK_MANAGEMENT_PAGE_SIZE,page*DECK_MANAGEMENT_PAGE_SIZE);
   useEffect(()=>setPage(value=>Math.min(value,pages)),[pages]);
-  useEffect(()=>{
-    if(Platform.OS!=='android'||!active||!work||editor||related||managementOnly)return;
-    const handle=BackHandler.addEventListener('hardwareBackPress',()=>{setWork(false);setMenu(null);return true;});return()=>handle.remove();
-  },[active,work,editor?.id,related?.id,managementOnly]);
+  const leaveWork=()=>{setWork(false);setMenu(null);};
   const label=(text:string,muted=false)=><InkLabel style={{color:colors[muted?'color-text-muted':'color-text-primary']}}>{text}</InkLabel>;
   const button=(text:string,action:()=>void,disabled=false)=><Pressable accessibilityRole="button" accessibilityLabel={text} disabled={disabled} accessibilityState={{disabled}} onPress={action}
     style={[styles.button,{borderColor:colors['color-border-paper'],opacity:disabled?0.5:1}]}>{label(text)}</Pressable>;
@@ -81,9 +80,9 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
     catch(cause){if(mounted.current&&generation===relatedGeneration.current)setRelatedError(cause instanceof Error?cause.message:t('deck.related.deleteFailed'));}finally{if(mounted.current&&generation===relatedGeneration.current)setDeletingThread(null);}
   };
   const useVoice=(deckId:string,voice:ActiveChatVoice)=>{const deck=catalog.find(item=>item.id===deckId),record=deck?.voices?.find(item=>item.id===voice.id);if(deck&&record){setEditorId(null);onTryDeck(deck,record);}};
-  return <View style={styles.fill}>
+  return <NativeBackView style={styles.fill} route={active&&work&&!editor&&!related&&!managementOnly?'deck-management':null} onBack={leaveWork}>
     {work?<ScrollView style={styles.fill} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" testID="native-deck-management">
-      {!managementOnly?<View style={styles.wrap}>{button(`‹ ${t('settings.workspace.backToApp')}`,()=>{setWork(false);setMenu(null);})}{label(`${t('nav.settings')} / ${t('settings.workspace.navigation.work')}`)}</View>:null}
+      {!managementOnly?<View style={styles.wrap}>{button(`‹ ${t('settings.workspace.backToApp')}`,leaveWork)}{label(`${t('nav.settings')} / ${t('settings.workspace.navigation.work')}`)}</View>:null}
       <InkLabel accessibilityRole="header" style={[styles.title,{color:colors['color-text-primary']}]}>{t('deck.home.allTitle')}</InkLabel>
       <View style={styles.wrap}>{button(creating?t('deck.actions.creating'):t('deck.actions.create'),()=>{void create();},creating)}{button(t('deck.actions.refresh'),()=>{void refresh();},refreshing||loading)}</View>
       {operationError||error?<View accessibilityRole="alert">{label(operationError||error||'')}</View>:null}
@@ -109,13 +108,14 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
       {refreshing||loading?<ActivityIndicator/>:null}
     </ScrollView>:<>
       {operationError?<View accessibilityRole="alert">{label(operationError)}</View>:null}
-      <DeckLaunchScreen decks={decks} active={active} loading={loading||refreshing} error={error} onRefresh={()=>{void refresh();}} onTryDeck={onTryDeck}
+      <DeckLaunchScreen decks={decks} active={active&&!editor&&!related} loading={loading||refreshing} error={error} onRefresh={()=>{void refresh();}} onTryDeck={onTryDeck}
         onOpenSettings={()=>setWork(true)} onCreateDeck={()=>{void create();}} creatingDeck={creating} onEditDeck={id=>{owned(id);setEditorId(id);}}/>
     </>}
     {editor?<DeckEditorModal key={editor.id} active={active} deck={editor} isSystem={isSystemDeckDisplay(editor)} creatingVoiceId={creatingVoice} selectedVoiceId={selected[editor.id]??editor.voices?.find(voice=>voice.enabled)?.id??editor.voices?.[0]?.id??null}
       onSelectVoice={id=>setSelected(current=>({...current,[editor.id]:id}))} transport={read} onClose={()=>setEditorId(null)} onAddVoice={addVoice} onUpdateDeck={saveDeck} onUpdateVoice={saveVoice} onToggleVoice={(id,enabled)=>saveVoice(id,{enabled:!enabled})}
       onDeleteVoice={removeVoice} onVersionChanged={async()=>{await onRefresh();}} onChatWithDeck={useVoice}/>:null}
     <Modal visible={active&&related!==null} animationType="slide" presentationStyle="fullScreen" onRequestClose={closeRelated}>
+      <NativeBackView android={false} route={active&&related?`deck-related:${related.id}`:null} onBack={closeRelated}>
       <SafeAreaView style={[styles.fill,{backgroundColor:colors['color-bg-app']}]}><ScrollView contentContainerStyle={styles.body}>
         <View style={styles.wrap}>{label(related?.name??'')}{button(t('deck.related.close'),closeRelated)}</View><InkLabel accessibilityRole="header" style={[styles.title,{color:colors['color-text-primary']}]}>{t('deck.related.title')}</InkLabel>
         {label(t('deck.related.description'))}{relatedError?<View accessibilityRole="alert">{label(relatedError)}{button(t('deck.actions.retry'),()=>{if(related)void loadRelated(related);},relatedLoading)}</View>:null}
@@ -124,8 +124,9 @@ export default function DeckManager({decks,active,loading,error,onRefresh,onSess
         {relatedLoading?<ActivityIndicator/>:!threads.length?label(t('deck.related.emptyTitle')):null}
         {hasMore?button(t('deck.related.loadMore'),()=>{if(related)void loadRelated(related,threads.length);},relatedLoading):null}
       </ScrollView></SafeAreaView>
+      </NativeBackView>
     </Modal>
-  </View>;
+  </NativeBackView>;
 }
 const styles=StyleSheet.create({fill:{flex:1,minWidth:0},grow:{flex:1,minWidth:0},body:{padding:16,paddingBottom:64,gap:14,maxWidth:920,width:'100%',alignSelf:'center'},title:{fontSize:24,fontWeight:'600'},
   wrap:{flexDirection:'row',flexWrap:'wrap',gap:8,alignItems:'center'},button:{minHeight:44,paddingHorizontal:12,paddingVertical:10,borderWidth:StyleSheet.hairlineWidth,borderRadius:8,justifyContent:'center'},input:{minHeight:44,borderWidth:1,borderRadius:8,padding:12,fontFamily:'Excalifont',fontSize:16},

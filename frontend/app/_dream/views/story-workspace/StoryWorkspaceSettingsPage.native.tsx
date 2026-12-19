@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Route native back to the visible category or the Settings menu, yielding to nested pages.
 // [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-11-12: add native external-link management using shared account/transport ownership.
 import ExternalLinksSettings from './ExternalLinksSettings.native';
@@ -8,10 +9,11 @@ import type {OpenShareSource} from '../../hooks/useExternalLinks';
 // [Sync] 2026-11-03: forward existing About visibility for diagnostics sampling cleanup; navigation and retained drafts stay unchanged.
 // [Sync] 2026-10-29: adopt existing native content and one account-scoped resource owner, without ordinary Settings WebViews.
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {BackHandler,Keyboard,Platform,Pressable,ScrollView,StyleSheet,TextInput,View} from 'react-native';
+import {Keyboard,Pressable,ScrollView,StyleSheet,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import type {Deck,Voice} from '../../api/voiceApi';
 import InkLabel from '../../../../src/components/InkLabel.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport';
 import {createNativeSettingsResources} from '../../../../src/platform/settingsResources.native';
@@ -39,7 +41,8 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
  function open(id:Category,tab:WorkTab='deck') {Keyboard.dismiss();setVisited(current=>new Set(current).add(id));setCategory(id);if(id==='work'){setWorkTab(tab);setVisitedTabs(current=>new Set(current).add(tab));if(tab==='resources')setResourceNonce(value=>value+1);}}
  useEffect(()=>{if(navigation.target==='resources')open('work','resources');else {Keyboard.dismiss();setCategory('menu');}},[navigation.nonce]);
  const root=()=>{Keyboard.dismiss();setCategory('menu');};
- useEffect(()=>{if(!active||Platform.OS!=='android'||category==='model'||(category==='work'&&workTab==='resources'&&resourceDetail))return;const listener=BackHandler.addEventListener('hardwareBackPress',()=>{if(category==='menu')onBack();else root();return true;});return()=>listener.remove();},[active,category,workTab,resourceDetail,onBack]);
+ const childHandlesBack=category==='model'||category==='external-links'||category==='about'||(category==='work'&&workTab==='resources'&&resourceDetail);
+ const backRoute=active&&!childHandlesBack?(category==='work'?`settings-work-${workTab}`:`settings-${category}`):null;
  const text={color:c['color-text-primary']};
  const items=[
   {id:'general' as const,label:t('settings.workspace.navigation.general'),searchKeys:SEARCH.settings},
@@ -54,7 +57,7 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
  const button=(label:string,onPress:()=>void)=><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[s.button,{borderColor:c['color-border-paper']}]}><InkLabel style={text}>{label}</InkLabel></Pressable>;
  const show=(id:Category)=>active&&category===id;
  const scene=(id:Category,content:ReactNode)=>visited.has(id)?<View key={id} style={[s.fill,category!==id?s.hidden:undefined]} accessibilityElementsHidden={!show(id)} importantForAccessibility={show(id)?'auto':'no-hide-descendants'}>{content}</View>:null;
- return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
+ return <NativeBackView route={backRoute} onBack={category==='menu'?onBack:root} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
   <View style={[s.fill,category!=='menu'?s.hidden:undefined]} accessibilityElementsHidden={!active||category!=='menu'} importantForAccessibility={active&&category==='menu'?'auto':'no-hide-descendants'}>
    <View style={s.header}>{button(`← ${t('nav.more')}`,onBack)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{t('nav.settings')}</InkLabel></View>
    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
@@ -79,6 +82,6 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
    {visitedTabs.has('resources')?<View style={[s.fill,workTab!=='resources'?s.hidden:undefined]} accessibilityElementsHidden={!show('work')||workTab!=='resources'} importantForAccessibility={show('work')&&workTab==='resources'?'auto':'no-hide-descendants'}><ConnectorSettingsSection ownerId={ownerId} origin={origin} resources={resources} active={show('work')&&workTab==='resources'} focusNonce={resourceNonce} onDetailChange={setResourceDetail}/></View>:null}
    {visitedTabs.has('plugins')?<View style={[s.fill,workTab!=='plugins'?s.hidden:undefined]} accessibilityElementsHidden={!show('work')||workTab!=='plugins'} importantForAccessibility={show('work')&&workTab==='plugins'?'auto':'no-hide-descendants'}><ClaudePluginAdminPage active={show('work')&&workTab==='plugins'} transport={transport} onSessionExpired={onSessionExpired}/></View>:null}
   </>)}
- </View>;
+ </NativeBackView>;
 }
 const s=StyleSheet.create({fill:{flex:1,minHeight:0},hidden:{display:'none'},header:{flexDirection:'row',alignItems:'center',gap:12,padding:12},title:{fontSize:22},content:{padding:20,gap:12,paddingBottom:32},button:{minHeight:44,padding:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:10,justifyContent:'center'},input:{minHeight:44,padding:12,borderWidth:1,borderRadius:10},tabs:{flexDirection:'row',flexWrap:'wrap',gap:8,paddingHorizontal:16,paddingBottom:12}});

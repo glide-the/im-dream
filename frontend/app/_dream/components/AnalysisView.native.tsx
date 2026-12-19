@@ -1,9 +1,11 @@
+// [Sync] 2026-12-19: Delegate native back to the report or open sheet before More, protecting unsaved configuration.
 // [Input] Original Reflections API/recovery storage, authenticated state, timezone and native navigation callbacks.
 // [Output] Native Reflections dashboard, saved-report reading, same-day rerun choice and original section configuration.
 // [Pos] Native presentation over useReflections; the App owns the supplied API/storage instance and backend lifecycle.
 // [Sync] 2026-10-29: preserve reachable Web flows and text history navigation; no automatic task launch or whole-page WebView.
 // [Sync] 2026-11-02: label pending recovery explicitly and render task errors once in the existing alert.
 // [Sync] 2026-11-26: expose the original task's stop action during analysis and recovery.
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {useEffect,type ReactNode} from 'react';
 import {KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
@@ -30,11 +32,17 @@ export default function AnalysisView({timezone,authenticated,api,storage,onBack,
   useEffect(()=>{if(!active){r.setConfigModal(previous=>({...previous,open:false}));r.setReanalysisDialog(previous=>({...previous,open:false}));}},[active]);
   const text={color:c['color-text-primary']},muted={color:c['color-text-muted']},error={color:c['color-state-error']};
   const reportStats=(stats:{days:number;entries:number;words:number})=>`${t('analysis.statsLabels.daysCount',{count:stats.days||0})} · ${t('analysis.statsLabels.entriesCount',{count:stats.entries||0})} · ${t('analysis.statsLabels.wordsCount',{value:(stats.words||0).toLocaleString()})}`;
-  if(r.viewMode==='blog'&&r.selectedReport)return <ReflectionBlogPage key={String(r.selectedReport.id)} report={r.selectedReport} timezone={timezone} initialSection={r.requestedBlogSection}
+  if(r.viewMode==='blog'&&r.selectedReport)return <ReflectionBlogPage active={active} key={String(r.selectedReport.id)} report={r.selectedReport} timezone={timezone} initialSection={r.requestedBlogSection}
     saveError={r.selectedReport.taskId===r.reportRetryTaskId?r.reportSaveError:undefined} saving={r.reportSaving}
     onRetrySave={r.selectedReport.taskId===r.reportRetryTaskId&&r.reportRetryTaskId?()=>void r.retryReportSave(r.reportRetryTaskId!):undefined}
     onBack={()=>{r.setRequestedBlogSection(null);r.setViewMode('dashboard');}}/>;
-  return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
+  const closeReanalysis=()=>r.setReanalysisDialog(previous=>({...previous,open:false}));
+  const closeConfig=()=>r.setConfigModal(previous=>({...previous,open:false}));
+  const configEdited=PROMPT_FILE_ORDER.some(filename=>
+    (r.configModal.files[filename]??'')!==(r.configModal.config?.prompt_files[filename]??''));
+  const protectConfig=r.configModal.saving||configEdited;
+  const requestConfigBack=()=>{if(!protectConfig)closeConfig();};
+  return <NativeBackView route={active&&!r.reanalysisDialog.open&&!r.configModal.open?'reflections':null} onBack={onBack} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
     <View style={s.header}><Action onPress={onBack}>{zh?'返回更多':'Back to More'}</Action></View>
     <ScrollView style={s.fill} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
       <View style={s.title}><Text accessibilityRole="header" style={[s.heading,text,{fontSize:30}]}>{t('analysis.title')}</Text><View style={{width:80,height:1,backgroundColor:c['color-text-muted']}}/><Text style={[s.body,muted,{textAlign:'center'}]}>{t('analysis.subtitle')}</Text></View>
@@ -67,26 +75,30 @@ export default function AnalysisView({timezone,authenticated,api,storage,onBack,
       {r.reportSaveError&&!r.anyLoading?<View><Text accessibilityRole="alert" style={error}>{r.reportSaveError}</Text>{r.reportRetryTaskId?<Action disabled={r.reportSaving} onPress={()=>void r.retryReportSave(r.reportRetryTaskId!)}>{zh?'重试保存':'Retry save'}</Action>:null}</View>:null}
       {!r.hasAnyData&&!r.anyLoading?<View style={[s.group,{alignItems:'center',paddingVertical:48}]}><Text style={{fontSize:64,opacity:0.3}}>📖</Text><Text style={[s.heading,text]}>{t('analysis.empty.title')}</Text><Text style={[s.body,muted,{textAlign:'center'}]}>{t('analysis.empty.description')}</Text></View>:null}
     </ScrollView>
-    <Modal visible={active&&r.reanalysisDialog.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>r.setReanalysisDialog(previous=>({...previous,open:false}))}>
+    <Modal visible={active&&r.reanalysisDialog.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={closeReanalysis}>
+      <NativeBackView android={false} route={active&&r.reanalysisDialog.open?'reflection-reanalysis':null} onBack={closeReanalysis}>
       <SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-paper']}]}><View style={s.modalHeader}><Text style={muted}>Re-analysis · Editorial choice</Text><Text accessibilityRole="header" style={[s.heading,text,{fontSize:24}]}>Today already has a Reflections analysis.</Text><Text style={[s.body,muted]}>Re-running will create a new analysis. Choose the diary entries and analysis content for this run.</Text></View>
         <ScrollView style={s.fill} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
           <ReflectionAnalysisContentControls value={r.analysisContent} onChange={selection=>{r.setAnalysisContent(selection);r.setReanalysisDialog(previous=>({...previous,error:''}));}} authenticated={authenticated} api={api} transport={transport} active={active} inline/>
           <Action onPress={r.handleToggleAllReanalysisSessions}>{r.reanalysisDialog.selectedIds.length===r.reanalysisDialog.sessions.length?'Clear all':'Select all'} · {r.reanalysisDialog.selectedIds.length}/{r.reanalysisDialog.sessions.length}</Action>
           {r.reanalysisDialog.sessions.map(session=>{const checked=r.reanalysisDialog.selectedIds.includes(session.id);return <Pressable key={session.id} accessibilityRole="checkbox" accessibilityLabel={session.first_line||session.name||'Untitled'} accessibilityState={{checked}} onPress={()=>r.handleToggleReanalysisSession(session.id)} style={[s.report,{borderColor:c['color-border-paper'],backgroundColor:checked?c['color-bg-hover']:c['color-bg-surface']}]}><Text style={text}>{checked?'☑':'☐'} {session.first_line||session.name||'Untitled'}</Text><Text style={muted}>{session.date_key||localDateKey(session.updated_at||session.created_at||Date.now())} · {session.word_count??0} words</Text></Pressable>;})}
           {r.reanalysisDialog.error?<Text accessibilityRole="alert" style={error}>{r.reanalysisDialog.error}</Text>:null}
-        </ScrollView><View style={s.footer}><Action onPress={()=>r.setReanalysisDialog(previous=>({...previous,open:false}))}>Cancel</Action><Action primary disabled={r.reanalysisDialog.selectedIds.length===0&&!r.analysisContent.include_notion} onPress={()=>void r.handleConfirmReanalysis()}>Re-analyze selected entries</Action></View>
+        </ScrollView><View style={s.footer}><Action onPress={closeReanalysis}>Cancel</Action><Action primary disabled={r.reanalysisDialog.selectedIds.length===0&&!r.analysisContent.include_notion} onPress={()=>void r.handleConfirmReanalysis()}>Re-analyze selected entries</Action></View>
       </SafeAreaView>
+      </NativeBackView>
     </Modal>
-    <Modal visible={active&&r.configModal.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>r.setConfigModal(previous=>({...previous,open:false}))}>
+    <Modal visible={active&&r.configModal.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={requestConfigBack}>
+      <NativeBackView android={false} route={active&&r.configModal.open&&!protectConfig?`reflection-config:${r.configModal.section}`:null} onBack={requestConfigBack}>
       <SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-paper']}]}><KeyboardAvoidingView style={s.fill} behavior={Platform.OS==='ios'?'padding':undefined}>
-        <View style={s.modalHeader}><View style={s.row}><Text style={muted}>CONFIGURE</Text><Text accessibilityRole="header" style={[s.heading,text,{flex:1}]}>{r.configModal.displayName}</Text>{r.configModal.config?.usedCustomConfig?<Text style={{color:c['color-state-warning']}}>CUSTOM</Text>:null}<Action label={zh?'关闭':'Close'} onPress={()=>r.setConfigModal(previous=>({...previous,open:false}))}>×</Action></View></View>
+        <View style={s.modalHeader}><View style={s.row}><Text style={muted}>CONFIGURE</Text><Text accessibilityRole="header" style={[s.heading,text,{flex:1}]}>{r.configModal.displayName}</Text>{r.configModal.config?.usedCustomConfig?<Text style={{color:c['color-state-warning']}}>CUSTOM</Text>:null}<Action label={zh?'关闭':'Close'} onPress={closeConfig}>×</Action></View></View>
         <ScrollView style={s.fill} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
           {r.configModal.loading?<Text style={muted}>Loading…</Text>:PROMPT_FILE_ORDER.map(filename=><View key={filename} style={s.group}><Text style={muted}>{PROMPT_FILE_LABELS[filename]??filename} · {filename}</Text><TextInput accessibilityLabel={filename} multiline value={r.configModal.files[filename]??''} onChangeText={content=>r.setConfigModal(previous=>({...previous,files:{...previous.files,[filename]:content}}))} style={[s.input,{color:c['color-text-body'],borderColor:c['color-border-paper'],backgroundColor:c['color-bg-surface']}]} autoCapitalize="none" autoCorrect={false}/></View>)}
           {r.configModal.error?<Text accessibilityRole="alert" style={error}>{r.configModal.error}</Text>:null}
         </ScrollView><View style={s.footer}><Action onPress={()=>void r.handleResetConfig()}>Reset to Default</Action><Action primary disabled={r.configModal.saving} onPress={()=>void r.handleSaveConfig()}>{r.configModal.saving?'Saving…':'Save Changes'}</Action></View>
       </KeyboardAvoidingView></SafeAreaView>
+      </NativeBackView>
     </Modal>
-  </View>;
+  </NativeBackView>;
 }
 const serif=Platform.OS==='ios'?'Georgia':'serif';
 const s=StyleSheet.create({fill:{flex:1,minHeight:0},header:{paddingHorizontal:16,paddingTop:8,alignItems:'flex-start'},page:{padding:20,paddingBottom:32,gap:28},title:{alignItems:'center',gap:16,paddingVertical:20},heading:{fontFamily:serif,fontStyle:'italic',fontSize:20,fontWeight:'400'},body:{fontSize:14,lineHeight:24},stats:{flexDirection:'row',justifyContent:'space-around',gap:8},stat:{alignItems:'center',gap:6},row:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8},group:{gap:12},report:{padding:18,gap:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:16},badge:{paddingHorizontal:10,paddingVertical:5,borderRadius:12,fontSize:12},button:{minHeight:44,minWidth:44,paddingHorizontal:16,paddingVertical:12,borderRadius:24,borderWidth:StyleSheet.hairlineWidth,justifyContent:'center'},modalHeader:{padding:20,gap:12},footer:{padding:16,flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:12},input:{fontSize:14,lineHeight:23,minHeight:128,maxHeight:280,textAlignVertical:'top',padding:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:8}});

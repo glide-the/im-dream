@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Return from the current diagnostics surface only, including the separate iOS overlay.
 // [Sync] 2026-11-03: label native Thread presence observation failures in the existing diagnostics list.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
 // [Sync] 2026-11-02: register a diagnostics-only native window leaf on the existing bridge and runtime snapshot.
@@ -7,7 +8,8 @@
 // [Pos] Shared native developer leaf; refresh never starts a runtime or sends an HTTP request.
 // [Sync] 2026-11-01: show and copy original error text, including native error details, without redaction.
 import {useEffect, useRef, useState} from 'react';
-import {AppState, BackHandler, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {AppState, NativeModules, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import NativeBackView from './NativeBackView.native';
 import InkLabel from './InkLabel.native';
 import useInkColors from './useInkColors.native';
 import RuntimePerformanceCharts from './RuntimePerformanceCharts.native';
@@ -44,11 +46,6 @@ export default function RuntimeDiagnostics({onBack,active=true}: {onBack: () => 
     });
     return () => { mounted.current = false; unsubscribe?.(); lifecycle.remove(); performanceLease.release(); };
   }, [active]);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; });
-    return () => listener.remove();
-  }, [onBack]);
   const text = {color: colors['color-text-primary']};
   const date = (value?: number) => value === undefined ? '未观测' : new Date(value).toLocaleString();
   const row = (label: string, value: string) => <View style={styles.row}><InkLabel style={{color: colors['color-text-secondary']}}>{label}</InkLabel><InkLabel selectable style={text}>{value}</InkLabel></View>;
@@ -62,7 +59,7 @@ export default function RuntimeDiagnostics({onBack,active=true}: {onBack: () => 
     } catch { if (mounted.current) setFeedback('复制失败，请重试。'); }
     finally { copying.current = false; }
   }
-  return <View accessibilityViewIsModal style={[styles.fill, {backgroundColor: colors['color-bg-app']}]}>
+  return <NativeBackView route={active?'diagnostics':null} onBack={onBack} accessibilityViewIsModal style={[styles.fill, {backgroundColor: colors['color-bg-app']}]}>
     <View style={styles.header}><Pressable accessibilityRole="button" onPress={onBack} style={styles.button}><InkLabel style={text}>返回</InkLabel></Pressable><InkLabel accessibilityRole="header" style={[styles.title, text]}>开发者控制页</InkLabel></View>
     <ScrollView style={styles.fill} contentContainerStyle={styles.content}>
       {row('启动状态', startupLabels[snapshot.state])}
@@ -90,7 +87,7 @@ export default function RuntimeDiagnostics({onBack,active=true}: {onBack: () => 
       <View style={styles.actions}><Pressable accessibilityRole="button" disabled={paused} onPress={refresh} style={styles.button}><InkLabel style={text}>刷新</InkLabel></Pressable><Pressable accessibilityRole="button" disabled={paused || snapshot.state === 'idle'} onPress={() => void copy()} style={styles.button}><InkLabel style={text}>复制诊断摘要</InkLabel></Pressable></View>
       <InkLabel accessibilityLiveRegion="polite" style={text}>{feedback}</InkLabel>
     </View>
-  </View>;
+  </NativeBackView>;
 }
 
 const styles = StyleSheet.create({fill: {flex: 1, minHeight: 0}, header: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12}, title: {fontSize: 22}, button: {minHeight: 44, padding: 12, justifyContent: 'center'}, content: {padding: 20, gap: 20}, row: {gap: 6}, footer: {padding: 12, borderTopWidth: StyleSheet.hairlineWidth, gap: 6}, actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 12}});

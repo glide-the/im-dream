@@ -1,14 +1,16 @@
+// [Sync] 2026-12-19: Reuse the model header back action for native gestures and system back.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Shared model-settings lifecycle, original model catalog and authenticated native HTTP.
 // [Output] Native Settings model, prompt, workspace, approval and tool environment controls.
 // [Pos] Platform renderer for existing Settings; configuration remains server-owned.
 // [Sync] 2026-10-29: retain original fields, save/reload feedback and independent AI/Image selection.
-import {Children,useEffect,type ReactNode} from 'react';
-import {BackHandler,Keyboard,Platform,Pressable,ScrollView,StyleSheet,TextInput,View} from 'react-native';
+import {Children,type ReactNode} from 'react';
+import {Keyboard,Platform,Pressable,ScrollView,StyleSheet,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import useModelConfig,{parseSandboxNetworkDomains,parseSandboxFsWritePaths,type ModelConfigOptions} from '../../hooks/useModelConfig';
 import {imageModelAvailabilityMessage,type GatewayModel} from '../../api/gatewayModelsApi';
 import {clientFetch} from '../../../../src/platform/transport.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 
@@ -20,7 +22,6 @@ export default function ModelConfigSection({active=true,onBack,onConfigSaved,onS
   const disabled=s.saving||s.configLoading||!!s.configReadError;
   const modelDisabled=disabled||!!s.modelCatalogError||s.modelSaveUnconfirmed;
   const back=()=>{Keyboard.dismiss();onBack();};
-  useEffect(()=>{if(!active||Platform.OS!=='android')return;const sub=BackHandler.addEventListener('hardwareBackPress',()=>{back();return true;});return()=>sub.remove();},[active,onBack]);
   const text={color:c['color-text-primary']};
   const input=[styles.input,{color:c['color-text-primary'],backgroundColor:c['color-bg-paper'],borderColor:c['color-border-paper']}];
   function Button({children,onPress,disabled:locked=false,label,selected}:{children:ReactNode;onPress:()=>void;disabled?:boolean;label?:string;selected?:boolean}) {
@@ -49,7 +50,7 @@ export default function ModelConfigSection({active=true,onBack,onConfigSaved,onS
       })}
     </View>;
   }
-  return <View style={styles.fill}>
+  return <NativeBackView route={active?'settings-model':null} onBack={back} style={styles.fill}>
     <View style={styles.heading}><Button label={t('settings.workspace.backToApp')} onPress={back}>‹ {t('settings.workspace.backToApp')}</Button><Copy title>{t('settings.workspace.navigation.model')}</Copy></View>
     <ScrollView accessibilityLabel={t('settings.workspace.model.title')} style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS==='ios'?'interactive':'on-drag'}>
       {s.configSaveError?<View style={styles.stack}><Copy alert>{s.configSaveError}</Copy><Button disabled={s.saving} onPress={()=>s.setModelLoadNonce(v=>v+1)}>重新读取设置</Button></View>:null}
@@ -119,6 +120,6 @@ export default function ModelConfigSection({active=true,onBack,onConfigSaved,onS
         </View>:null}
       </>}
     </ScrollView>
-  </View>;
+  </NativeBackView>;
 }
 const styles=StyleSheet.create({fill:{flex:1,minHeight:0},heading:{padding:12,gap:8},content:{padding:16,gap:24,paddingBottom:24},section:{gap:10},stack:{gap:8},row:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8},title:{fontSize:18,lineHeight:25},copy:{fontSize:15,lineHeight:22,flexShrink:1},button:{minHeight:44,paddingVertical:10,paddingHorizontal:14,borderWidth:1,borderRadius:12,justifyContent:'center'},choice:{minHeight:48,padding:12,borderWidth:1,borderRadius:10,gap:4},input:{minHeight:44,padding:12,fontSize:16,fontFamily:'Excalifont',borderWidth:1,borderRadius:12},multiline:{minHeight:132,maxHeight:240}});

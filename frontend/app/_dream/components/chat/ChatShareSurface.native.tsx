@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Return from the share preview to its choices without releasing images during an active download.
 // [Sync] 2026-11-12: add explicit shared-database link publication with the original native clipboard.
 import {useShareLink} from '../../hooks/useShareLink';
 import {publishChatShare} from '../../api/externalShareApi';
@@ -10,6 +11,7 @@ import {ActivityIndicator,Image,Keyboard,Modal,NativeModules,Pressable,SafeAreaV
 import {WebView,type WebViewMessageEvent} from 'react-native-webview';
 import {useTranslation} from 'react-i18next';
 import type {UIMessage} from 'ai';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport.native';
@@ -59,6 +61,10 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
    if(!messages.length)throw new Error('SHARE_EMPTY');
    owner.options={threadId:owner.threadId,title:sourceTitle,messages,pendingConfirmation:buildExportPendingConfirmation(frozen.pendingConfirmation,translate),labels:{you:translate('chat.share.you'),assistant:translate('chat.share.assistant'),footer:translate('chat.share.footer'),thinking:translate('chat.share.thinking'),truncated:translate('chat.share.truncated'),workspaceImageUnavailable:translate('chat.share.workspaceImageUnavailable')}};sendRender(owner);
   }catch(error){if(valid(owner)){if(error instanceof ClaudeThreadHydrationUnknownError&&error.httpStatus===401)latest.current.onSessionExpired?.();exportingRef.current=false;setExporting(false);setFailed(true);setOpen(true);}}
+ }
+ function backFromPreview(){
+  if(!previewRef.current||downloadingRef.current)return;
+  replacePreview(null);
  }
  function close(){setOpen(false);if(!exportingRef.current&&!downloadingRef.current)reset();}
  useImperativeHandle(ref,()=>({open(){Keyboard.dismiss();setOpen(true);}}));
@@ -112,23 +118,25 @@ export default forwardRef<NativeChatShareHandle,Props>(function ChatShareSurface
   {url?<View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.worker}><WebView<object> ref={view} source={{uri:url}} originWhitelist={['*']} onShouldStartLoadWithRequest={request=>request.url===url} onMessage={receive}
    onLoadStart={()=>{if(documentId.current)documentFailed();}} onError={documentFailed} onHttpError={documentFailed} onContentProcessDidTerminate={documentFailed}
    automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" scrollEnabled={false} setSupportMultipleWindows={false} javaScriptCanOpenWindowsAutomatically={false} allowFileAccess={false}/></View>:null}
-  <Modal visible={open} transparent animationType="fade" onRequestClose={close} supportedOrientations={['portrait','landscape']}>
-   <SafeAreaView style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={close}>
-    <Pressable accessible={false} style={[StyleSheet.absoluteFill,{backgroundColor:colors['color-text-primary'],opacity:0.3}]} onPress={close}/>
-    <View style={[styles.card,{width:cardWidth,maxHeight:height-64,backgroundColor:colors['color-bg-surface-solid'],borderColor:colors['color-border-paper']}]}>
-    <View style={styles.header}><View style={{flex:1,minWidth:0}}><View style={{flexDirection:'row',alignItems:'center',gap:7.2}}><IconShare width={16} height={16} color={colors['color-text-primary']}/><InkLabel style={[text,{fontSize:16.8}]}>{t(preview?'chat.share.previewTitle':'chat.share.title')}</InkLabel></View><View style={{marginTop:4.8,width:41.6,height:4.48,borderRadius:99,backgroundColor:colors['color-voice-yellow'],transform:[{rotate:'-1deg'}]}}/><InkLabel numberOfLines={1} style={[muted,{fontSize:12.48,marginTop:9.6}]}>{title}</InkLabel></View><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={close} style={styles.close}><IconX width={15.2} height={15.2} color={colors['color-text-muted']}/></Pressable></View>
-    {preview?<ScrollView style={[styles.previewScroll,{maxHeight:Math.min(height*0.56,416),backgroundColor:colors['color-bg-app'],borderColor:colors['color-border-paper']}]} contentContainerStyle={styles.preview} accessibilityLabel={t('chat.share.previewTitle')}>
-     {preview.images.map(file=><Image key={file.id} source={{uri:file.uri}} accessibilityLabel={t('chat.share.previewTitle')} style={{width:imageWidth,height:imageWidth*file.height/file.width}} resizeMode="contain"/>)}
-    </ScrollView>:<View style={styles.content}>{exporting?<><ActivityIndicator color={colors['color-text-muted']}/><InkLabel style={text}>{t('chat.share.preparingPreview')}</InkLabel></>:<>
-     {button(t(link.busy?'noteShare.creating':link.copied?'noteShare.copied':'chat.share.copyLink'),()=>void link.copy(),link.busy||!threadId)}<InkLabel style={muted}>{t('externalShare.linkHint')}</InkLabel>{link.url?<InkLabel selectable style={text}>{link.url}</InkLabel>:null}{link.error?<InkLabel accessibilityRole="alert" style={{color:colors['color-state-error']}}>{link.error}</InkLabel>:null}
-     {button(t('chat.share.exportImage'),retry,!threadId||!url||link.busy)}<InkLabel style={muted}>{t('chat.share.exportImageHint')}</InkLabel>
-    </>}</View>}
-    {preview?<InkLabel numberOfLines={1} style={[muted,{fontSize:11.52,marginTop:8.8}]}>{preview.fileName+(!preview.partial&&preview.images.length>1?' · '+t('chat.share.partsInfo',{count:preview.images.length}):'')}</InkLabel>:null}
-    {exporting&&progress?<View accessibilityRole="progressbar" accessibilityValue={{min:0,max:progress.total,now:progress.done}} style={styles.progress}><InkLabel style={muted}>{t('chat.share.rendering')+' '+Math.round(progress.done/progress.total*100)+'%'}</InkLabel></View>:null}
-    {failed?<View accessibilityRole="alert" style={styles.progress}><InkLabel style={{color:colors['color-state-error']}}>{t('chat.share.exportFailed')}</InkLabel></View>:null}
-    {preview?<View style={styles.footer}>{button(t(downloading?'chat.share.merging':'chat.share.download'),download,preview.partial||downloading)}{button(t('chat.share.back'),()=>replacePreview(null),downloading)}</View>:null}
-    </View>
-   </SafeAreaView>
+  <Modal visible={open} transparent animationType="fade" onRequestClose={preview ? backFromPreview : close} supportedOrientations={['portrait','landscape']}>
+   <NativeBackView route={open && preview && !downloading ? 'chat-share-preview' : null} onBack={backFromPreview} android={false}>
+    <SafeAreaView style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={preview ? backFromPreview : close}>
+     <Pressable accessible={false} style={[StyleSheet.absoluteFill,{backgroundColor:colors['color-text-primary'],opacity:0.3}]} onPress={close}/>
+     <View style={[styles.card,{width:cardWidth,maxHeight:height-64,backgroundColor:colors['color-bg-surface-solid'],borderColor:colors['color-border-paper']}]}>
+     <View style={styles.header}><View style={{flex:1,minWidth:0}}><View style={{flexDirection:'row',alignItems:'center',gap:7.2}}><IconShare width={16} height={16} color={colors['color-text-primary']}/><InkLabel style={[text,{fontSize:16.8}]}>{t(preview?'chat.share.previewTitle':'chat.share.title')}</InkLabel></View><View style={{marginTop:4.8,width:41.6,height:4.48,borderRadius:99,backgroundColor:colors['color-voice-yellow'],transform:[{rotate:'-1deg'}]}}/><InkLabel numberOfLines={1} style={[muted,{fontSize:12.48,marginTop:9.6}]}>{title}</InkLabel></View><Pressable accessibilityRole="button" accessibilityLabel={t('chat.history.close')} onPress={close} style={styles.close}><IconX width={15.2} height={15.2} color={colors['color-text-muted']}/></Pressable></View>
+     {preview?<ScrollView style={[styles.previewScroll,{maxHeight:Math.min(height*0.56,416),backgroundColor:colors['color-bg-app'],borderColor:colors['color-border-paper']}]} contentContainerStyle={styles.preview} accessibilityLabel={t('chat.share.previewTitle')}>
+      {preview.images.map(file=><Image key={file.id} source={{uri:file.uri}} accessibilityLabel={t('chat.share.previewTitle')} style={{width:imageWidth,height:imageWidth*file.height/file.width}} resizeMode="contain"/>)}
+     </ScrollView>:<View style={styles.content}>{exporting?<><ActivityIndicator color={colors['color-text-muted']}/><InkLabel style={text}>{t('chat.share.preparingPreview')}</InkLabel></>:<>
+      {button(t(link.busy?'noteShare.creating':link.copied?'noteShare.copied':'chat.share.copyLink'),()=>void link.copy(),link.busy||!threadId)}<InkLabel style={muted}>{t('externalShare.linkHint')}</InkLabel>{link.url?<InkLabel selectable style={text}>{link.url}</InkLabel>:null}{link.error?<InkLabel accessibilityRole="alert" style={{color:colors['color-state-error']}}>{link.error}</InkLabel>:null}
+      {button(t('chat.share.exportImage'),retry,!threadId||!url||link.busy)}<InkLabel style={muted}>{t('chat.share.exportImageHint')}</InkLabel>
+     </>}</View>}
+     {preview?<InkLabel numberOfLines={1} style={[muted,{fontSize:11.52,marginTop:8.8}]}>{preview.fileName+(!preview.partial&&preview.images.length>1?' · '+t('chat.share.partsInfo',{count:preview.images.length}):'')}</InkLabel>:null}
+     {exporting&&progress?<View accessibilityRole="progressbar" accessibilityValue={{min:0,max:progress.total,now:progress.done}} style={styles.progress}><InkLabel style={muted}>{t('chat.share.rendering')+' '+Math.round(progress.done/progress.total*100)+'%'}</InkLabel></View>:null}
+     {failed?<View accessibilityRole="alert" style={styles.progress}><InkLabel style={{color:colors['color-state-error']}}>{t('chat.share.exportFailed')}</InkLabel></View>:null}
+     {preview?<View style={styles.footer}>{button(t(downloading?'chat.share.merging':'chat.share.download'),download,preview.partial||downloading)}{button(t('chat.share.back'),backFromPreview,downloading)}</View>:null}
+     </View>
+    </SafeAreaView>
+   </NativeBackView>
   </Modal>
  </>;
 });

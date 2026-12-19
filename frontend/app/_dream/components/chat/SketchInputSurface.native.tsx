@@ -1,11 +1,13 @@
+// [Sync] 2026-12-19: Delegate system back and sheet dismissal to the existing guarded editor close action. Preserve edge strokes on the drawing canvas.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Root-owned sketch visibility, local origin and the native composer's upload callback.
 // [Output] One persistent local sketch document and request-matched PNG upload results.
 // [Pos] Root overlay for a browser-dependent editor; RN retains navigation, file upload and Chat ownership.
 import {useEffect,useRef,useState} from 'react';
-import {ActivityIndicator,BackHandler,Keyboard,Platform,Pressable,SafeAreaView,StyleSheet,View} from 'react-native';
+import {ActivityIndicator,Keyboard,Pressable,SafeAreaView,StyleSheet,View} from 'react-native';
 import {WebView,type WebViewMessageEvent} from 'react-native-webview';
 import {useTranslation} from 'react-i18next';
+import {useSystemBack} from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {importNativeSketch,releaseNativeFiles,type NativePickedFile} from '../../../../src/platform/fileUpload.native';
@@ -29,7 +31,7 @@ export default function SketchInputSurface({origin,open,disabled=false,onClose,o
   }
   useEffect(()=>{active.current=true;return()=>{active.current=false;documentId.current='';};},[]);
   useEffect(()=>{sync();if(open)Keyboard.dismiss();},[open,disabled,ready,theme,i18n.resolvedLanguage,i18n.language]);
-  useEffect(()=>{if(!open || Platform.OS!=='android')return;const subscription=BackHandler.addEventListener('hardwareBackPress',()=>{close();return true;});return()=>subscription.remove();},[open]);
+  useSystemBack(open,close);
   async function receive(event:WebViewMessageEvent) {
     if(event.nativeEvent.url!==url)return;const message=readSketchEvent(event.nativeEvent.data);if(!message)return;
     if(message.type==='ready'){if(documentId.current===message.documentId){sync();return;}documentId.current=message.documentId;revision.current=0;request.current=null;handled.current.clear();setReady(true);setError(false);sync();return;}

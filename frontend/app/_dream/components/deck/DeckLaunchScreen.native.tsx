@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Share preview back with the native gesture and restore the original home scroll offset.
 // [Sync] 2026-12-19: Use one responsive heading, labeled actions and a search field separate from the preview cover.
 // [Sync] 2026-12-18: Announce the preview action separately from editing an owned Kastention.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
@@ -6,8 +7,9 @@
 // [Input] Original Deck catalog snapshot, read/retry state and Chat selection callback.
 // [Output] Native Deck home and preview using original labels, visibility and draft handoff.
 // [Pos] Native launcher/preview presentation; App owns reads, Chat and backend lifecycle.
-import {useEffect,useRef,useState} from 'react';
-import {ActivityIndicator,BackHandler,Platform,Pressable,ScrollView,StyleSheet,TextInput,View,useWindowDimensions} from 'react-native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
+import {useRef,useState} from 'react';
+import {ActivityIndicator,Pressable,ScrollView,StyleSheet,TextInput,View,useWindowDimensions} from 'react-native';
 import {useTranslation} from 'react-i18next';
 import type {Deck,Voice} from '../../api/voiceApi';
 import {DECK_ENABLED_LAUNCH_LIMIT} from '../../constants/deck';
@@ -33,18 +35,14 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
   const preview=decks.find(deck=>deck.id===previewId&&deck.agent_type!=='dream');
   const openPreview=(id:string)=>{setSearchFocused(false);setPreviewId(id);};
   const back=()=>{const y=homeOffset.current;setPreviewId(null);requestAnimationFrame(()=>homeScroll.current?.scrollTo({y,animated:false}));};
-  useEffect(()=>{
-    if(Platform.OS!=='android' || !active || !preview)return;
-    const subscription=BackHandler.addEventListener('hardwareBackPress',()=>{back();return true;});
-    return()=>subscription.remove();
-  },[active,preview?.id]);
   const label=(text:string,kind:'primary'|'secondary'|'muted'='secondary',style:object={})=><InkLabel style={[{color:colors[`color-text-${kind}`]},style]}>{text}</InkLabel>;
   const tryDeck=(deck:Deck,voice:Voice,input?:string)=>{if(deck.agent_type!=='dream')onTryDeck(deck,voice,input);};
   if(preview) {
     const {voices,trialVoice,examples}=deckPreviewVoices(preview),system=isSystemDeckDisplay(preview);
     const version=system?t('deck.labels.systemBuiltIn'):(preview.deck_version?t('deck.labels.contentVersion',{version:preview.deck_version}):t('deck.version.unpublished'));
     const updated=preview.updated_at?new Intl.DateTimeFormat(i18n.resolvedLanguage==='zh'?'zh-CN':'en-US',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(preview.updated_at)):t('deck.labels.updateUnknown');
-    return <ScrollView key={preview.id} testID="native-deck-preview" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" onAccessibilityEscape={back}>
+    return <NativeBackView route={active?`deck-preview:${preview.id}`:null} onBack={back}>
+      <ScrollView key={preview.id} testID="native-deck-preview" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" onAccessibilityEscape={back}>
       <Pressable accessibilityRole="button" onPress={back} style={styles.back}>{label(`‹ ${t('deck.preview.back')}`)}</Pressable>
       <View style={styles.previewHeader}>
         <View style={[styles.heroIcon,{backgroundColor:colors['color-text-primary'],borderColor:colors['color-border-paper']}]}><DeckAgentIcon name={preview.icon || 'brain'} size={40} color={colors['color-bg-app']}/></View>
@@ -77,7 +75,8 @@ export default function DeckLaunchScreen({decks,active,loading,error,onRefresh,o
         {[[t('deck.preview.infoDeveloper'),t(system?'deck.preview.systemDeveloper':'deck.preview.userDeveloper')],[t('deck.preview.infoType'),t('deck.labels.agentType.chat')],
           [t('deck.preview.infoVersion'),version],[t('deck.preview.infoRuntime'),preview.deck_plugin_version || t('deck.labels.updateUnknown')],[t('deck.preview.infoUpdated'),updated]].map(([name,value])=><View key={name} style={[styles.info,{borderColor:colors['color-border-paper']}]}>{label(name,'muted',{flex:1})}{label(value,'primary',{flex:1,textAlign:'right'})}</View>)}
       </View>
-    </ScrollView>;
+      </ScrollView>
+    </NativeBackView>;
   }
   const actionColor = colors['color-text-secondary'];
   const createInk = colors['color-text-on-action'];

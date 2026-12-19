@@ -1,9 +1,11 @@
+// [Sync] 2026-12-19: Reuse the current editor layer's close action on native back and preserve pending or failed field drafts.
 // [Sync] 2026-11-03: reuse localized Kastention empty-state copy; retain original Agent and form ownership.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Sync] 2026-10-29: retain editor-owned field drafts across section/Agent changes; explicit close releases local drafts.
 // [Input] Original Deck/Voice DTOs, mutation callbacks, content-version hook and native HTTP.
 // [Output] Native overview/Agent/plugin maintenance, durable draft feedback and explicit content commits.
 // [Pos] Native Deck maintenance dialog; Web DOM/CSS and server business rules retain their owners.
+import NativeBackView from '../../../src/components/NativeBackView.native';
 import {useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
@@ -45,7 +47,16 @@ export default function DeckEditorModal({deck,isSystem,creatingVoiceId,selectedV
   const prepare=async()=>{if(pending.current.size)await Promise.allSettled([...pending.current]);setDescription('');const fresh=await content.refresh(historyOpen);if(fresh)await content.prepare(fresh);};
   const close=()=>{if(content.preview){if(!content.submitting)content.clearPreview();return;}if(historyOpen){setHistoryOpen(false);return;}onClose();};
   const panel=content.preview;
-  return <Modal visible={active} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
+  const layer=panel?'submit':historyOpen?'history':'editor';
+  const protectedLayer=content.submitting||(panel?description.length>0:!historyOpen&&saving>0);
+  const requestBack=()=>{
+    if(!active||protectedLayer)return;
+    // Fields own their local drafts and can update the cache without rendering this modal.
+    if(layer==='editor'&&(pending.current.size||drafts.current.size))return;
+    close();
+  };
+  return <Modal visible={active} animationType="slide" presentationStyle="fullScreen" onRequestClose={requestBack}>
+    <NativeBackView android={false} route={active&&!protectedLayer?`deck-${layer}:${deck.id}`:null} onBack={requestBack}>
     <SafeAreaView style={[styles.fill,{backgroundColor:colors['color-bg-app']}]}><KeyboardAvoidingView style={styles.fill} behavior={Platform.OS==='ios'?'padding':undefined}>
       <View style={[styles.header,{borderColor:colors['color-border-paper']}]}>
         <View style={styles.grow}><InkLabel accessibilityRole="header" style={[styles.title,{color:colors['color-text-primary']}]}>{panel?`提交 ${deck.name} 为 v${panel.target_version}`:historyOpen?'版本记录':deck.name}</InkLabel>
@@ -105,6 +116,7 @@ export default function DeckEditorModal({deck,isSystem,creatingVoiceId,selectedV
         </ScrollView>
       </>}
     </KeyboardAvoidingView></SafeAreaView>
+    </NativeBackView>
   </Modal>;
 }
 
@@ -114,7 +126,7 @@ function DraftField({label,value,multiline,disabled,onSave,cache,fieldKey}:{labe
   useEffect(()=>setFailure(cache.get(fieldKey)?.failed??false),[cache.get(fieldKey)?.failed]);
   const save=async()=>{if(disabled||saving.current||draft===value)return;saving.current=true;setFailure(false);try{await onSave(draft);if(cache.get(fieldKey)?.value===draft)cache.delete(fieldKey);}catch{cache.set(fieldKey,{value:draft,failed:true});setFailure(true);}finally{saving.current=false;}};
   return <View style={styles.group}><InkLabel style={{color:colors['color-text-primary']}}>{label}</InkLabel>
-    <TextInput accessibilityLabel={label} value={draft} onChangeText={text=>{cache.set(fieldKey,{value:text,failed:false});setDraft(text);setFailure(false);}} onBlur={()=>void save()} editable={!disabled} multiline={multiline}
+    <TextInput accessibilityLabel={label} value={draft} onChangeText={text=>{if(text===value)cache.delete(fieldKey);else cache.set(fieldKey,{value:text,failed:false});setDraft(text);setFailure(false);}} onBlur={()=>void save()} editable={!disabled} multiline={multiline}
       style={[styles.input,multiline?styles.multiline:undefined,{color:colors['color-text-primary'],borderColor:colors['color-border-paper']}]} />
     {failure?<Pressable accessibilityRole="button" accessibilityLabel={`重试保存 ${label}`} onPress={()=>void save()} disabled={disabled} style={styles.button}><InkLabel style={{color:colors['color-text-primary']}}>重试保存</InkLabel></Pressable>:null}
   </View>;

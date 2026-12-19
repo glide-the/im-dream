@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Route iOS edge gestures, sheet dismissal and Android back to the visible page or panel.
 // [Sync] 2026-12-19: Keep the shared toolbar with Chat and let the Deck launcher, preview and management screens own their headings.
 // [Sync] 2026-11-27: dismiss history search when an authenticated task card opens its conversation.
 // [Sync] 2026-11-27: 对话被其他端占用时显示运行提示并停用发送。
@@ -44,7 +45,8 @@
 // [Sync] 2026-10-28: replace the fixed-auto prototype transport with canonical native Chat lifecycle and server configuration.
 // [Sync] 2026-10-28: SwiftUI supplies the iOS keyboard viewport; disable duplicate RN keyboard avoidance.
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, KeyboardAvoidingView, Keyboard, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, KeyboardAvoidingView, Keyboard, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import NativeBackView, {NativeBackBlocked, NativeBackSheet, useSheetDismiss} from './components/NativeBackView.native';
 import {openExternalLink} from './platform/externalLinks.native';
 import {isToolUIPart} from 'ai';
 import {useTranslation} from 'react-i18next';
@@ -238,7 +240,13 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     })().catch(()=>{if(current())setError(t('chat.activity.historyFailed'));});
   },[taskCard]);
   const showSaver=saverVisible&&!idle.blocked;
-  return <SafeAreaView style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}><KeyboardAvoidingView pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
+  const covered = showSaver || activityOpen || scheduledDetail!==null || fileSidebarOpen || sketchOpen
+    || sideChat!==null || workspaceUri!==null || history.searchOpen;
+  const dismissSideChat = useSheetDismiss(() => void closeBusiness());
+  const sideChatBack = onClose && section==='chat' && !covered && !session.confirmation ? 'side-chat' : null;
+  return <SafeAreaView style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}>
+  <NativeBackBlocked blocked={covered}>
+  <KeyboardAvoidingView pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
     {section==='chat' ? <View style={styles.header}><View style={styles.fill}/>
       {onClose?<Pressable accessibilityRole="button" accessibilityLabel={t('chat.inputQueue.closeSideChat')} onPress={()=>void closeBusiness()} style={styles.action}><InkLabel style={{color:foreground}}>{t('chat.history.close')}</InkLabel></Pressable>:<ChatTopActions creating={session.posting&&!thread} activityOpen={activityOpen} workspaceEnabled={configLoaded&&config.workspace_enabled!==false} workspaceOpen={fileSidebarOpen}
       contextBadge={selectedVoice && (!thread || boundContext.threadId===thread)?<ChatAgentBadge voice={selectedVoice}/>:undefined}
@@ -248,7 +256,8 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
         onNewChat={newChat} onToggleActivity={toggleActivity} onToggleWorkspace={toggleWorkspace} onShare={()=>{setActivityOpen(false);setFileSidebarOpen(false);setScheduledDetail(null);setWorkspaceUri(null);setSketchOpen(false);share.current?.open();}}/>}</View> : null}
     {session.remoteRunning && <Text accessibilityRole="text" style={{color:foreground}}>{t('chat.continuation.busy')}</Text>}
     {writingRecoveryBlocked || error || setup.error || contextReadError || taskFeedback ? <View><Text accessibilityRole="alert" style={[styles.error,{color:foreground}]}>{writingRecoveryBlocked?t('chat.writingContextUnavailable'):error || setup.error || contextReadError || taskFeedback}</Text><Pressable accessibilityRole="button" disabled={Boolean(setup.error)&&setup.loading} style={styles.action} onPress={retryReads}><Text style={{color:foreground}}>{setup.loading?'正在读取…':'重试读取'}</Text></Pressable>{writingRecoveryBlocked?<Pressable accessibilityRole="button" style={styles.action} onPress={()=>void onReturnToWriting?.().catch(()=>setError(t('chat.writingContextUnavailable')))}><Text style={{color:foreground}}>{t('nav.writing')}</Text></Pressable>:null}</View> : null}
-    <View style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
+    <NativeBackView route={sideChatBack} android={false} onBack={dismissSideChat}
+      style={[styles.fill,section!=='chat'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='chat'} importantForAccessibility={section==='chat'?'auto':'no-hide-descendants'}><ChatPage showSearch={false} hasConversation={Boolean(thread)} history={history} activeThreadId={thread}
       quickActions={buildDefaultLandingQuickActions(t)} quickActionsDisabled={!configLoaded} onSelectThread={id=>void selectThread(id)}
       onDeleteThread={deleteThread}
       onQuickAction={item=>{void session.send(item.prompt,[],'auto').catch(()=>setError(t('chat.history.createFailed')));}}
@@ -287,7 +296,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
           agentSelection={{loading:setup.loading,error:setup.error||null,decks:thread?(selectedDeck?[selectedDeck]:[]):decks.filter(deck=>deck.enabled && deck.agent_type!=='dream'),selectedAgentId:thread?selectedVoice?.id:selection?.agentId,allowNone:!thread,onChange:value=>{if(thread){if(value&&selectedDeck?.voices?.some(voice=>voice.enabled&&voice.id===value.agentId))setBoundContext(current=>current.threadId===thread?{...current,voiceId:value.agentId}:current);}else setSelection(value);}}} onModelConfigSaved={()=>{void setup.refreshConfig().catch(()=>setError('配置暂时无法读取，请重试。'));}} onModelSessionExpired={()=>void refreshSession()} />
       </View>:null}
       </View>}
-    /></View>
+    /></NativeBackView>
     <View style={[styles.fill,section!=='decks'?styles.hidden:undefined]} accessibilityElementsHidden={section!=='decks'} importantForAccessibility={section==='decks'?'auto':'no-hide-descendants'}>
       <DeckManager decks={decks} active={section==='decks'} loading={setup.loading} error={setup.error} onRefresh={setup.refreshDecks} onSessionExpired={()=>void refreshSession()}
         onTryDeck={tryDeck} />
@@ -319,6 +328,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     </View>
     {!onClose?<View accessibilityRole="tablist" style={styles.tabs}>{(['chat','decks','more'] as const).map(value => <Pressable key={value} testID={`main-tab-${value}`} accessibilityRole="tab" accessibilityState={{selected:section===value}} style={styles.action} onPress={() => openSection(value)}><InkLabel style={{color:foreground}}>{value==='chat'?t('nav.chat'):value==='decks'?t('nav.decks'):t('nav.more')}</InkLabel></Pressable>)}</View>:null}
   </KeyboardAvoidingView>
+  </NativeBackBlocked>
     {activityOpen?<View style={styles.overlay}><ActivitySidebar activity={activity} history={history} activeThreadId={thread} filters={activityFilters} onFiltersChange={setActivityFilters} onClose={()=>setActivityOpen(false)} onSelectThread={id=>void selectThread(id)} onDeleteThread={deleteThread} onTask={row=>{setActivityOpen(false);setScheduledDetail({taskId:row.id,snapshot:row.snapshot});}}/></View>:null}
     {scheduledDetail?<View style={styles.overlay}><ScheduledTaskDetailSidebar key={scheduledDetail.taskId} {...scheduledDetail} onSessionExpired={()=>void refreshSession()} onClose={()=>setScheduledDetail(null)} onOpenThread={id=>void selectThread(id)}/></View>:null}
     <View pointerEvents={fileSidebarOpen?'auto':'none'} style={fileSidebarOpen?styles.overlay:undefined}><FileSidebar sessionId={thread??undefined} open={fileSidebarOpen} availability={workspaceAvailability} resources={fileResources} onSessionExpired={()=>void refreshSession()} onClose={()=>setFileSidebarOpen(false)}/></View>
@@ -327,10 +337,10 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     <ChatHistorySearch history={history} activeThreadId={thread} onSelect={id=>void selectThread(id)}/>
     {workspaceUri?<WorkspaceFilePreview key={thread??'no-thread'} uri={workspaceUri} threadId={thread??undefined} availability={workspaceAvailability} resources={fileResources} onClose={()=>setWorkspaceUri(null)} onOpenWorkspace={openWorkspace} onOpenLink={url=>{void openExternalLink(url,origin).catch(()=>setError('链接暂时无法打开。'));}} onAddImageMaterial={addWorkspaceImage}/>:null}
     {origin && section==='chat'?<SketchInputSurface key={composerKey} origin={origin} open={sketchOpen} disabled={uncertain} onClose={()=>setSketchOpen(false)} onAdd={file=>composer.current?.addFile(file) ?? Promise.resolve(false)} />:null}
-    <Modal visible={sideChat!==null} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>void closeSideChat()} supportedOrientations={['portrait','landscape']}>
+    <NativeBackSheet visible={sideChat!==null} animationType="slide" presentationStyle="pageSheet" onRequestClose={()=>void closeSideChat()} supportedOrientations={['portrait','landscape']}>
       {sideChat?<ScreenFrame><Business key={JSON.stringify([sideChat.threadId,sideChat.writingContext?.sessionId??null])} ownerId={ownerId} logout={logout} refreshSession={refreshSession} initialThreadId={sideChat.threadId} initialNotice={sideChat.notice} documentOwner={sideChat.documentOwner} writingContext={sideChat.writingContext} onClose={()=>void closeSideChat()}
         onReturnToWriting={sideChat.restoredWritingSessionId?returnToWriting:undefined} onRecoveryDeparture={()=>recovery.clearSideChat({threadId:sideChat.threadId,writingSessionId:sideChat.writingContext?.sessionId})}/></ScreenFrame>:null}
-    </Modal>
+    </NativeBackSheet>
   {showSaver?<IdleScreenSaver onClose={idle.dismiss}/>:null}</SafeAreaView>;
 }
 export default function App() { return <ScreenFrame><SessionGate beforeRelease={()=>closeToolResultDocuments()}>{(logout,refreshSession,user,taskCard) => <Business key={user.id} ownerId={user.id} logout={logout} refreshSession={refreshSession} taskCard={taskCard} />}</SessionGate></ScreenFrame>; }

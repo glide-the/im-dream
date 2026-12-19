@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Dismiss only the foreground full-screen attachment preview through its existing close action.
 // [Input] Original file message, App origin and the existing private byte/export owner.
 // [Output] Native attachment metadata, image preview and explicit system download/share with cancellable file leases.
 // [Pos] File presentation only; Cookie identity and storage ownership remain with the original endpoint.
@@ -5,6 +6,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {ActivityIndicator,AppState,Image,Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,View,useWindowDimensions} from 'react-native';
 import type {FileUIPart} from 'ai';
 import {useTranslation} from 'react-i18next';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {messageFileResources,type MessageFileResources} from '../../../../src/platform/workspaceFiles.native';
@@ -37,6 +39,7 @@ export default function FileMessagePart({part,origin,isUserMessage,resources=mes
       await resources.export(owned);
     }catch{if(mounted.current)setFailed(true);}finally{if(mounted.current)setBusy(false);}
   }
+  const closePreview=()=>setExpanded(false);
   const photo=(full=false)=><Image key={`${source}:${retry}`} accessibilityLabel={name} source={{uri:source!}} resizeMode="contain" onLoad={({nativeEvent})=>{const value=nativeEvent.source;if(value.width>0&&value.height>0)setRatio(value.width/value.height);}} onError={()=>setFailed(true)} style={full?{width:Math.max(1,dimensions.width-32),height:Math.max(1,dimensions.height-120)}:{width:Math.min(448,dimensions.width-32),maxWidth:'100%',aspectRatio:ratio,maxHeight:dimensions.height*.68}}/>;
   const feedback=unsupported?<View style={styles.feedback}><InkLabel accessibilityRole="alert" style={{color:colors['color-text-muted']}}>{t('chat.workspaceFile.unsupported')}</InkLabel></View>:failed?<View style={styles.feedback}><InkLabel accessibilityRole="alert" style={{color:colors['color-text-muted']}}>{t('chat.workspaceFile.retryable')}</InkLabel><Pressable accessibilityRole="button" onPress={()=>setRetry(value=>value+1)} style={styles.button}><InkLabel style={{color:colors['color-action-link']}}>{t('chat.workspaceFile.retry')}</InkLabel></Pressable></View>:loading?<View style={styles.feedback}><ActivityIndicator accessibilityLabel={t('chat.workspaceFile.loadingImage')} color={colors['color-text-muted']}/></View>:null;
   return <View style={[styles.card,{alignSelf:isUserMessage?'flex-end':'flex-start',borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-paper']}]}>
@@ -45,10 +48,14 @@ export default function FileMessagePart({part,origin,isUserMessage,resources=mes
       {path||url&&/^https?:\/\//.test(url)?<Pressable accessibilityRole="button" accessibilityLabel={`Download ${name}`} onPress={()=>void download()} disabled={busy} style={styles.button}>{busy?<ActivityIndicator/>:<IconDownload width={18} height={18} color={colors['color-text-secondary']}/>}</Pressable>:null}
     </View>}
     {!isImage?feedback:null}
-    <Modal visible={expanded} presentationStyle="fullScreen" animationType="fade" onRequestClose={()=>setExpanded(false)} supportedOrientations={['portrait','landscape']}><SafeAreaView style={[styles.fill,{backgroundColor:colors['color-bg-app']}]}>
-      <View style={styles.row}><InkLabel numberOfLines={1} style={{flex:1,color:colors['color-text-primary']}}>{name}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.workspaceFile.downloadImage')} onPress={()=>void download()} disabled={busy||loading} style={styles.button}><IconDownload width={18} height={18} color={colors['color-text-secondary']}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t('chat.workspaceFile.closePreview')} onPress={()=>setExpanded(false)} style={styles.button}><IconX width={18} height={18} color={colors['color-text-secondary']}/></Pressable></View>
-      {feedback}<ScrollView style={styles.fill} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'center'}} minimumZoomScale={1} maximumZoomScale={4} centerContent>{source&&!failed?photo(true):null}</ScrollView>
-    </SafeAreaView></Modal>
+    <Modal visible={expanded} presentationStyle="fullScreen" animationType="fade" onRequestClose={closePreview} supportedOrientations={['portrait','landscape']}>
+      <NativeBackView route={expanded && foreground ? 'chat-attachment-image' : null} onBack={closePreview} android={false}>
+        <SafeAreaView style={[styles.fill,{backgroundColor:colors['color-bg-app']}]}>
+          <View style={styles.row}><InkLabel numberOfLines={1} style={{flex:1,color:colors['color-text-primary']}}>{name}</InkLabel><Pressable accessibilityRole="button" accessibilityLabel={t('chat.workspaceFile.downloadImage')} onPress={()=>void download()} disabled={busy||loading} style={styles.button}><IconDownload width={18} height={18} color={colors['color-text-secondary']}/></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t('chat.workspaceFile.closePreview')} onPress={closePreview} style={styles.button}><IconX width={18} height={18} color={colors['color-text-secondary']}/></Pressable></View>
+          {feedback}<ScrollView style={styles.fill} contentContainerStyle={{flexGrow:1,alignItems:'center',justifyContent:'center'}} minimumZoomScale={1} maximumZoomScale={4} centerContent>{source&&!failed?photo(true):null}</ScrollView>
+        </SafeAreaView>
+      </NativeBackView>
+    </Modal>
   </View>;
 }
 const styles=StyleSheet.create({fill:{flex:1,minHeight:0},card:{minWidth:0,maxWidth:'100%',borderWidth:1,borderRadius:14,overflow:'hidden'},row:{flexDirection:'row',alignItems:'center',gap:12,padding:12},button:{minWidth:44,minHeight:44,padding:10,alignItems:'center',justifyContent:'center'},name:{padding:10,fontSize:14},feedback:{padding:12,gap:8}});

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: System back dismisses only the saver while the underlying page is suspended.
 // [Sync] 2026-11-04: apply v3.1 borderless canvas, project typography and a separate quiet dismissal hint.
 // [Sync] 2026-11-03: use the unified v4.2 artwork; the idle leaf owns layout and dismissal only.
 // [Input] Shared account Thread presence, existing vector artwork, theme and observed Writing mood.
@@ -7,6 +8,7 @@ import {useSyncExternalStore} from 'react';
 import {Platform,Pressable,requireNativeComponent,StyleSheet,UIManager,useWindowDimensions,View,type ViewProps} from 'react-native';
 import InkLabel from './InkLabel.native';
 import useInkColors from './useInkColors.native';
+import NativeBackView from './NativeBackView.native';
 import StartupArtwork from './StartupArtwork.native';
 import {BackendRuntimeManager} from '../runtime/BackendRuntimeManager';
 import {idleMood} from '../runtime/idleMood';
@@ -17,7 +19,7 @@ export default function IdleScreenSaver({onClose}:{onClose:()=>void}){
   const size=Math.min(300,width-48,height*0.48);
   const sad=mood.sad&&Boolean(mood.date)&&new Date(mood.date!).toDateString()===new Date().toDateString();
   const ink=c['color-text-primary'];
-  return <View style={StyleSheet.absoluteFill} testID="idle-screen-saver">
+  return <NativeBackView route="screen-saver" onBack={onClose} style={StyleSheet.absoluteFill} testID="idle-screen-saver">
     <Backdrop style={[StyleSheet.absoluteFill,Platform.OS!=='ios'?{backgroundColor:c['color-bg-app']}:undefined]}/>
     <View pointerEvents="none" style={[StyleSheet.absoluteFill,s.wash,{backgroundColor:c['color-bg-app']}]}/>
     <Pressable testID="idle-screen-saver-close" accessibilityRole="button" accessibilityLabel="关闭屏保" accessibilityValue={{text:presence.known?`最近确认 · 活跃 Thread：${presence.hasActiveThread?'有':'无'}`:''}} onPress={onClose} onAccessibilityEscape={onClose} style={s.cover}>
@@ -28,7 +30,7 @@ export default function IdleScreenSaver({onClose}:{onClose:()=>void}){
       </View>
       <InkLabel style={[s.hint,{color:c['color-text-secondary']}]}>点击任意位置关闭</InkLabel>
     </Pressable>
-  </View>;
+  </NativeBackView>;
 }
 const s=StyleSheet.create({
   wash:{opacity:0.8},

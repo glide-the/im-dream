@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Release the attachment-menu system and sheet handler when this composer is hidden.
 // [Sync] 2026-11-13: keep attachment, truncated Chinese Agent/model and action controls on one line.
 // [Sync] 2026-11-13: forward Thread tool selection to the grouped native Agent/tools sheet.
 // [Sync] 2026-11-13: one Agent/tools entry and a separate migrated model selector.
@@ -6,9 +7,10 @@
 // [Input] Shared original composer state, attachment/sketch callbacks and the caller's Agent context control.
 // [Output] Original attachment choices, Full access or Auto/Manual and one trailing Send/Stop/loading action.
 // [Pos] Native AIInputDock action row; rich editor, uploads and HTTP remain owned by their existing adapters.
-import {useEffect,useState,type ReactNode} from 'react';
-import {ActivityIndicator,BackHandler,Platform,Pressable,StyleSheet,View} from 'react-native';
+import {useState,type ReactNode} from 'react';
+import {ActivityIndicator,Pressable,StyleSheet,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import {useSystemBack} from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import useComposerDraft from './useComposerDraft';
@@ -42,11 +44,7 @@ export default function AIInputDockControls({tools,onToolsChange,draft,disabled,
   const {t} = useTranslation();
   const colors = useInkColors();
   const [addOpen,setAddOpen] = useState(false);
-  useEffect(() => {
-    if (!addOpen || Platform.OS !== 'android') return;
-    const listener = BackHandler.addEventListener('hardwareBackPress',() => {setAddOpen(false);return true;});
-    return () => listener.remove();
-  },[addOpen]);
+  useSystemBack(active !== false && addOpen, () => setAddOpen(false));
   const passiveLoading = loading && !onStop;
   const actionLabel = draft.showStopAction
     ? t(stopPending ? 'chat.inputDock.stopping' : 'chat.inputDock.stopGenerating')
