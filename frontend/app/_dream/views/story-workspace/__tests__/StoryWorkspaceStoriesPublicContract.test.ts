@@ -1,6 +1,7 @@
 // [Input] Stories page, public Story contract, and review-editor source.
 // [Output] P0 guards against forbidden Story fields and misleading empty copy.
 // [Pos] Story Workspace Stories public-browser safety seam.
+// [Sync] 2026-12-20: Guard the sync guidance separately from a search or filter with no matches.
 
 // @ts-expect-error Playwright Node seam reads source; browser app omits Node types.
 import { readFileSync } from 'node:fs';
@@ -20,10 +21,12 @@ const REVIEW_DETAIL = readFileSync(new URL(
   import.meta.url,
 ), 'utf8');
 
-test('uses the PostgreSQL Story Index empty state instead of claiming no generated files', () => {
+test('distinguishes an empty story list from unmatched conditions and keeps generated-file sync guidance', () => {
   expect(STORIES_PAGE).toContain(
-    'PostgreSQL 中暂无故事索引；已生成文件请在对应 Dream 执行页检查同步状态。',
+    '故事列表暂时为空。若已生成文件，请在对应的 Dream 执行页检查同步状态。',
   );
+  expect(STORIES_PAGE).toContain('没有符合条件的故事。请修改搜索词或取消筛选。');
+  expect(STORIES_PAGE).not.toContain('PostgreSQL');
   expect(STORIES_PAGE).not.toContain('暂无故事，等待 Agent 生成。');
 });
 

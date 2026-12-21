@@ -7,6 +7,8 @@
 // [Sync] 2026-11-02: pending submission recovery takes precedence over the same-day new-analysis chooser and preserves the original input.
 // [Sync] 2026-11-26: preserve the active recovery owner and committed event cursor while reloading history.
 // [Sync] 2026-11-26: keep stop available during recovery and clear observation only after terminal confirmation.
+// [Sync] 2026-12-19: dispose the local observer for an explicitly started or resumed task on unmount.
+// [Sync] 2026-12-19: bind active-task validation and resumption to the same mounted observer.
 import {useState,useEffect,useCallback,useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import * as browserApi from '../api/reflectionsApi';
@@ -131,6 +133,11 @@ export default function useReflections(options:ReflectionsStateOptions){
   const [stopError, setStopError] = useState('');
   const stopInFlightRef = useRef(false);
   const observationRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    // A hidden scene stays mounted. Disposal closes its reader, leaving the task and recovery cursor intact.
+    observationRef.current?.abort();
+    observationRef.current = null;
+  }, []);
   const [activeRecoveryTick, setActiveRecoveryTick] = useState(0);
   const [preparedTask, setPreparedTask] = useState<ActiveReflectionTaskState | null>(null);
   const explicitStartTaskIdRef = useRef<string | null>(null);
@@ -641,8 +648,12 @@ export default function useReflections(options:ReflectionsStateOptions){
     try {
     const active = readActiveReflectionTask();
     if (active?.taskId) {
+      const observation = new AbortController();
+      observationRef.current = observation;
+      const isCurrent = () => observationRef.current === observation && !observation.signal.aborted;
       try {
-        const task = await getReflectionTask(active.taskId);
+        const task = await getReflectionTask(active.taskId, observation.signal);
+        if (!isCurrent()) return;
         if (isTerminalReflectionTaskStatus(task.status) || task.status === 'CREATED') {
           if (task.status === 'CREATED') setPreparedTask(active);
           clearActiveReflectionTask(active.taskId);
@@ -659,16 +670,13 @@ export default function useReflections(options:ReflectionsStateOptions){
             patterns: sections.includes('patterns'),
           });
           setStreaming({ echoes: '', traits: '', patterns: '' });
-          const observation = new AbortController();
-          observationRef.current = observation;
-
           try {
             const bySection = await resumeReflectionsTask(active.taskId, {
               lastEventId: active.lastEventId,
               onEvent: handleTaskEvent,
               signal: observation.signal,
             });
-            if (observation.signal.aborted) return;
+            if (!isCurrent()) return;
             const er = bySection.echoes;
             const tr = bySection.traits;
             const pr = bySection.patterns;
@@ -686,13 +694,12 @@ export default function useReflections(options:ReflectionsStateOptions){
               await openTaskReport(entry);
             }
           } catch (resumeError) {
-            if (observation.signal.aborted) return;
+            if (!isCurrent()) return;
             const msg = resumeError instanceof Error ? resumeError.message : String(resumeError);
             setErrors({ echoes: msg, traits: '', patterns: '' });
             setTaskStatus(t('analysis.progress.reconnectFailed'));
           } finally {
-            if (observationRef.current === observation) observationRef.current = null;
-            if (!observation.signal.aborted) {
+            if (isCurrent()) {
               setLoading({ echoes: false, traits: false, patterns: false });
               setStreaming({ echoes: '', traits: '', patterns: '' });
             }
@@ -700,9 +707,12 @@ export default function useReflections(options:ReflectionsStateOptions){
           return;
         }
       } catch (e) {
+        if (!isCurrent()) return;
         console.warn('[Reflections] active task validation failed before analysis start:', e);
         setErrors({ echoes: e instanceof Error ? e.message : String(e), traits: '', patterns: '' });
         return;
+      } finally {
+        if (observationRef.current === observation) observationRef.current = null;
       }
     }
 

@@ -1,3 +1,6 @@
+/* [Sync] 2026-12-20: Separate Writing card names, expansion and linked actions in normal flow. */
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
+/* [Sync] 2026-12-18: Size account and decision surfaces within the visible viewport. */
 /* [Sync] 2026-11-25: Writing uses content line boxes on a plain paper surface. */
 /* [Sync] 2026-11-01: scope Writing typography, header and chooser scrolling to mobile surfaces; desktop values remain. */
 /* [Input] App-level React class names and semantic theme tokens from styles/tokens.css. */
@@ -331,16 +334,56 @@
   --writing-font-size: 18px;
   --writing-line-height: 1.6em;
 }
-.writing-page-header {display:flex;align-items:center;gap:8px;padding:8px 12px;flex:0 0 auto;min-width:0;}
-.writing-page-header > strong {flex:1;min-width:0;font-size:1.1rem;}
-.writing-page-header button,.writing-chooser-action {min-height:44px;min-width:44px;border:0;border-radius:6px;padding:8px;background:var(--color-bg-surface);color:var(--color-text-body);cursor:pointer;}
-.writing-page-header__chooser {min-width:0;max-width:45%;}
-.writing-chooser-action {display:flex;align-items:center;gap:6px;max-width:100%;}
-.writing-chooser-action > svg {flex-shrink:0;}
-.writing-chooser-action > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.writing-chooser-action:disabled {opacity:.6;cursor:default;}
-.writing-page-header button:focus-visible,.writing-chooser-action:focus-visible {outline:2px solid var(--color-border-paper);outline-offset:2px;}
+.writing-page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: none;
+  background: var(--color-bg-paper);
+  border-bottom: 1px solid var(--color-border-neutral);
+  padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+}
+.writing-page-header h1 {
+  margin: 0;
+  max-width: 38vw;
+  font: 600 1.125rem/1.35 var(--font-family-ui);
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+.writing-page-header button, .writing-chooser-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px;
+  background: transparent;
+  color: var(--color-text-body);
+  font: 500 .9375rem/1.4 var(--font-family-ui);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.writing-page-header button:enabled:is(:hover, :active) { background: var(--color-bg-hover); }
+.writing-page-header__back { justify-self: start; }
+.writing-page-header__back svg { width: 1.125rem; height: 1.125rem; flex-shrink: 0; }
+.writing-page-header__chooser { min-width: 0; display: flex; justify-content: flex-end; }
+.writing-chooser-action > svg { flex-shrink: 0; }
+.writing-chooser-action > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.writing-chooser-action:disabled { color: var(--color-text-muted); cursor: default; }
+.writing-page-header button:focus-visible,.writing-chooser-action:focus-visible {outline:2px solid var(--color-border-focus);outline-offset:2px;}
 .writing-page[data-mobile-layout='true'] .writing-mobile-tools {position:static !important;justify-content:flex-end;flex:0 0 auto;padding:4px 12px 8px;}
+.writing-page .writing-prose::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
 .writing-page[data-mobile-layout='true'] .writing-prose {
   display:block;box-sizing:border-box;padding:0;margin:0;
 }
@@ -356,3 +399,114 @@
 .state-chooser-overlay--mobile .state-chooser-greeting {font-size:clamp(1.5rem,6vw,2.2rem) !important;margin:0 0 1.25em !important;overflow-wrap:anywhere;max-width:100%;flex-shrink:0;}
 .state-chooser-overlay--mobile .state-chooser-cube {width:100%;max-width:600px;flex-shrink:0;}
 .state-chooser-overlay--mobile .state-chooser-body > p {margin:1.5em 0 0 !important;flex-shrink:0;}
+
+.app-account-entry {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--color-bg-app) center / cover no-repeat;
+  color: var(--color-text-secondary);
+}
+.app-entry-prompt {
+  box-sizing: border-box;
+  width: min(31rem, 100% - 2rem);
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  margin: auto;
+  padding: clamp(16px, 5vw, 32px);
+  border-radius: 12px;
+  border: 1px solid var(--color-border-paper);
+  background: var(--color-bg-paper);
+  color: var(--color-text-body);
+  box-shadow: 0 8px 24px var(--color-shadow-medium);
+}
+.app-entry-prompt::backdrop { background: var(--color-bg-overlay); }
+.app-entry-prompt h2 { margin: 0; font-size: 1.25rem; color: var(--color-text-primary); }
+.app-entry-prompt p { line-height: 1.6; }
+.app-entry-prompt [role="alert"] { color: var(--color-state-error); }
+.app-entry-prompt__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.app-entry-prompt__actions button {
+  flex: 1 1 8rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  border: 1px solid var(--color-border-paper);
+  border-radius: 6px;
+  color: var(--color-text-body);
+  background: var(--color-bg-surface-solid);
+  cursor: pointer;
+}
+.app-entry-prompt__actions button:enabled:hover { background: var(--color-bg-hover); }
+.app-entry-prompt__actions .app-entry-prompt__primary { background: var(--color-action-link); color: var(--color-text-on-action); }
+.app-entry-prompt__actions .app-entry-prompt__primary:enabled:hover { background: var(--color-action-link-hover); }
+.app-entry-prompt__actions .app-entry-prompt__danger { background: var(--color-state-danger); color: var(--color-text-on-action); }
+.app-entry-prompt__actions .app-entry-prompt__danger:enabled:hover { background: var(--color-state-danger-hover); }
+.app-entry-prompt__actions button:disabled { color: var(--color-text-primary); background: var(--color-disabled-bg); cursor: wait; }
+
+/* The title can wrap independently of the action group, including inside the narrow split pane. */
+.writing-chat-card { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+.writing-chat-card__header, .writing-chat-card__actions, .writing-chat-card__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.writing-chat-card__header { flex-wrap: wrap; }
+.writing-chat-card__header button {
+  background: transparent;
+  color: var(--color-text-secondary);
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.writing-chat-card__header .writing-chat-card__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  font-size: 13px;
+}
+.writing-chat-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: system-ui;
+  font-weight: 600;
+}
+.writing-chat-card__preview {
+  flex: 1 1 4em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.writing-chat-card__actions { margin-left: auto; gap: 4px; }
+.writing-chat-card__actions button { min-width: 44px; }
+.writing-chat-card__actions .writing-chat-card__open {
+  padding-inline: 8px;
+  color: var(--color-action-link);
+  font-size: 14px;
+  font-weight: 600;
+}
+.writing-chat-card__actions .writing-chat-card__delete { font: 20px/1 system-ui; }
+.writing-chat-card__actions .writing-chat-card__delete:is(:hover,:focus-visible) { color: var(--color-state-danger); }
+.writing-chat-card__actions button:is(:hover,:focus-visible) { background: var(--color-bg-hover); }
+.writing-chat-card button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+@media (hover:hover) and (pointer:fine) {
+  .writing-chat-card[data-mobile="false"]:not(:hover):not(:focus-within) .writing-chat-card__actions button {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

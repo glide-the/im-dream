@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Give the existing Agent launcher a visible name on narrow manuscript pages.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Input] Optional run deep link plus the dedicated Dream launch module.
 // [Output] Workspace-file-driven Dream editor or the three-section Dream discovery/re-entry home.
@@ -420,6 +421,7 @@ export function StoryWorkspaceDreamPage({
           type="button"
         >
           <span className="story-workspace-dream__activity-mark" />
+          <span className="story-workspace-dream__activity-label">Dream Agent</span>
           <span className="story-workspace-dream__activity-copy">{agentPreview}</span>
         </button>
       </header>

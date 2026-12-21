@@ -1,5 +1,11 @@
+// [Input] Editor comments, voice metadata, selected comment, feedback and reply handlers.
+// [Output] A keyboard-operable historical comment with its original feedback actions.
+// [Pos] Writing margin comments and shared mobile voice colors.
+// [Sync] 2026-12-18: Keep expanded content readable, name controls and preserve IME composition.
+import { useTranslation } from 'react-i18next';
+import { DECK_COLORS } from '../constants/deck';
 import React from 'react';
-import { FaStar, FaTrash, FaBrain, FaHeart, FaQuestion, FaCloud, FaTheaterMasks, FaEye, FaFistRaised, FaLightbulb, FaShieldAlt, FaWind, FaFire, FaCompass } from 'react-icons/fa';
+import { FaStar, FaThumbsDown, FaBrain, FaHeart, FaQuestion, FaCloud, FaTheaterMasks, FaEye, FaFistRaised, FaLightbulb, FaShieldAlt, FaWind, FaFire, FaCompass } from 'react-icons/fa';
 import type { Commentor } from '../engine/EditorEngine';
 import type { VoiceConfig } from '../api/voiceApi';
 
@@ -18,33 +24,16 @@ const iconMap = {
   compass: FaCompass
 };
 
-const colorMap: Record<string, { gradient: string; text: string; glow: string }> = {
-  blue: {
-    gradient: 'linear-gradient(135deg, rgba(173,216,230,0.3), rgba(135,206,250,0.2))',
-    text: '#1e3a5f',
-    glow: 'rgba(135,206,250,0.15)'
-  },
-  pink: {
-    gradient: 'linear-gradient(135deg, rgba(255,182,193,0.3), rgba(255,105,180,0.2))',
-    text: '#5f1e3a',
-    glow: 'rgba(255,105,180,0.15)'
-  },
-  yellow: {
-    gradient: 'linear-gradient(135deg, rgba(255,255,153,0.3), rgba(255,255,102,0.2))',
-    text: '#5f5f1e',
-    glow: 'rgba(255,255,102,0.15)'
-  },
-  green: {
-    gradient: 'linear-gradient(135deg, rgba(144,238,144,0.3), rgba(102,205,170,0.2))',
-    text: '#1e5f3a',
-    glow: 'rgba(102,205,170,0.15)'
-  },
-  purple: {
-    gradient: 'linear-gradient(135deg, rgba(221,160,221,0.3), rgba(179,102,255,0.2))',
-    text: '#3a1e5f',
-    glow: 'rgba(179,102,255,0.15)'
-  },
-};
+export function commentColors(color: string) {
+  const tone = Object.prototype.hasOwnProperty.call(DECK_COLORS, color)
+    ? DECK_COLORS[color as keyof typeof DECK_COLORS].hex : DECK_COLORS.blue.hex;
+  const tint = (weight: number) => `color-mix(in srgb, ${tone} ${weight}%, var(--color-bg-surface-solid))`;
+  return {
+    text: 'var(--color-text-body)',
+    glow: tint(42),
+    gradient: `linear-gradient(135deg, ${tint(12)}, ${tint(5)})`,
+  };
+}
 
 export function CommentGroupCard({
   comments,
@@ -71,6 +60,8 @@ export function CommentGroupCard({
   isChatProcessing: boolean;
   voiceConfigs: Record<string, VoiceConfig>;
 }) {
+  const { t } = useTranslation();
+  const trigger = React.useRef<HTMLButtonElement>(null);
   const [isHovered, setIsHovered] = React.useState(false);
   const [inputValue, setInputValue] = React.useState('');
 
@@ -82,7 +73,7 @@ export function CommentGroupCard({
   if (!currentComment) return null;
 
   const Icon = iconMap[currentComment.icon as keyof typeof iconMap] || FaBrain;
-  const colors = colorMap[currentComment.color] || colorMap.blue;
+  const colors = commentColors(currentComment.color);
 
   // Get chat history (original comment is always first message)
   const chatHistory = currentComment.chatHistory || [{
@@ -103,11 +94,11 @@ export function CommentGroupCard({
         position: 'absolute',
         top: `${position.top}px`, // @@@ Fixed top position - comment stays here
         left: `${position.left}px`,
-        minWidth: '200px',
-        maxWidth: '600px',
+        minWidth: 'min(200px, 100%)',
+        maxWidth: 'min(600px, 100%)',
         zIndex: isExpanded ? 100 : 10,
         fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)', // @@@ Smooth expansion animation
+        overflowWrap: 'anywhere',
       }}
     >
       {/* @@@ White backdrop when expanded - creates solid appearance */}
@@ -139,18 +130,23 @@ export function CommentGroupCard({
             borderBottom: `1px solid ${colors.glow}`,
             display: 'flex',
             justifyContent: 'space-between',
+            flexWrap: 'wrap',
             alignItems: 'center'
           }}>
             {/* @@@ Tab navigation on left side */}
             <div style={{
               display: 'flex',
               gap: '4px',
+              maxWidth: '100%',
+              overflowX: 'auto',
               alignItems: 'center',
             }}>
               {comments.length > 1 ? (
                 comments.map((_, idx) => (
                   <React.Fragment key={idx}>
-                    <button
+                    <button type="button"
+                      aria-label={t('writingComments.choose', { index: idx + 1, count: comments.length })}
+                      aria-pressed={idx === safeIndex}
                       onClick={(e) => {
                         e.stopPropagation();
                         onNavigate(idx);
@@ -162,16 +158,16 @@ export function CommentGroupCard({
                         borderRadius: '3px',
                         padding: '2px 6px',
                         cursor: 'pointer',
-                        fontSize: '10px',
+                        fontSize: '12px',
                         fontWeight: 600,
-                        opacity: idx === safeIndex ? 1 : 0.5,
+                        minWidth: 28, minHeight: 28,
                         transition: 'all 0.2s',
                       }}
                     >
                       {idx + 1}
                     </button>
                     {idx < comments.length - 1 && (
-                      <span style={{ color: colors.text, opacity: 0.3, fontSize: '10px' }}>|</span>
+                      <span style={{ color: colors.text, opacity: 0.3, fontSize: '12px' }}>|</span>
                     )}
                   </React.Fragment>
                 ))
@@ -185,7 +181,9 @@ export function CommentGroupCard({
               display: 'flex',
               gap: '4px',
             }}>
-              <button
+              <button type="button"
+                aria-label={t('writingComments.star')}
+                aria-pressed={currentComment.feedback === 'star'}
                 onClick={(e) => {
                   e.stopPropagation();
                   onStar();
@@ -194,7 +192,7 @@ export function CommentGroupCard({
                   background: currentComment.feedback === 'star' ? 'var(--color-state-warning)' : 'transparent',
                   border: 'none',
                   borderRadius: '3px',
-                  padding: '3px 5px',
+                  padding: '5px', minWidth: 30, minHeight: 30,
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -202,18 +200,20 @@ export function CommentGroupCard({
                   transition: 'background 0.2s',
                 }}
               >
-                <FaStar size={10} color={currentComment.feedback === 'star' ? 'var(--color-text-on-action)' : colors.text} style={{ opacity: currentComment.feedback === 'star' ? 1 : 0.5 }} />
+                <FaStar size={14} color={currentComment.feedback === 'star' ? 'var(--color-text-on-action)' : colors.text} aria-hidden="true" />
               </button>
-              <button
+              <button type="button"
+                aria-label={t('writingComments.negative')}
                 onClick={(e) => {
                   e.stopPropagation();
+                  trigger.current?.focus({preventScroll:true});
                   onKill();
                 }}
                 style={{
                   background: currentComment.feedback === 'kill' ? 'var(--color-state-danger)' : 'transparent',
                   border: 'none',
                   borderRadius: '3px',
-                  padding: '3px 5px',
+                  padding: '5px', minWidth: 30, minHeight: 30,
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -221,22 +221,23 @@ export function CommentGroupCard({
                   transition: 'background 0.2s',
                 }}
               >
-                <FaTrash size={10} color={currentComment.feedback === 'kill' ? 'var(--color-text-on-action)' : colors.text} style={{ opacity: currentComment.feedback === 'kill' ? 1 : 0.5 }} />
+                <FaThumbsDown size={14} color={currentComment.feedback === 'kill' ? 'var(--color-text-on-action)' : colors.text} aria-hidden="true" />
               </button>
-              <button
+              <button type="button"
+                aria-label={t('writingComments.collapse')}
                 onClick={(e) => {
                   e.stopPropagation();
+                  trigger.current?.focus({preventScroll:true});
                   onToggleExpand();
                 }}
                 style={{
                   background: 'transparent',
                   border: 'none',
                   borderRadius: '3px',
-                  padding: '3px 5px',
+                  padding: '5px', minWidth: 30, minHeight: 30,
                   cursor: 'pointer',
                   fontSize: '14px',
                   color: colors.text,
-                  opacity: 0.5,
                   lineHeight: 1,
                 }}
               >
@@ -283,8 +284,13 @@ export function CommentGroupCard({
             transition: 'box-shadow 0.2s ease',
           }}
         >
-        <div
+        <button
+          ref={trigger}
+          type="button"
+          aria-expanded={isExpanded}
           style={{
+            display: 'block', width: '100%', boxSizing: 'border-box',
+            background: 'transparent', border: 0, textAlign: 'left', font: 'inherit',
             minHeight: '54px',
             padding: '8px 12px',
             cursor: 'pointer',
@@ -295,12 +301,12 @@ export function CommentGroupCard({
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
         >
-          <div style={{
+          <span style={{
             display: 'flex',
             gap: '10px',
             alignItems: 'flex-start'
           }}>
-            <div style={{
+            <span style={{
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -312,32 +318,32 @@ export function CommentGroupCard({
               <Icon size={15} color={colors.text} style={{ opacity: 0.75 }} />
               {comments.length > 1 && !isExpanded && (
                 <span style={{
-                  fontSize: '8px',
+                  fontSize: '12px',
                   color: colors.text,
-                  opacity: 0.5,
                   marginTop: '1px',
                   fontWeight: 500
                 }}>
                   {safeIndex + 1}/{comments.length}
                 </span>
               )}
-            </div>
+            </span>
 
-            <div style={{
+            <span style={{
               flex: 1,
               color: colors.text,
-              opacity: 0.85,
               wordWrap: 'break-word',
-              overflowWrap: 'break-word',
-              display: '-webkit-box',
-              WebkitLineClamp: 3,
+              minWidth: 0,
+              display: isExpanded ? 'block' : '-webkit-box',
+              WebkitLineClamp: isExpanded ? undefined : 3,
               WebkitBoxOrient: 'vertical',
-              overflow: 'hidden'
+              maxHeight: isExpanded ? '32dvh' : undefined,
+              overflowY: isExpanded ? 'auto' : 'hidden',
+              overflowWrap: 'anywhere'
             }}>
               <strong style={{ fontWeight: 600 }}>{voiceConfigs[currentComment.voice]?.name || currentComment.voice}:</strong> {currentComment.comment}
-            </div>
-          </div>
-        </div>
+            </span>
+          </span>
+        </button>
 
           {/* @@@ Rest of chat messages - only visible when expanded */}
           {isExpanded && chatHistory.length > 1 && (
@@ -354,16 +360,14 @@ export function CommentGroupCard({
                   style={{
                     marginTop: '12px',
                     color: colors.text,
-                    opacity: msg.role === 'assistant' ? 0.85 : 0.95,
                   }}
                 >
                   <div style={{
-                    fontSize: '10px',
-                    opacity: 0.6,
+                    fontSize: '12px',
                     marginBottom: '2px',
                     fontWeight: 500,
                   }}>
-                    {msg.role === 'assistant' ? (voiceConfigs[currentComment.voice]?.name || currentComment.voice) : 'You'}
+                    {msg.role === 'assistant' ? (voiceConfigs[currentComment.voice]?.name || currentComment.voice) : t('writingComments.you')}
                   </div>
                   <div style={{
                     fontSize: '13px',
@@ -375,14 +379,13 @@ export function CommentGroupCard({
                 </div>
               ))}
               {isChatProcessing && (
-                <div style={{
+                <div role="status" style={{
                   marginTop: '12px',
                   color: colors.text,
-                  opacity: 0.5,
                   fontSize: '12px',
                   fontStyle: 'italic',
                 }}>
-                  Thinking...
+                  {t('writingComments.thinking')}
                 </div>
               )}
             </div>
@@ -401,17 +404,18 @@ export function CommentGroupCard({
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                onKeyPress={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                     e.preventDefault();
                     handleSend();
                   }
                 }}
                 onClick={(e) => e.stopPropagation()}
-                placeholder={`Reply to ${voiceConfigs[currentComment.voice]?.name || currentComment.voice}...`}
+                aria-label={t('writingComments.reply', {name: voiceConfigs[currentComment.voice]?.name || currentComment.voice})}
+                placeholder={t('writingComments.reply', {name: voiceConfigs[currentComment.voice]?.name || currentComment.voice})}
                 disabled={isChatProcessing}
                 style={{
-                  flex: 1,
+                  flex: 1, minWidth: 0,
                   padding: '6px 8px',
                   fontSize: '12px',
                   border: `1px solid ${colors.glow}`,
@@ -421,7 +425,7 @@ export function CommentGroupCard({
                   fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
                 }}
               />
-              <button
+              <button type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSend();
@@ -430,15 +434,15 @@ export function CommentGroupCard({
                 style={{
                   padding: '6px 12px',
                   fontSize: '12px',
-                  background: inputValue.trim() && !isChatProcessing ? 'var(--color-action-link)' : '#ccc',
-                  color: 'var(--color-text-on-action)',
+                  background: inputValue.trim() && !isChatProcessing ? 'var(--color-action-link)' : 'var(--color-disabled-bg)',
+                  color: inputValue.trim() && !isChatProcessing ? 'var(--color-text-on-action)' : 'var(--color-text-primary)',
                   border: 'none',
                   borderRadius: '3px',
                   cursor: inputValue.trim() && !isChatProcessing ? 'pointer' : 'not-allowed',
                   fontWeight: 600,
                 }}
               >
-                Send
+                {t('writingComments.send')}
               </button>
             </div>
           )}

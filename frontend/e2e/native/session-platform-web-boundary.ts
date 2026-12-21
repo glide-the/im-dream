@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Resolve the optional clock bridge import while keeping native view creation unavailable on Web.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
 // [Input] Explicit account-login completion and AppState events owned by the technical harness.
 // [Sync] 2026-11-03: opt-in CPU fixture emits explicit synthetic native counters; ordinary session cases keep the capability absent.
@@ -7,6 +8,9 @@
 // [Sync] 2026-11-01: hold/fail original startup and observe clipboard/lifecycle without business requests.
 // [Sync] 2026-11-03: model a single unknown initial AppState read before the real active fixture state.
 export * from './appearance-platform-web-boundary';
+export function requireNativeComponent(name: string): never {
+  throw new Error(`Native view ${name} is unavailable in this browser fixture`);
+}
 const f=(window as any).__sessionPlatform??=((window as any).__sessionPlatform={presented:0,starts:0,state:'active',copies:[] as string[],copyFails:false,listeners:new Set<(state:string)=>void>(),runtimePending:null as null|{resolve:(value:unknown)=>void;reject:(value:unknown)=>void},pending:null as null|{resolve:()=>void;reject:(value:{code:string})=>void}});
 export const AppState={get currentState(){if(new URLSearchParams(location.search).has('initial-state-unknown')&&!f.initialStateRead){f.initialStateRead=true;return 'unknown';}return f.state;},addEventListener(_event:string,fn:(state:string)=>void){f.listeners.add(fn);return{remove:()=>f.listeners.delete(fn)};}};
 f.change=(state:string)=>{f.state=state;f.listeners.forEach((fn:(state:string)=>void)=>fn(state));};

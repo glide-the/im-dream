@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 约束定时编辑器模型目录的在途取消、完成释放和重试隔离。 -->
 <!-- [Input] Codex repeat PRD, Admin v2 schedule contracts, Dream coordinator, Gateway model catalog, and restored Codex automation code. -->
 <!-- [Output] v3 schedule/thread/model contract, normal and recovery sequences, state transitions, data impact, and acceptance design. -->
 <!-- [Pos] Current formal implementation and interaction design for Codex-style recurring scheduled tasks. -->
@@ -103,6 +104,78 @@ Admin 把 `hourly` / `weekly` 规范化为内部 canonical RRULE；公开 API、
 5. 模型菜单保留 effective alias；目录中不存在时显示不可用项。
 6. 主“保存”一次提交全部 desired + expected revision；成功使用完整 v3 task 回执替换。
 7. revision 冲突时保留 desired，显示最新 effective 与变化字段。
+
+### 4.1 编辑时读取与重试模型目录
+
+**背景与问题**　目录读取遇到 503、重试得到空目录、再次重试成功、保存并重开的过程中，浏览器记录了模型目录 GET 中断。该记录无法单独确定中断发生在哪一步。原编辑器在读取结束后仍持有控制器，后续重试或关闭可能再次取消已结束的读取。
+
+**目标与边界**　按界面规范第 8、9、15 页保留原位反馈和显式重试。固定延迟无法区分读取是否已结束，统一忽略中断会掩盖异常。仅在 `CalendarPopup` 的 `ScheduledTaskCard` 管理本次读取的控制器，保留共享目录接口、账户可调用范围、精确模型别名与保存版本校验。
+
+**概念与规则**　打开编辑器或点击重试时，`loadModels` 只取消仍在途的前次读取。成功、返回空目录或失败后，`finally` 仅在 `catalogRequest.current` 仍指向本次控制器时释放引用并结束加载。关闭或卸载时撤销当前在途请求。旧请求的成功、失败与收尾均不得覆盖下一次读取的状态。重试仅更新模型选项与反馈，规则、原别名和聊天方式沿用当前草稿。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as ScheduledTaskCard
+    participant G as fetchGatewayModels
+    participant T as scheduledTaskApi
+    U->>C: 打开任务编辑器
+    C->>G: GET /api/gateway/models
+    G-->>C: 返回当前账户的模型目录
+    C->>C: 筛选可调用模型，按请求身份释放控制器
+    opt 原别名缺失或已停用
+        C-->>U: 保留原值并提示选择，禁用保存
+        U->>C: 明确选择可用模型
+    end
+    U->>C: 保存
+    C->>T: 提交草稿、model_alias 与 expected_revision
+    T-->>C: 返回已保存任务
+    U->>C: 重新打开
+    C->>G: 独立读取并核对已保存模型
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as ScheduledTaskCard
+    participant G as fetchGatewayModels
+    G-->>C: 首次读取返回 503
+    C-->>U: 释放本次控制器，提示目录暂不可用
+    U->>C: 修改周期后点击重试
+    C->>G: 发起一次新读取
+    G-->>C: 无可调用模型
+    C-->>U: 释放本次控制器，保留草稿与重试入口
+    U->>C: 再次重试
+    C->>G: 发起一次新读取
+    alt 当前读取成功
+        G-->>C: 返回可用目录
+        C->>C: 释放本次控制器并核对原选择
+        C-->>U: 原选择缺失或停用时提示选择
+    else 读取期间关闭并重开
+        C->>G: 取消仍在途的读取
+        C->>G: 新编辑器独立读取
+        G-->>C: 旧请求迟到
+        C->>C: 忽略旧结果，保留新读取的控制器与加载状态
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Loading: 打开编辑
+    Loading --> Retry: 读取失败或无可调用模型
+    Retry --> Loading: 显式重试
+    Loading --> Choose: 原选择为空或已停用
+    Loading --> Ready: 原选择仍可用
+    Choose --> Ready: 明确选择可用模型
+    Choose --> Loading: 原模型不可用时重试
+    Loading --> Closed: 关闭并取消在途读取
+    Retry --> Closed: 关闭
+    Choose --> Closed: 关闭
+    Ready --> Closed: 保存成功或关闭
+```
+
+**验收**　桌面与窄屏分别覆盖未固定模型和已停用模型。核对 503、空目录、恢复、明确选择、一次保存及重开后的模型、周期与版本。另查读取期间关闭、重开和迟到结果。已结束的请求不再收到取消信号，旧请求收尾不清除新请求。目录重试不触发保存、任务执行或权限变化。
 
 ## 5. 系统执行流程
 

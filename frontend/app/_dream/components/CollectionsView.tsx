@@ -1,3 +1,7 @@
+// [Sync] 2026-12-19: Fade only the paper and placeholder on empty past dates, keeping date labels at full contrast.
+// [Sync] 2026-12-19: Keep the report return anchor when pending history requests finish behind the reader.
+// [Sync] 2026-12-19: Lay out earlier-day controls before the rows and anchor virtual scrolling to their measured origin.
+// [Sync] 2026-12-18: open historical pictures from keyboard buttons in the shared accessible dialog.
 // [Sync] 2026-10-29: share original Timeline data state with native; preserve Web DOM, virtual scroll and focus restoration.
 // [Sync] 2026-10-14: add task-created recap entries with the original timeline card, spacing and load control.
 // [Input] Persisted Writing sessions, historical daily pictures, Voice metadata, and the selected timezone.
@@ -8,7 +12,8 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type {Commentor} from '../engine/EditorEngine';
+import Modal from './chat/Modal';
+import './CollectionsView.css';
 import type {VoiceConfig} from '../api/voiceApi';
 import { ReflectionBlogPage } from './AnalysisView';
 import { type AnalysisReport } from './reflectionHistory';
@@ -103,7 +108,8 @@ function TimelineCard({
   onOpenReport,
 }: TimelineCardProps) {
   const cardCursor = report || dayData?.picture ? 'pointer' : 'default';
-  const CardTag = report ? 'button' : 'div';
+  const CardTag = report || dayData?.picture ? 'button' : 'div';
+  const date = formatDate(`${day.date}T12:00:00`, dateLocale);
   const textContent = textByDate.get(day.date);
   const firstLine = firstLineByDate.get(day.date);
   const commentCount = dayData?.comments?.length || 0;
@@ -124,18 +130,23 @@ function TimelineCard({
   // For left side: text on left, image on right (near center line)
   // For right side: image on left (near center line), text on right
   const isLeftSide = side === 'left';
+  const emptyPast = day.isPast && !hasData;
   const useRowLayout = isMobile ? true : isLeftSide;
   const textAlign = isMobile ? 'left' : (isLeftSide ? 'right' : 'left');
 
   return (
     <CardTag
-      type={report ? 'button' : undefined}
+      type={CardTag === 'button' ? 'button' : undefined}
+      className="timeline-card"
       data-analysis-report-id={report?.id}
-      aria-label={report ? t('analysis.history.open', { date: new Date(report.timestamp).toLocaleString(dateLocale, { timeZone: timezone }) }) : undefined}
+      aria-label={report ? t('analysis.history.open', { date: new Date(report.timestamp).toLocaleString(dateLocale, { timeZone: timezone }) })
+        : dayData?.picture ? t('timeline.openImage', { date }) : undefined}
+      aria-haspopup={!report && dayData?.picture ? 'dialog' : undefined}
       onClick={event => {
         if (report) {
           onOpenReport?.(report, event.currentTarget);
         } else if (dayData?.picture) {
+          event.currentTarget.focus({ preventScroll: true });
           onImageClick(dayData.picture);
         }
       }}
@@ -147,13 +158,14 @@ function TimelineCard({
         padding: '0.5rem',
         cursor: cardCursor,
         transition: 'transform 0.2s, box-shadow 0.2s',
-        opacity: day.isPast && !hasData ? 0.5 : 1,
         width: '100%',
         height: `${CARD_HEIGHT}px`,
         boxSizing: 'border-box',
-        background: 'color-mix(in srgb, var(--color-bg-app) 80%, transparent)',
+        background: emptyPast
+          ? 'color-mix(in srgb, var(--color-bg-app) 40%, transparent)'
+          : 'color-mix(in srgb, var(--color-bg-app) 80%, transparent)',
         borderRadius: '8px',
-        ...(report ? { border: 0, margin: 0, font: 'inherit', color: 'inherit', appearance: 'none' as const, textAlign: 'inherit' as const } : {}),
+        ...(CardTag === 'button' ? { border: 0, margin: 0, font: 'inherit', color: 'inherit', appearance: 'none' as const, textAlign: 'inherit' as const } : {}),
       }}
       onMouseEnter={e => {
         if (report || dayData?.picture) {
@@ -180,7 +192,7 @@ function TimelineCard({
           color: day.isToday ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
           marginBottom: '0.25rem'
         }}>
-          {day.isToday ? t('timeline.today') : formatDate(day.date, dateLocale)}
+          {day.isToday ? t('timeline.today') : date}
         </div>
         <div style={{
           fontSize: '12px',
@@ -220,7 +232,8 @@ function TimelineCard({
             background: day.isFuture
               ? 'linear-gradient(135deg, var(--color-bg-app) 0%, var(--color-bg-surface-solid) 100%)'
               : 'linear-gradient(135deg, var(--color-bg-paper) 0%, var(--color-bg-app) 100%)',
-            border: day.isFuture ? '2px dashed var(--color-border-paper)' : '2px dashed var(--color-border-paper)',
+            opacity: emptyPast ? 0.5 : 1,
+            border: '2px dashed var(--color-border-paper)',
             borderRadius: '6px',
             display: 'flex',
             alignItems: 'center',
@@ -252,25 +265,37 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
   const { t } = useTranslation();
   const slotHeight = SLOT_HEIGHT;
   const { isAuthenticated } = useAuth();
-  const [scrollTopValue, setScrollTopValue] = useState(0);
+  const [scrollInRows, setScrollInRows] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [pendingInitialScroll, setPendingInitialScroll] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const rowContainerRef = useRef<HTMLDivElement | null>(null);
+  const earlierButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastOriginRef = useRef<number | null>(null);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const cardInset = isMobile ? '1rem' : '2rem';
   const cardTopOffset = isMobile ? 20 : 32;
+  // The scroll container is the offset parent. Its padding and a wrapping button
+  // both contribute to the distance before the first absolute card.
+  const rowOrigin = useCallback(() => (rowContainerRef.current?.offsetTop ?? 0) + cardTopOffset, [cardTopOffset]);
   const timelineRowsRef = useRef<TimelineRow[]>([]);
   const scrollAnchorRef = useRef<{ key: string; delta: number } | null>(null);
 
   const rememberScroll = useCallback(() => {
-    const top = scrollContainerRef.current?.scrollTop ?? 0;
-    const index = Math.max(0, Math.floor((top - cardTopOffset) / slotHeight));
+    const container = scrollContainerRef.current;
+    if (scrollAnchorRef.current || !isVisible || !container?.clientHeight || !container.clientWidth) return;
+    const top = container.scrollTop - rowOrigin();
+    const index = Math.max(0, Math.floor(top / slotHeight));
     const row = timelineRowsRef.current[index];
     if (row) scrollAnchorRef.current = { key: row.key, delta: top - index * slotHeight };
-  }, [cardTopOffset, slotHeight]);
+  }, [isVisible, rowOrigin, slotHeight]);
 
-  const {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,allCommentsByDate,loadingCommentsForDate,viewingImage,setViewingImage,loadAnalysisHistory,loadPastChunk,handleImageClick}=useTimeline({authenticated:isAuthenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll});
+  const {days,initialLoading,loadingPast,hasMorePast,historyLoading,historyError,hasMoreAnalyses,analysisReports,timelineRows,timelineByDate,textByDate,firstLineByDate,
+    comments, visibleComments, loadingCommentsForDate, viewingImage, closeImage, imageFailed, commentsFailed, retryImage, retryComments,
+    loadAnalysisHistory,loadPastChunk,handleImageClick}=useTimeline({authenticated:isAuthenticated,timezone,dateLocale,pendingInitialScroll,setPendingInitialScroll,rememberScroll});
+  useEffect(() => { if (!isVisible) closeImage(); }, [isVisible, closeImage]);
   timelineRowsRef.current = timelineRows;
+  const showEarlier = hasMorePast || hasMoreAnalyses || historyError || historyLoading;
 
   useLayoutEffect(() => {
     const anchor = scrollAnchorRef.current;
@@ -278,11 +303,13 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
     if (!anchor || !container || pendingInitialScroll || !isVisible) return;
     const index = timelineRows.findIndex(row => row.key === anchor.key);
     if (index >= 0) {
-      container.scrollTop = index * slotHeight + anchor.delta;
-      setScrollTopValue(container.scrollTop);
+      const origin = rowOrigin();
+      lastOriginRef.current = origin;
+      container.scrollTop = origin + index * slotHeight + anchor.delta;
+      setScrollInRows(container.scrollTop - origin);
     }
     scrollAnchorRef.current = null;
-  }, [timelineRows, pendingInitialScroll, isVisible, slotHeight]);
+  }, [timelineRows, pendingInitialScroll, isVisible, slotHeight, rowOrigin]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -307,7 +334,7 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
 
     const handleScroll = () => {
       const top = container.scrollTop;
-      setScrollTopValue(top);
+      setScrollInRows(top - rowOrigin());
 
       if (top < LOAD_THRESHOLD_PX) {
         loadPastChunk();
@@ -315,44 +342,57 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
     };
 
     const handleResize = () => {
+      if (!container.clientHeight) return;
+      const origin = rowOrigin();
+      const previous = lastOriginRef.current;
+      lastOriginRef.current = origin;
+      // The control can wrap, or disappear when the oldest page finishes loading.
+      if (previous !== null && previous !== origin && container.scrollTop >= previous) {
+        container.scrollTop += origin - previous;
+      }
       setViewportHeight(container.clientHeight);
-      setScrollTopValue(container.scrollTop);
+      setScrollInRows(container.scrollTop - origin);
     };
 
     container.addEventListener('scroll', handleScroll);
-    window.addEventListener('resize', handleResize);
+    const resize = new ResizeObserver(handleResize);
+    resize.observe(container);
+    if (earlierButtonRef.current) resize.observe(earlierButtonRef.current);
     handleResize();
 
     return () => {
       observer.disconnect();
       container.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleResize);
+      resize.disconnect();
     };
-  }, [loadPastChunk, initialLoading, isVisible]);
+  }, [loadPastChunk, initialLoading, isVisible, rowOrigin, showEarlier]);
 
-  // @@@ Set initial scroll position to show today's row centered
+  // Initially show the newest row including the actual height of the load control.
   useLayoutEffect(() => {
     if (!isVisible || initialLoading || historyLoading || !scrollContainerRef.current || !pendingInitialScroll) return;
     const container = scrollContainerRef.current;
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       const bottom = Math.max(0, container.scrollHeight - container.clientHeight);
       container.scrollTop = bottom;
-      setScrollTopValue(bottom);
+      const origin = rowOrigin();
+      lastOriginRef.current = origin;
+      setScrollInRows(container.scrollTop - origin);
       setPendingInitialScroll(false);
     });
-  }, [timelineRows, initialLoading, historyLoading, isVisible, pendingInitialScroll]);
+    return () => cancelAnimationFrame(frame);
+  }, [timelineRows, initialLoading, historyLoading, isVisible, pendingInitialScroll, rowOrigin]);
 
   const visibleMetrics = useMemo(() => {
     if (viewportHeight === 0) {
       return { renderStart: 0, renderEnd: timelineRows.length - 1 };
     }
-    const effectiveScroll = Math.max(0, scrollTopValue - cardTopOffset);
+    const effectiveScroll = Math.max(0, scrollInRows);
     const firstVisibleIndex = Math.floor(effectiveScroll / slotHeight);
     const visibleCount = Math.ceil((viewportHeight || 0) / slotHeight) + 1;
     const renderStart = Math.max(0, firstVisibleIndex - VIRTUAL_BUFFER);
     const renderEnd = Math.min(timelineRows.length - 1, firstVisibleIndex + visibleCount + VIRTUAL_BUFFER);
     return { renderStart, renderEnd };
-  }, [timelineRows.length, scrollTopValue, viewportHeight, cardTopOffset, slotHeight]);
+  }, [timelineRows.length, scrollInRows, viewportHeight, slotHeight]);
 
   const { renderStart, renderEnd } = visibleMetrics;
   const renderedRows = timelineRows.slice(renderStart, renderEnd + 1);
@@ -369,6 +409,9 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
       ref={scrollContainerRef}
       data-testid="timeline-scroll"
       style={{
+        isolation: 'isolate',
+        position: 'relative',
+        overflowAnchor: 'none',
         width: '100%',
         height: '100%',
         background: 'var(--color-bg-app)',
@@ -379,10 +422,40 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
         alignItems: 'center',
         padding: '1rem 0'
       }}>
+      {showEarlier && (
+        <button
+          ref={earlierButtonRef}
+          type="button"
+          onClick={() => { if (historyError) void loadAnalysisHistory(analysisReports.length === 0); else void loadPastChunk(); }}
+          disabled={loadingPast || historyLoading}
+          data-analysis-history-error={historyError ? 'true' : undefined}
+          title={historyError ? t('analysis.history.failed') : undefined}
+          aria-label={historyError ? `${t('analysis.history.failed')} ${t('analysis.history.retry')}` : undefined}
+          style={{
+            flexShrink: 0,
+            maxWidth: 'calc(100% - 2rem)',
+            minHeight: '44px',
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+            padding: '6px 12px',
+            border: '1px solid var(--color-border-paper)',
+            background: loadingPast ? 'var(--color-disabled-bg)' : 'var(--color-bg-paper)',
+            color: 'var(--color-text-secondary)',
+            borderRadius: '6px',
+            cursor: loadingPast || historyLoading ? 'wait' : 'pointer',
+            fontSize: '0.875rem'
+          }}
+        >
+          {historyError ? t('analysis.history.retry') : loadingPast || historyLoading ? t('timeline.loadingEarlier') : t('timeline.loadEarlier')}
+        </button>
+      )}
+
       {/* @@@ Alternating overlapping timeline - zigzag pattern */}
       <div
+        ref={rowContainerRef}
         style={{
           position: 'relative',
+          flexShrink: 0,
           maxWidth: '900px',
           width: '100%',
           padding: isMobile ? '1rem' : '2rem',
@@ -404,33 +477,6 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
             pointerEvents: 'none',
           }}
         />
-
-        {/* Keep the original earlier-days control; recap pages follow the same scroll/load action. */}
-        {(hasMorePast || hasMoreAnalyses || historyError) && (
-          <button
-            onClick={() => { if (historyError) void loadAnalysisHistory(analysisReports.length === 0); else void loadPastChunk(); }}
-            disabled={loadingPast || historyLoading}
-            data-analysis-history-error={historyError ? 'true' : undefined}
-            title={historyError ? t('analysis.history.failed') : undefined}
-            aria-label={historyError ? `${t('analysis.history.failed')} ${t('analysis.history.retry')}` : undefined}
-            style={{
-              position: 'absolute',
-              top: '0.5rem',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              padding: '6px 12px',
-              border: '1px solid var(--color-border-paper)',
-              background: loadingPast ? 'var(--color-disabled-bg)' : 'var(--color-bg-paper)',
-              color: 'var(--color-text-secondary)',
-              borderRadius: '6px',
-              cursor: loadingPast ? 'wait' : 'pointer',
-              zIndex: timelineRows.length + 1,
-              fontSize: '12px'
-            }}
-          >
-            {historyError ? t('analysis.history.retry') : loadingPast || historyLoading ? 'Loading…' : 'Load earlier days'}
-          </button>
-        )}
 
         {/* Independent report rows retain all same-day analyses. */}
         {renderedRows.map((row, localIndex) => {
@@ -501,294 +547,42 @@ function TimelinePage({ isVisible, voiceConfigs, dateLocale, timezone, isMobile,
         <div style={{ height: `${totalHeight}px` }} />
       </div>
 
-      {/* Image Lightbox Modal */}
-      {viewingImage && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'var(--color-bg-overlay)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: isMobile ? '1rem' : '3rem'
-          }}
-          onClick={() => setViewingImage(null)}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              maxWidth: '1400px',
-              width: '100%',
-              maxHeight: isMobile ? '95vh' : '90vh',
-              background: 'var(--color-bg-paper)',
-              borderRadius: '12px',
-              overflow: 'hidden',
-              boxShadow: '0 8px 32px var(--color-shadow-medium)',
-              marginTop: isMobile ? 0 : '2rem'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Main content: Image + Comments */}
-            <div style={{
-              display: 'flex',
-              flexDirection: isMobile ? 'column' : 'row',
-              flex: 1,
-              minHeight: 0,
-              overflow: 'hidden'
-            }}>
-              {/* Image on left */}
-              <div style={{
-                flex: isMobile ? '0 0 auto' : '0 0 55%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: '#000',
-                position: 'relative'
-              }}>
-                <img
-                  src={`data:image/${(viewingImage.full_base64 || viewingImage.base64)?.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${viewingImage.full_base64 || viewingImage.base64}`}
-                  alt="Generated image"
-                  style={{
-                    maxWidth: '100%',
-                    maxHeight: '100%',
-                    objectFit: 'contain'
-                  }}
-                />
-                {/* Close button */}
-                <button
-                  onClick={() => setViewingImage(null)}
-                  style={{
-                    position: 'absolute',
-                    top: '1.5rem',
-                    right: '1.5rem',
-                    background: 'var(--color-bg-surface-solid)',
-                    border: 'none',
-                    borderRadius: '50%',
-                    width: '36px',
-                    height: '36px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '22px',
-                    color: 'var(--color-text-body)',
-                    fontWeight: 'bold',
-                    transition: 'all 0.2s',
-                    boxShadow: '0 2px 8px var(--color-shadow-medium)'
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.background = 'var(--color-bg-hover)';
-                    e.currentTarget.style.transform = 'scale(1.1)';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.background = 'var(--color-bg-surface-solid)';
-                    e.currentTarget.style.transform = 'scale(1)';
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-
-              {/* Starred comments on right */}
-              <div style={{
-                flex: isMobile ? '1 1 auto' : '0 0 45%',
-                background: 'var(--color-bg-surface)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-                minWidth: 0
-              }}>
-                {/* Header */}
-                <div style={{
-                  padding: isMobile ? '1rem 1.25rem 0.75rem' : '2rem 2rem 1rem',
-                  borderBottom: '1px solid var(--color-border-paper)',
-                  flexShrink: 0
-                }}>
-                  <div style={{
-                    fontSize: '13px',
-                    color: 'var(--color-text-muted)',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.1em'
-                  }}>
-                    Starred Comments
-                  </div>
-                </div>
-
-                {/* Comments list - scrollable */}
-                <div style={{
-                  flex: 1,
-                  overflowY: 'auto',
-                  overflowX: 'hidden',
-                  padding: isMobile ? '1rem 1.25rem' : '1.5rem 2rem',
-                  minWidth: 0,
-                  width: '100%',
-                  boxSizing: 'border-box'
-                }}>
-                  {(() => {
-                    const imageDate = viewingImage.date;
-
-                    if (loadingCommentsForDate === imageDate) {
-                      return (
-                        <div style={{
-                          textAlign: 'center',
-                          color: 'var(--color-text-muted)',
-                          fontSize: '14px',
-                          fontStyle: 'italic',
-                          padding: '2rem 1rem'
-                        }}>
-                          Loading comments...
-                        </div>
-                      );
-                    }
-
-                    const allCommentsForDate = allCommentsByDate.get(imageDate) || [];
-
-                    let commentsToDisplay: Commentor[] = [];
-
-                    const starredForDate = allCommentsForDate.filter(c => c.feedback === 'star');
-                    if (starredForDate.length > 0) {
-                      commentsToDisplay = starredForDate;
-                    } else {
-                      const chattedComments = allCommentsForDate.filter(c => c.chatHistory && c.chatHistory.length > 0);
-                      if (chattedComments.length > 0) {
-                        const mostRecentChatted = chattedComments.sort((a, b) =>
-                          (b.appliedAt || b.computedAt) - (a.appliedAt || a.computedAt)
-                        )[0];
-                        commentsToDisplay = [mostRecentChatted];
-                      } else {
-                        if (allCommentsForDate.length > 0) {
-                          const lastComment = allCommentsForDate.sort((a, b) =>
-                            (b.appliedAt || b.computedAt) - (a.appliedAt || a.computedAt)
-                          )[0];
-                          commentsToDisplay = [lastComment];
-                        }
-                      }
-                    }
-
-                    if (commentsToDisplay.length === 0) {
-                      return (
-                        <div style={{
-                          textAlign: 'center',
-                          color: 'var(--color-text-muted)',
-                          fontSize: '14px',
-                          fontStyle: 'italic',
-                          padding: '2rem 1rem'
-                        }}>
-                          No comments for this day
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '1rem',
-                        minWidth: 0
-                      }}>
-                        {commentsToDisplay.map((comment) => (
-                          <div
-                            key={comment.id}
-                            style={{
-                              background: 'var(--color-bg-surface-solid)',
-                              border: '1px solid var(--color-border-paper)',
-                              borderRadius: '8px',
-                              padding: '1rem',
-                              transition: 'all 0.2s',
-                              minWidth: 0
-                            }}
-                          >
-                            <div style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '0.5rem',
-                              marginBottom: '0.75rem',
-                              minWidth: 0
-                            }}>
-                              <span style={{ fontSize: '18px', flexShrink: 0 }}>{getIconForVoice(comment.icon)}</span>
-                              <span style={{ fontWeight: 600, fontSize: '14px', color: 'var(--color-text-body)', flexShrink: 0 }}>{voiceConfigs[comment.voice]?.name || comment.voice}</span>
-                              {comment.feedback === 'star' && (
-                                <span style={{ fontSize: '14px', marginLeft: 'auto', flexShrink: 0 }}>⭐</span>
-                              )}
-                              {comment.chatHistory && comment.chatHistory.length > 0 && (
-                                <span style={{ fontSize: '14px', marginLeft: comment.feedback === 'star' ? '0.5rem' : 'auto', flexShrink: 0 }}>💬</span>
-                              )}
-                            </div>
-                            <div style={{
-                              fontSize: '12px',
-                              fontStyle: 'italic',
-                              color: 'var(--color-text-muted)',
-                              marginBottom: '0.75rem',
-                              paddingLeft: '1.5rem',
-                              borderLeft: '2px solid var(--color-border-paper)',
-                              wordBreak: 'break-word',
-                              overflowWrap: 'anywhere',
-                              minWidth: 0
-                            }}>
-                              "{extractCompleteSentence(comment.textSnapshot || '', comment.phrase)}"
-                            </div>
-                            <div style={{
-                              fontSize: '13px',
-                              color: 'var(--color-text-secondary)',
-                              lineHeight: '1.7',
-                              paddingLeft: '0.5rem',
-                              wordBreak: 'break-word',
-                              overflowWrap: 'anywhere',
-                              whiteSpace: 'pre-wrap',
-                              minWidth: 0
-                            }}>
-                              {comment.comment}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
+      {viewingImage && isVisible && (
+        <Modal open title={formatDate(`${viewingImage.date}T12:00:00`, dateLocale)}
+          closeLabel={t('chat.history.close')} onClose={closeImage} surfaceClassName="timeline-picture">
+          <div className="timeline-picture__reader" tabIndex={0} role="region" aria-label={t('timeline.starredComments')}>
+            <div className="timeline-picture__image">
+              <img
+                src={`data:image/${(viewingImage.full_base64 || viewingImage.base64).startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${viewingImage.full_base64 || viewingImage.base64}`}
+                alt={viewingImage.prompt}
+              />
+              {imageFailed && <div role="alert">{t('timeline.imageFailed')}
+                <button type="button" onClick={retryImage}>{t('analysis.history.retry')}</button>
+              </div>}
             </div>
-
-            {/* Bottom metadata bar */}
-            <div style={{
-              borderTop: '1px solid var(--color-border-paper)',
-              background: 'var(--color-bg-app)',
-              padding: isMobile ? '0.75rem 1.25rem' : '1rem 2rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexShrink: 0
-            }}>
-              <div style={{
-                fontSize: '13px',
-                color: 'var(--color-text-secondary)'
-              }}>
-                {new Date(viewingImage.date).toLocaleDateString(dateLocale, {
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric'
-                })}
-              </div>
-              <div style={{
-                fontSize: '13px',
-                color: 'var(--color-text-secondary)'
-              }}>
-                {(() => {
-                  const commentCount =
-                    (allCommentsByDate.get(viewingImage.date)?.length)
-                    ?? (timelineByDate.get(viewingImage.date)?.comments?.length || 0);
-                  return t('timeline.entryCount', { count: commentCount });
-                })()}
-              </div>
-            </div>
+            <section className="timeline-picture__comments">
+              <h3>{t('timeline.starredComments')}</h3>
+              {loadingCommentsForDate === viewingImage.date ? <p role="status">{t('timeline.loadingComments')}</p>
+                : commentsFailed ? <div role="alert">{t('timeline.commentsFailed')}
+                  <button type="button" onClick={retryComments}>{t('analysis.history.retry')}</button>
+                </div>
+                : <>
+                  <small>{t('timeline.entryCount', { count: comments.length })}</small>
+                  {!visibleComments.length && <p>{t('timeline.emptyComments')}</p>}
+                  {visibleComments.map(comment => (
+                    <article key={comment.id}>
+                      <strong>{getIconForVoice(comment.icon)} {voiceConfigs[comment.voice]?.name || comment.voice}
+                        {comment.feedback === 'star' && ' ⭐'}
+                        {!!comment.chatHistory?.length && ' 💬'}
+                      </strong>
+                      <blockquote>{extractCompleteSentence(comment.textSnapshot || '', comment.phrase)}</blockquote>
+                      <div>{comment.comment}</div>
+                    </article>
+                  ))}
+                </>}
+            </section>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

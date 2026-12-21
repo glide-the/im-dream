@@ -1,6 +1,7 @@
 // [Input] Story Workspace layout stylesheet.
 // [Output] Static responsive boundary for desktop sidebar widths and mobile bottom navigation.
 // [Pos] Story Workspace layout CSS-only narrow-screen Node seam (U4 Red/Green).
+// [Sync] 2026-12-20: cover the dedicated More page, scroll area and actions alongside the four Web tabs.
 // [Sync] 2026-09-18: replace compact mobile rail assertions with bottom navigation and More-sheet coverage.
 
 import { expect, test } from '@playwright/test';
@@ -42,8 +43,15 @@ test('mobile navigation keeps primary labels and exposes secondary controls in t
     expect(narrow).toContain(selector);
   }
   expect(narrow).toContain('clip-path: inset(50%)');
-  expect(narrow).toMatch(/data-mobile-more-open='true'[\s\S]*\.story-workspace-sidebar__footer\s*{[^}]*display:\s*flex;/);
-  expect(narrow).toMatch(/\.story-workspace-sidebar__legacy-nav\s*{[^}]*position:\s*fixed;[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/s);
+  expect(narrow).toMatch(/\.story-workspace-sidebar__footer,\s*\.story-workspace-layout \.story-workspace-sidebar__legacy-nav,\s*\.story-workspace-layout \.story-workspace-sidebar__more-button--desktop\s*{\s*display:\s*none;/);
+  expect(narrow).toMatch(/\.story-workspace-sidebar__more-button--narrow\s*{\s*display:\s*flex !important;/);
+  expect(narrow).not.toMatch(/data-mobile-more-open='true'[^{}]*\.story-workspace-sidebar__footer\s*{[^}]*display:\s*flex/);
+  expect(CSS).toMatch(/\.modal-surface\.story-workspace-narrow-more-page\s*{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*height:\s*100dvh;[^}]*env\(safe-area-inset-top,/);
+  expect(CSS).toMatch(/\.story-workspace-narrow-more-page \.modal-content\s*{[^}]*overflow-y:\s*auto;[^}]*env\(safe-area-inset-bottom,/);
+  expect(CSS).toMatch(/\.story-workspace-narrow-more-page__items\s*{[^}]*flex:\s*none;/);
+  expect(CSS).toMatch(/\.story-workspace-narrow-more-page__account\s*{[^}]*flex:\s*none;/);
+  expect(CSS).toMatch(/\.story-workspace-narrow-more-page \.modal-close\s*{[^}]*width:\s*44px;[^}]*height:\s*44px;/);
+  expect(CSS).toMatch(/\.story-workspace-narrow-more-page__account button\s*{[^}]*min-height:\s*44px;/);
   expect(narrow).toMatch(/\.story-workspace-sidebar__label,[\s\S]*\.story-workspace-sidebar--collapsed \.story-workspace-sidebar__label\s*{[^}]*display:\s*block;/);
 });
 

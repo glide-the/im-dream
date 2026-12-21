@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: distinguish local image previews from authenticated file URLs throughout upload and removal.
+// [Sync] 2026-12-18: cover attachment keyboard focus, failure feedback, draft retention and the trailing send/stop action.
 // [Sync] 2026-11-13: prove zero Chat connection PATCH, Thread selection isolation and desktop Agent cascade.
 // [Input] Production component fixture, strict synthetic HTTP receipts and installed local Chrome.
 // [Output] User-journey assertions for Agent/tool selection, revision conflicts, drafts and responsive panels.
@@ -126,4 +128,78 @@ test('an empty running turn retains the original Stop action while model save is
 test('model permission rejection retains the saved choice and permits another explicit selection',async({page})=>{
   const api=await open(page,{modelFailure:403});await page.getByTestId('model-selector-button').click();await page.getByRole('dialog',{name:'Select model',exact:true}).getByRole('option',{name:/IM Model Beta/}).click();await expect(page.locator('.model-selector [role=status]')).toContainText('没有此模型');await expect(page.getByTestId('model-selector-button')).toContainText('IM Model Alpha');
   await page.getByTestId('model-selector-button').click();await page.getByRole('dialog',{name:'Select model',exact:true}).getByRole('option',{name:/IM Model Beta/}).click();await expect(page.getByTestId('model-selector-button')).toBeEnabled();await expect(page.getByTestId('model-selector-button')).toContainText('IM Model Beta');expect(api.modelPatches).toEqual([{model:'fixture-model-b'},{model:'fixture-model-b'}]);
+});
+
+test('attachment options and errors preserve the draft and trailing action in a narrow column', async ({page}) => {
+  await page.setViewportSize({width: 1120, height: 640});
+  await open(page);
+  const dock = page.locator('.ai-input-dock[data-mode="full"]');
+  await dock.evaluate(node => {node.style.width = '280px';});
+  const draft = page.getByRole('textbox', {name: 'Chat input'});
+  await draft.fill('My draft');
+  const add = dock.getByRole('button', {name: 'Add attachment'});
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const options = dock.getByRole('group', {name: 'Add attachment'});
+  await expect(options.getByRole('button', {name: 'Upload files'})).toBeFocused();
+  await expect(options.getByRole('button', {name: 'Draw a sketch'})).toBeVisible();
+  expect(await options.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+  await expect(options).toHaveCount(0);
+  await dock.locator('input[type=file]').evaluate(input => {
+    const file = new File(['x'], 'too-long-' + 'z'.repeat(90) + '.pdf', {type: 'application/pdf'});
+    Object.defineProperty(file, 'size', {value: Number.MAX_SAFE_INTEGER});
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    (input as HTMLInputElement).files = transfer.files;
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  await expect(dock.getByRole('alert')).toContainText('file too large');
+  await expect(draft).toHaveText('My draft');
+  expect(await dock.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await dock.getByRole('button', {name: 'Send message', exact: true}).click();
+  await expect(page.getByTestId('sent')).toHaveText(JSON.stringify({message: 'My draft', mode: 'auto'}));
+  await page.getByRole('button', {name: 'Toggle running'}).click();
+  const stop = dock.getByRole('button', {name: 'Stop generating'});
+  await expect(stop).toBeEnabled();
+  await stop.focus();
+  await page.keyboard.press('Enter');
+  await expect(dock.getByRole('button', {name: 'Send message', exact: true})).toBeVisible();
+});
+
+test('local image previews survive progress and unrelated attachment changes until removal or acceptance', async ({page}) => {
+  await open(page);
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  const released: string[] = [];
+  await page.exposeFunction('onLocalPreviewReleased', (name: string) => {released.push(name);});
+  await page.evaluate(() => {
+    const make = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    const names = new Map<string, string>();
+    URL.createObjectURL = source => {
+      const url = make(source);
+      if (source instanceof File) names.set(url, source.name);
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      const filename = names.get(url);
+      if (filename) (window as unknown as {onLocalPreviewReleased: (name: string) => void}).onLocalPreviewReleased(filename);
+      revoke(url);
+    };
+  });
+  let uploads = 0;
+  await page.route('**/api/storage/upload', route => route.fulfill({json:{key:'fixture/image-' + (++uploads) + '.png'}}));
+  await page.route('**/api/storage/file/**', route => route.fulfill({contentType:'image/png', body:pixel}));
+  const dock = page.locator('.ai-input-dock');
+  for (const name of ['first.png', 'second.png']) {
+    await dock.locator('input[type=file]').setInputFiles({name, mimeType:'image/png', buffer:pixel});
+    await expect(dock.getByRole('button', {name:'Delete file ' + name})).toBeEnabled();
+  }
+  expect(released).toEqual([]);
+  await dock.getByRole('button', {name:'Delete file second.png'}).click();
+  await expect.poll(() => released).toEqual(['second.png']);
+  await dock.getByRole('button', {name:'Send message', exact:true}).click();
+  await expect(dock.getByRole('button', {name:'Delete file first.png'})).toHaveCount(0);
+  await expect.poll(() => released).toEqual(['second.png', 'first.png']);
+  expect(uploads).toBe(2);
 });

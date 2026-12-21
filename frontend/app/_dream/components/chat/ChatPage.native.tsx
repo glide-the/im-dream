@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Remeasure the visible native editor after the composer slot or its parent moves.
+// [Sync] 2026-12-20: Reduce outer spacing when the native Chat viewport is constrained.
 // [Sync] 2026-11-02: retain the original history row and identify deletion failure for a fresh confirmed retry.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Sync] 2026-10-28: retain landing actions while initial server configuration is unreadable; submission readiness follows the caller.
@@ -9,6 +11,7 @@
 import type {ReactNode} from 'react';
 import {Pressable,StyleSheet,View} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import {DiagnosticsEditorTarget,useDiagnosticsEditor} from '../../../../src/components/useDiagnosticsEditor.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import ChatHistoryList from './ChatHistoryList.native';
@@ -17,13 +20,16 @@ import QuickActionStrip from './QuickActionStrip.native';
 import type {QuickActionStripItem} from './QuickActionStrip.types';
 import {groupChatThreadsByDate} from './chatHistoryPresentation';
 import {IconClock,IconSearch} from './Icons';
-export interface NativeChatPageProps {hasConversation:boolean;composer:ReactNode;conversation:ReactNode;history:NativeChatHistory;quickActions:QuickActionStripItem[];quickActionsDisabled?:boolean;onQuickAction:(item:QuickActionStripItem)=>void;onSelectThread:(id:string)=>void;onDeleteThread:(id:string,title?:string)=>void;activeThreadId?:string|null;showSearch?:boolean;}
-export default function ChatPage({hasConversation,composer,conversation,history,quickActions,quickActionsDisabled=false,onQuickAction,onSelectThread,onDeleteThread,activeThreadId,showSearch=true}:NativeChatPageProps){
+export interface NativeChatPageProps {diagnosticsViewport?:number;compact?:boolean;hasConversation:boolean;composer:ReactNode;conversation:ReactNode;history:NativeChatHistory;quickActions:QuickActionStripItem[];quickActionsDisabled?:boolean;onQuickAction:(item:QuickActionStripItem)=>void;onSelectThread:(id:string)=>void;onDeleteThread:(id:string,title?:string)=>void;activeThreadId?:string|null;showSearch?:boolean;}
+export default function ChatPage({diagnosticsViewport=0,compact=false,hasConversation,composer,conversation,history,quickActions,quickActionsDisabled=false,onQuickAction,onSelectThread,onDeleteThread,activeThreadId,showSearch=true}:NativeChatPageProps){
   const {t}=useTranslation(),colors=useInkColors();
-  return <View style={styles.fill}>
+  const target=useDiagnosticsEditor(diagnosticsViewport,hasConversation);
+  return <View onLayout={target?.onLayout} style={styles.fill}>
     {/* Flex order changes presentation while React keeps the same composer instance and attachment owner. */}
     <View style={[styles.page,{flexDirection:hasConversation?'column-reverse':'column'}]}>
-      <View testID="native-chat-composer" style={styles.composer}>{composer}</View>
+      <View testID="native-chat-composer" onLayout={target?.onLayout} style={[styles.composer,compact&&{paddingVertical:2}]}>
+        <DiagnosticsEditorTarget.Provider value={target}>{composer}</DiagnosticsEditorTarget.Provider>
+      </View>
       <View style={styles.fill} testID={hasConversation?'native-chat-conversation':'native-chat-landing-content'}>
         {hasConversation?conversation:<ChatHistoryList header={<>
           <View style={styles.quick}><QuickActionStrip items={quickActions} onSelect={onQuickAction} disabled={quickActionsDisabled} /></View>

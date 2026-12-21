@@ -1,6 +1,7 @@
 // [Input] One server-adjudicated exact runtime version and current selection.
 // [Output] Compact accessible version row with availability and recovery facts.
 // [Pos] Deck version picker row.
+// [Sync] 2026-12-18: keep one available radio in keyboard order and lock options through a pending change.
 // [Sync] 2026-08-16: restore version selection with IM semantics and no Workflow UI.
 
 import type { DeckPluginOption } from '../../api/deckPluginApi';
@@ -9,15 +10,18 @@ interface Props {
   option: DeckPluginOption;
   selected: boolean;
   current: boolean;
+  disabled?: boolean;
+  tabIndex?: number;
   onSelect: (option: DeckPluginOption) => void;
 }
 
-export default function DeckPluginVersionCard({ option, selected, current, onSelect }: Props) {
+export default function DeckPluginVersionCard({ option, selected, current, disabled, tabIndex, onSelect }: Props) {
   return (
     <button
       aria-checked={selected}
       className={`deck-version-option${selected ? ' is-selected' : ''}`}
-      disabled={!option.selectable}
+      disabled={disabled || !option.selectable}
+      tabIndex={tabIndex}
       onClick={() => onSelect(option)}
       role="radio"
       type="button"

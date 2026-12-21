@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 记录窄屏三列命中范围与已绑定会话的往返。 -->
 <!-- [Input] Published Project/Episode identities, Dream stage projections, and canonical Episode artifacts. -->
 <!-- [Output] Product rules for draft focus, sync coordination, and responsive Episode reading. -->
 <!-- [Pos] Story Workspace Project/Episode workbench interaction contract. -->
@@ -138,3 +139,48 @@ prompt/system 消息、内部 source message metadata 或凭证。
 立即切换。窄屏点击初稿或同步后先收起模态对话框，再显示目标页面。同步视图保持相同语义
 顺序并拆成可导航面板：Episode/模块 → 叙事内容 → 详情。返回操作回到上一个语义选择；焦点
 和滚动恢复绑定稳定条目，而不是数组位置。
+
+## 绑定稿件导航与消息
+
+**背景与问题**　固定按钮最小宽度超过可用列宽，会覆盖相邻按钮。窄屏隐藏活动摘要后只剩圆点。
+
+**目标与边界**　按 [工作台需求](../../prd/dream-workspace/dream-workspace.md#绑定稿件的模块选择和消息返回) 保留同一行的三个入口。横滚会将后续入口推到视区外。采用等分列，序号与可换行的名称分列。桌面保留摘要，窄屏沿用同一按钮并显示 Dream Agent。
+
+**概念与规则**　StoryWorkspaceDreamPage 保留原 selection、activeStage 和 Thread。点击模块沿用原选择逻辑。StoryWorkspaceDreamAgentPanel 关闭时将焦点交回页头。浏览器缩放和尺寸变化只改变排列。
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as StoryWorkspaceDreamPage
+  participant Panel as StoryWorkspaceDreamAgentPanel
+  User->>Page: 选择已到达的分镜
+  Page-->>User: 显示选中分镜
+  User->>Page: 打开 Dream Agent
+  Page->>Panel: 传入原会话与返回入口
+  Panel-->>User: 展示消息和返回操作
+  User->>Panel: 返回 Dream 内容
+  Panel->>Page: 还原入口焦点和分镜选择
+```
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Page as StoryWorkspaceDreamPage
+  participant Run as 原运行数据
+  Run-->>Page: 模块版本未到达
+  Page-->>User: 模块禁用，当前可读区域保留
+  Run-->>Page: 模块版本到达
+  Page-->>User: 对应入口可操作
+  User->>Page: 选择该模块
+  Page-->>User: 仅打开选中的内容
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Reading: 选择已到达模块
+  Reading --> Messages: 打开原会话
+  Messages --> Reading: 返回原内容
+  Reading --> Reading: 切换可用模块
+```
+
+验收以三个按钮左右边缘的实际命中、内容不裁切和当前项为准。核对窄屏入口可见、桌面摘要保留、同一会话往返后无新增发送。无效旧地址单独验证回退，合法入口读取实际稿件。

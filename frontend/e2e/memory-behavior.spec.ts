@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Exercise the production Web session and require the isolated Bearer on reads, saves and receipt checks.
 // [Sync] 2026-10-29: lock one initial production-build GET while editing before the explicit save.
 // [Input] Production Settings UI with externally injected, strict public memory DTO responses.
 // [Output] Desktop/narrow save, conflict, unknown result, reload and read failure journeys.
@@ -6,7 +7,7 @@
 // Business impact: memory desired/revision and save receipts change only inside fixtures.
 // Reflections reports, Project/Episode, canonical Story artifacts, Run .dream and after-turn Hook are out of scope.
 import { expect,test,type Page } from '@playwright/test';
-import { installFixtures,WEB_BASE } from './fixtures/calendarHarness';
+import { installWebCalendarFixtures,WEB_BASE } from './fixtures/calendarHarness';
 test.use({channel:'chrome'});test.setTimeout(60_000);
 const themes=[
  {id:'THEME_FRUSTRATION',label:'挫败',default_action:'acknowledge_then_help',actions:['acknowledge_then_help','help_only','ask_support_type']},
@@ -16,13 +17,17 @@ const themes=[
 ];
 const desired={enabled:false,themes:Object.fromEntries(themes.map(t=>[t.id,{enabled:true,action:t.default_action}]))};
 async function fixture(page:Page,mode:'normal'|'unknown'|'conflict'|'read-fail'='normal') {
- const base=await installFixtures(page,{authEntryLifecycle:true,memorySettingsLifecycle:true});
+ const base=await installWebCalendarFixtures(page,{authEntryLifecycle:true,memorySettingsLifecycle:true});
  let snapshot={owner_id:'memory-fixture-user',revision:0,taxonomy_revision:'memory-rules-v1',default:desired,desired:structuredClone(desired),catalog:themes,updated_at:null as string|null};
  const requests:{id:string;body:{expected_revision:number;desired:typeof desired}}[]=[];
  let fault=mode==='read-fail';
  let reads=0;
  await page.route('**/api/memory/behavior**',async route=>{
   const req=route.request();
+  const headers=await req.allHeaders();
+  expect(headers.authorization).toBe('Bearer fixture-calendar-access');
+  expect(headers['x-ink-csrf']).toBeUndefined();
+  expect(headers.cookie).toBeUndefined();
   if(req.method()==='GET'&&new URL(req.url()).pathname.includes('/receipt/')) {await route.fulfill({json:{status:'committed',result:snapshot}});return;}
   if(req.method()==='GET') {reads++;if(fault){await route.fulfill({status:503,json:{detail:'unavailable'}});}else await route.fulfill({json:snapshot});return;}
   const body=req.postDataJSON();requests.push({id:req.headers()['x-request-id'],body});

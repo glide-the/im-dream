@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: cover fresh login stores, cancellation and the two local account cookies across a session change.
 // [Input] Production account URL rules and real WK/ephemeral Foundation Cookie stores with an isolated URLProtocol.
 // [Output] Exact callbacks, original authorize values, paused-observer races and Cookie handoff qualification.
 // [Pos] Provider-free iOS account adapter contracts; no system consent, normal account, Admin, model or Notion access.
@@ -286,6 +287,80 @@ final class NativeAccountLoginTests: XCTestCase {
         XCTAssertNil(NativeAccountCallback.googleAction(try data("https://admin.example/auth/dream/google"), response: foreign, origin: origin))
     }
 
+    @MainActor func testLoginWindowIsolatesAdminAndSeedsOnlyLocalSessionBeforeObserving() throws {
+        XCTAssertTrue(MobileHostViewController().websiteDataStore.isPersistent)
+        let first = MobileHostViewController.accountLogin()
+        let next = MobileHostViewController.accountLogin()
+        XCTAssertFalse(first.websiteDataStore.isPersistent)
+        XCTAssertFalse(next.websiteDataStore.isPersistent)
+        XCTAssertFalse(first.websiteDataStore === next.websiteDataStore)
+        let old = first.websiteDataStore.httpCookieStore
+        let store = next.websiteDataStore.httpCookieStore
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccountProbeProtocol.self]
+        let cookies = try XCTUnwrap(configuration.httpCookieStorage)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); AccountProbeProtocol.received = nil }
+        func cookie(_ name: String, _ value: String, host: String = "localhost", path: String = "/") throws -> HTTPCookie {
+            try XCTUnwrap(HTTPCookie(properties: [.domain: host, .path: path, .name: name, .value: value]))
+        }
+        let legacy = try cookie("better-auth.session_token", "old", host: "admin.example", path: "/api/auth")
+        let placed = expectation(description: "prior login window contains the conflicting path")
+        old.setCookie(legacy) { placed.fulfill() }
+        wait(for: [placed], timeout: 5)
+        let handle = try cookie("ink-dream-browser", "first")
+        let transaction = try cookie("ink-dream-login", "pending")
+        let unrelated = try cookie("better-auth.session_token", "local-admin")
+        let foreign = try cookie(handle.name, "elsewhere", host: "other.example")
+        let scoped = try cookie(transaction.name, "other-path", path: "/api/auth")
+        [handle, transaction, unrelated, foreign, scoped].forEach(cookies.setCookie)
+        AccountProbeProtocol.received = { _ in XCTFail("probe ran before presentation") }
+        let probe = NativeLoginSessionProbe(origin: origin, store: store, session: session, cookieStorage: cookies) {
+            XCTFail("unexpected session completion")
+        }
+        defer { probe.stop() }
+        let seeded = expectation(description: "only the original BFF cookies reach the new login")
+        probe.prepareWindow {
+            store.getAllCookies { values in
+                XCTAssertEqual(values.map(\.value).sorted(), ["first", "pending"])
+                seeded.fulfill()
+            }
+        }
+        wait(for: [seeded], timeout: 5)
+        XCTAssertEqual(cookies.cookies?.count, 5)
+        let replacement = try cookie(handle.name, "second")
+        let changed = expectation(description: "new account is confirmed by the local callback")
+        store.delete(transaction) {
+            store.setCookie(legacy) {
+                store.setCookie(replacement) { probe.copyWebCookies { changed.fulfill() } }
+            }
+        }
+        wait(for: [changed], timeout: 5)
+        XCTAssertEqual(cookies.cookies?.map(\.value).sorted(), ["elsewhere", "local-admin", "other-path", "second"])
+        let preserved = expectation(description: "prior window remains untouched")
+        old.getAllCookies { values in
+            XCTAssertEqual(values.map(\.value), ["old"])
+            preserved.fulfill()
+        }
+        wait(for: [preserved], timeout: 5)
+    }
+
+    @MainActor func testDismissDuringPreparationDoesNotPresentStaleWindow() throws {
+        let window = MobileHostViewController.accountLogin()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccountProbeProtocol.self]
+        let cookies = try XCTUnwrap(configuration.httpCookieStorage)
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let probe = NativeLoginSessionProbe(origin: origin, store: window.websiteDataStore.httpCookieStore,
+            session: session, cookieStorage: cookies) { XCTFail("cancelled probe completed") }
+        let stale = expectation(description: "cancelled login cannot present")
+        stale.isInverted = true
+        probe.prepareWindow { stale.fulfill() }
+        probe.stop()
+        wait(for: [stale], timeout: 0.3)
+    }
+
     @MainActor func testPausedCookieHandoffPreservesNativeResultThenResumesTheOriginalSessionProbe() throws {
         let dataStore = WKWebsiteDataStore.nonPersistent()
         let store = dataStore.httpCookieStore
@@ -343,7 +418,7 @@ final class NativeAccountLoginTests: XCTestCase {
         server.start { local = $0; listening.fulfill() }
         wait(for: [listening], timeout: 5)
         let origin = try XCTUnwrap(local)
-        let store = WKWebsiteDataStore.nonPersistent()
+        let store = MobileHostViewController.accountLogin().websiteDataStore
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "127.0.0.1", .path: "/", .name: "ink-dream-login", .value: "fixture-original-transaction"]))
         let configured = expectation(description: "original transaction in retained WK document")
         store.httpCookieStore.setCookie(cookie) { configured.fulfill() }

@@ -1,3 +1,8 @@
+// [Sync] 2026-12-20: Check early prompt focus, field isolation, conflict recovery and focus return in the task editor.
+// [Sync] 2026-12-20: Distinguish finished catalog reads from cancellation of a pending editor request and its late response.
+// [Sync] 2026-12-19: Identify the model combobox by its accessible name independently of its selected option.
+// [Sync] 2026-12-18: retain unknown run identities across dates, and isolate delayed mutations and conflict reads.
+// [Sync] 2026-12-18: require explicit model recovery without changing the user's task draft.
 // [Sync] 2026-10-07: edit v3 repeat presets, custom cadence, Chat mode and model through the production task DTO.
 // [Sync] 2026-10-07: make the canonical Chat Thread handoff phase explicit before checking its scoped navigation cancellation.
 // [Input] Production Calendar and shared API-boundary fixture.
@@ -6,10 +11,41 @@
 // [Sync] 2026-10-05: preserve task journeys while checking one visible paper, original diary access and scroll ownership.
 // [Sync] 2026-10-06: distinguish the unchanged month border/shadow from the borderless active right paper and RESULT spacing.
 import { expect, test } from '@playwright/test';
-import { installFixtures, openCalendar, openMore, readFloatingPaperSafety, expectFloatingPaperSafety, TARGET_THREAD_ID, TASK_ID } from './fixtures/calendarHarness';
+import { installWebCalendarFixtures as installFixtures, calendarTaskFixture, openCalendar, openMore, readFloatingPaperSafety, expectFloatingPaperSafety, TARGET_THREAD_ID, TASK_ID } from './fixtures/calendarHarness';
 import type { TaskRule } from './fixtures/calendarHarness';
 test.use({ channel: 'chrome' });
 test.describe.configure({ mode: 'serial' });
+
+test('the first modal frame preserves focus and typing in an already selected prompt', async ({page}, info) => {
+  const fixture = await installFixtures(page);
+  const {dialog} = await openCalendar(page);
+  const edit = dialog.locator('.calendar-popup__task').first().getByRole('button', {name:/编辑/});
+  const editor = page.getByRole('dialog', {name:/编辑“/});
+  const prompt = editor.getByLabel('执行提示词');
+  // Focus the mounted prompt before the first paint, without replacing the page clock or any focus handler.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const field = document.querySelector<HTMLTextAreaElement>('.calendar-popup__edit-panel textarea');
+      if (!field) return;
+      observer.disconnect();
+      field.focus();
+      field.select();
+    });
+    observer.observe(document.body, {childList:true, subtree:true});
+  });
+  await edit.click();
+  await expect(prompt).toBeVisible();
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.keyboard.insertText('只改变提示词');
+  await page.screenshot({path:info.outputPath('task-prompt-focus.png')});
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue('只改变提示词');
+  await expect(editor.getByLabel('标题')).toHaveValue('晨间复盘');
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+  await expect(edit).toBeFocused();
+  expect(fixture.getDefinitionRequests()).toEqual([]);
+});
 
 test('desktop journey follows the reviewed task-before-diary lifecycle', async ({ page }, testInfo) => {
   const fixture = await installFixtures(page, { firstRunOutcome: 'server_error' });
@@ -94,9 +130,12 @@ test('desktop journey follows the reviewed task-before-diary lifecycle', async (
   const editor = page.getByRole('dialog', { name: /编辑“/ });
   await editor.getByLabel('标题').fill('新的每日复盘');
   await editor.getByLabel('执行提示词').fill('整理新的笔记');
+  await expect(editor.getByLabel('标题')).toHaveValue('新的每日复盘');
+  await expect(editor.getByLabel('执行提示词')).toHaveValue('整理新的笔记');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor.getByRole('alert').filter({ hasText: '最新已生效配置' })).toContainText('服务端更新后的复盘');
   await expect(editor.getByLabel('标题')).toHaveValue('新的每日复盘');
+  await expect(editor.getByLabel('执行提示词')).toHaveValue('整理新的笔记');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor).toBeHidden();
   await expect(editButton).toBeFocused();
@@ -288,6 +327,69 @@ test('unknown manual-run response reuses one request key before creating a secon
   expect(fixture.getUnexpected()).toEqual([]);
 });
 
+test('the same account can reconcile an uncertain manual run after a date change', async ({page}) => {
+  const fixture = await installFixtures(page,{firstRunOutcome:'network_unknown'});
+  const {dialog} = await openCalendar(page);
+  const card = dialog.locator('.calendar-popup__task');
+  const run = async () => {
+    await openMore(card);
+    await card.getByRole('menuitem',{name:'立即运行',exact:true}).click();
+  };
+  await run();
+  await expect(card.getByRole('alert')).toContainText('正在确认是否已创建本次执行');
+  await dialog.getByRole('gridcell',{name:/2026.*9.*29/}).click();
+  await expect.poll(() => fixture.getDayReadCount()).toBeGreaterThanOrEqual(2);
+  await run();
+  await expect(card).toHaveClass(/calendar-popup__task--succeeded/);
+  const keys = fixture.getManualRequestKeys();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(fixture.getUnexpected()).toEqual([]);
+});
+
+for (const phase of ['save','conflict','reread'] as const) {
+  test(`a delayed edit ${phase} cannot overwrite a newly loaded day`,async ({page}) => {
+    const fixture = await installFixtures(page);
+    const {dialog} = await openCalendar(page);
+    const card = dialog.locator('.calendar-popup__task');
+    const endpoint = `**/api/claude-agent/scheduled-tasks/${TASK_ID}`;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    let rereads = 0;
+    await page.route(endpoint+'/edit',async route => {
+      if (phase !== 'reread') { held = true; await pending; }
+      if (phase === 'save') return route.fulfill({json:{task:{...calendarTaskFixture(),title:'旧日期写入',revision:2}}});
+      await route.fulfill({status:409,json:{detail:{error_code:'SCHEDULE_REVISION_CONFLICT'}}});
+    });
+    await page.route(endpoint,async route => {
+      rereads++;
+      if (phase === 'reread') { held = true; await pending; }
+      await route.fulfill({json:{task:{...calendarTaskFixture(),title:'旧日期重读',revision:3}}});
+    });
+    await card.getByRole('button',{name:/编辑/}).click();
+    const editor = page.getByRole('dialog',{name:/编辑“/});
+    await editor.getByLabel('标题').fill('旧日期写入');
+    await editor.getByRole('button',{name:'保存'}).click();
+    await expect.poll(() => held).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    await dialog.getByRole('gridcell',{name:/2026.*9.*29/}).click();
+    await expect(card).toContainText('晨间复盘');
+    await dialog.getByRole('gridcell',{name:/2026.*9.*28/}).click();
+    await expect(card).toContainText('晨间复盘');
+    const receipt = page.waitForResponse(phase === 'reread' ? endpoint : endpoint+'/edit');
+    release();
+    await (await receipt).finished();
+    await card.getByRole('button',{name:/编辑/}).click();
+    await expect(editor.getByLabel('标题')).toHaveValue('晨间复盘');
+    await expect(card).toContainText('晨间复盘');
+    expect(rereads).toBe(phase === 'reread' ? 1 : 0);
+    expect(fixture.getUnexpected()).toEqual([]);
+  });
+}
+
 test('task-free date keeps an independent empty task card beside diary content', async ({ page }) => {
   const fixture = await installFixtures(page, { empty: true, firstRunOutcome: 'success' });
   const { dialog } = await openCalendar(page);
@@ -436,6 +538,115 @@ test('edit changes a task to every ten minutes through the production DTO', asyn
   expect(fixture.getUnexpected()).toEqual([]);
 });
 
+for (const alias of [null, 'retired-model']) {
+  test(`scheduled editor preserves ${alias ?? 'legacy null'} during catalog failures until an explicit model choice`, async ({page}, testInfo) => {
+    const fixture = await installFixtures(page, {savedModelAlias: alias, firstEditConflict:false});
+    const {dialog} = await openCalendar(page);
+    const reads = await page.evaluateHandle(() => {
+      type Read = { status: number | 'pending' | 'rejected'; abort: 'pending' | 'settled' | 'missing signal' | null };
+      const records: Read[] = [];
+      const fetch = window.fetch.bind(window);
+      let hold = false;
+      let release: ((response: Response) => void) | undefined;
+      window.fetch = (input, init) => {
+        const request = input instanceof Request ? input : null;
+        const url = new URL(request?.url ?? String(input), location.href);
+        if (url.pathname !== '/api/gateway/models' || (init?.method ?? request?.method ?? 'GET') !== 'GET') {
+          return fetch(input, init);
+        }
+        const signal = init?.signal ?? request?.signal;
+        const read: Read = {status:'pending', abort:signal ? null : 'missing signal'};
+        records.push(read);
+        const aborted = () => { read.abort = read.status === 'pending' ? 'pending' : 'settled'; };
+        if (signal?.aborted) aborted();
+        else signal?.addEventListener('abort', aborted, {once:true});
+        // Forward the original request and promise unmodified. The single held
+        // read below exercises late delivery without aborting a browser request.
+        const result = hold ? new Promise<Response>(resolve => { release = resolve; }) : fetch(input, init);
+        hold = false;
+        void result.then(response => { read.status = response.status; }, () => { read.status = 'rejected'; });
+        return result;
+      };
+      return {
+        records,
+        holdNext() { hold = true; },
+        async deliverLateEmptyCatalog() {
+          if (!release) throw Error('Missing pending model catalog read');
+          release(Response.json({data:[],defaultModelAlias:null}));
+          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        },
+      };
+    });
+    let catalog: 'offline' | 'empty' | 'ready' = 'offline';
+    await page.route('**/api/gateway/models', route => {
+      if (catalog === 'offline') return route.fulfill({status:503,json:{detail:'unavailable'}});
+      if (catalog === 'empty') return route.fulfill({json:{data:[],defaultModelAlias:null}});
+      return route.fallback();
+    });
+    const edit = dialog.locator('.calendar-popup__task').first().getByRole('button', {name:/编辑/});
+    await edit.click();
+    const editor = page.getByRole('dialog', {name:/编辑/});
+    const model = editor.getByRole('combobox', {name:'模型',exact:true});
+    const save = editor.getByRole('button', {name:'保存',exact:true});
+    await expect(editor.getByRole('alert')).toContainText('模型目录暂不可用');
+    await expect(save).toBeDisabled();
+    await expect(model).toBeDisabled();
+    await expect(model).toHaveValue(alias ?? '');
+    await editor.getByLabel('重复').selectOption('workdays');
+    catalog = 'empty';
+    await editor.getByRole('button',{name:'重试',exact:true}).click();
+    await expect(editor.getByRole('alert')).toContainText('当前没有可用模型。');
+    await expect(save).toBeDisabled();
+    await expect(model).toBeDisabled();
+    await expect(model).toHaveValue(alias ?? '');
+    catalog = 'ready';
+    await editor.getByRole('button',{name:'重试',exact:true}).click();
+    await expect(model).toBeEnabled();
+    await expect(editor.getByRole('alert')).toContainText(alias ?? '选择模型');
+    await expect(model).toHaveValue(alias ?? '');
+    await expect(save).toBeDisabled();
+    expect(fixture.getEditBodies()).toEqual([]);
+    await model.selectOption('dream-fast');
+    await save.click();
+    await expect(editor).toBeHidden();
+    expect(fixture.getEditBodies()).toHaveLength(1);
+    expect(fixture.getEditBodies()[0]).toMatchObject({model_alias:'dream-fast',expected_revision:1,
+      rule:{kind:'weekly',weekdays:['MO','TU','WE','TH','FR']}});
+    await edit.click();
+    await editor.getByRole('button',{name:'高级',exact:true}).click();
+    await expect(model).toHaveValue('dream-fast');
+    await expect(save).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+
+    await reads.evaluate(trace => trace.holdNext());
+    await edit.click();
+    await expect(editor.getByLabel('标题')).toBeFocused();
+    await expect(save).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    expect(await reads.evaluate(trace => trace.records.at(-1))).toEqual({status:'pending',abort:'pending'});
+
+    await edit.click();
+    await editor.getByRole('button',{name:'高级',exact:true}).click();
+    await expect(save).toBeEnabled();
+    await reads.evaluate(trace => trace.deliverLateEmptyCatalog());
+    await expect(model).toHaveValue('dream-fast');
+    await expect(save).toBeEnabled();
+    await expect(editor.getByRole('alert')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    expect(fixture.getEditBodies()).toHaveLength(1);
+    const records = await reads.evaluate(trace => trace.records);
+    await testInfo.attach('calendar-model-read-lifecycle', {body:JSON.stringify(records),contentType:'application/json'});
+    expect(records).toEqual([
+      {status:503,abort:null}, {status:200,abort:null}, {status:200,abort:null}, {status:200,abort:null},
+      {status:200,abort:'pending'}, {status:200,abort:null},
+    ]);
+    expect(fixture.getUnexpected()).toEqual([]);
+  });
+}
+
 test('repeat presets and advanced Chat/model choices submit the v3 production DTO', async ({ page }) => {
   const fixture = await installFixtures(page, { firstEditConflict: false, firstRunOutcome: 'success' });
   const { dialog } = await openCalendar(page);
@@ -448,7 +659,7 @@ test('repeat presets and advanced Chat/model choices submit the v3 production DT
   await repeat.selectOption('hourly');
   await editor.getByRole('button', { name: '高级', exact: true }).click();
   await editor.getByLabel(/每次运行时都开启新聊天/).check();
-  await editor.getByLabel('模型').selectOption('dream-fast');
+  await editor.getByRole('combobox', {name:'模型',exact:true}).selectOption('dream-fast');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor).toBeHidden();
   expect(fixture.getEditBodies().at(-1)).toMatchObject({

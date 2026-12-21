@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Restore each overview or Skill trigger and its scroll position with heading fallback for removed files.
 // [Sync] 2026-10-29: share original Notion state with native; keep Web DOM, CSS and focus restoration.
 // [Sync] 2026-10-13: observe worker failures and due plans through serial actor-scoped reads without replacing unsaved policy/resource drafts.
 // [Sync] 2026-10-07: use the browser numeric timeout handle under the shared Node/DOM type declarations; cooldown behavior is unchanged.
@@ -15,7 +16,8 @@
 // [Sync] 2026-08-30: identify the connector as Notion CLI in the overview heading while retaining Notion as the provider name elsewhere.
 // [Sync] 2026-08-30: block auth on a missing server ntn installation and show the backend-owned pinned install command.
 // [Sync] 2026-08-30: remove the overview title subtitle and replace ambiguous CLI availability with installation/connection-aware states.
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { rememberConnectorPosition } from './connectorReturn';
 import { FaExternalLinkAlt, FaPuzzlePiece } from 'react-icons/fa';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -201,36 +203,45 @@ export default function ConnectorNotionDetailPage({ onBack, isMobile = false }: 
   const {view,setView,connector,catalog,catalogLoading,pageError,catalogError,policyError,connecting,disconnecting,syncLoading,policySaving,policyEnabled,setPolicyEnabled,policyIntervalMinutes,setPolicyIntervalMinutes,resourceLoading,resourceSaving,resourceError,selectedDatabaseIds,setSelectedDatabaseIds,selectedPageIds,setSelectedPageIds,resourceSearchQuery,setResourceSearchQuery,resourcePage,setResourcePage,skillDetail,skillLoading,skillError,selectedSkillFile,skillFileContent,skillFileLoading,skillFileError,connectorId,connectorAuthStatus,cliInstallation,cliMissing,canEditResources,resourceCoolingDown,syncPolicy,detailStatus,sourceStats,readOperations,writeOperations,unifiedResourceOptions,filteredResourceOptions,totalResourcePages,visibleResourceOptions,selectedResourceCount,handleStartAuth,handleDisconnect,handleSaveSyncPolicy,handleSaveResources,handleSyncSources,authActionLabel,reloadCatalog}=state;
   const rootRef = useRef<HTMLDivElement>(null);
   const childHeadingRef = useRef<HTMLHeadingElement>(null);
-  const overviewReturnFocusKeyRef = useRef<string | null>(null);
-  const fileReturnFocusIdRef = useRef<string | null>(null);
+  const filesHeadingRef = useRef<HTMLHeadingElement>(null);
+  type ReturnPoint = { key: string | undefined; restore: ReturnType<typeof rememberConnectorPosition> };
+  const overviewReturn = useRef<ReturnPoint | null>(null);
+  const skillReturn = useRef<ReturnPoint | null>(null);
   const pendingFocusRestoreRef = useRef<'overview' | 'skill' | null>(null);
 
-  useEffect(() => {
-    if (view === 'overview' && pendingFocusRestoreRef.current === 'overview') {
+  useLayoutEffect(() => {
+    if (pendingFocusRestoreRef.current === view) {
       pendingFocusRestoreRef.current = null;
-      const focusTarget = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>('button[data-focus-key]') ?? [])]
-        .find((button) => button.dataset.focusKey === overviewReturnFocusKeyRef.current);
-      focusTarget?.scrollIntoView({ block: 'center' });
-      focusTarget?.focus();
-      return;
+      const fromFile = view === 'skill';
+      const previous = fromFile ? skillReturn : overviewReturn;
+      const origin = previous.current;
+      previous.current = null;
+      if (origin) {
+        const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>(
+          fromFile ? 'button[data-file-focus-id]' : 'button[data-focus-key]',
+        );
+        const target = Array.from(buttons ?? []).find(button =>
+          (fromFile ? button.dataset.fileFocusId : button.dataset.focusKey) === origin.key,
+        ) ?? (fromFile ? filesHeadingRef.current : null) ?? childHeadingRef.current;
+        if (target) {
+          origin.restore(target);
+          return;
+        }
+      }
     }
-    if (view === 'skill' && pendingFocusRestoreRef.current === 'skill') {
-      pendingFocusRestoreRef.current = null;
-      const focusTarget = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>('button[data-file-focus-id]') ?? [])]
-        .find((button) => button.dataset.fileFocusId === fileReturnFocusIdRef.current);
-      focusTarget?.scrollIntoView({ block: 'center' });
-      focusTarget?.focus();
-      return;
-    }
-    if (view !== 'overview') {
-      childHeadingRef.current?.focus();
-      rootRef.current?.scrollIntoView({ block: 'start' });
-    }
+    childHeadingRef.current?.focus({ preventScroll: true });
+    rootRef.current?.scrollIntoView({ block: 'start' });
   }, [view]);
-  const enterView = useCallback((nextView: DetailView, event: MouseEvent<HTMLButtonElement>) => {
-    overviewReturnFocusKeyRef.current = event.currentTarget.dataset.focusKey ?? null;
+  const rememberOverview = (event: MouseEvent<HTMLButtonElement>) => {
+    overviewReturn.current = {
+      key: event.currentTarget.dataset.focusKey,
+      restore: rememberConnectorPosition(rootRef.current),
+    };
+  };
+  const enterView = (nextView: DetailView, event: MouseEvent<HTMLButtonElement>) => {
+    rememberOverview(event);
     setView(nextView);
-  }, []);
+  };
 
   const returnToOverview = useCallback(() => {
     pendingFocusRestoreRef.current = 'overview';
@@ -243,9 +254,18 @@ export default function ConnectorNotionDetailPage({ onBack, isMobile = false }: 
   }, []);
 
 
-  const handleOpenSkill=(event:MouseEvent<HTMLButtonElement>,skillId:string)=>{overviewReturnFocusKeyRef.current=event.currentTarget.dataset.focusKey??null;return state.handleOpenSkill(skillId);};
-  const handleOpenSkillFile=(file:NotionSkillFileDescriptor)=>{fileReturnFocusIdRef.current=file.id;return state.handleOpenSkillFile(file);};
-  const handleOpenResources=(event:MouseEvent<HTMLButtonElement>)=>{overviewReturnFocusKeyRef.current=event.currentTarget.dataset.focusKey??null;state.handleOpenResources();};
+  const handleOpenSkill = (event: MouseEvent<HTMLButtonElement>, skillId: string) => {
+    rememberOverview(event);
+    return state.handleOpenSkill(skillId);
+  };
+  const handleOpenSkillFile = (file: NotionSkillFileDescriptor) => {
+    skillReturn.current = { key: file.id, restore: rememberConnectorPosition(rootRef.current) };
+    return state.handleOpenSkillFile(file);
+  };
+  const handleOpenResources = (event: MouseEvent<HTMLButtonElement>) => {
+    rememberOverview(event);
+    state.handleOpenResources();
+  };
 
   if (view === 'skill') {
     return (
@@ -262,7 +282,7 @@ export default function ConnectorNotionDetailPage({ onBack, isMobile = false }: 
               <MarkdownView content={skillDetail.skill.body} />
             </section>
             <section aria-labelledby="notion-skill-files-title" className="notion-detail__child-section">
-              <h2 id="notion-skill-files-title">包含的文件</h2>
+              <h2 id="notion-skill-files-title" ref={filesHeadingRef} tabIndex={-1}>包含的文件</h2>
               {skillDetail.files.length === 0 ? <Notice>当前 Skill 没有可公开查看的相关文件。</Notice> : (
                 <div className="notion-detail__file-list">
                   {skillDetail.files.map((file) => (
@@ -379,7 +399,7 @@ export default function ConnectorNotionDetailPage({ onBack, isMobile = false }: 
         <div className="notion-detail__identity">
           <NotionMark />
           <div>
-            <div className="notion-detail__title-row"><h1>Notion CLI</h1><Badge label={detailStatus.label} tone={detailStatus.tone} /></div>
+            <div className="notion-detail__title-row"><h1 ref={childHeadingRef} tabIndex={-1}>Notion CLI</h1><Badge label={detailStatus.label} tone={detailStatus.tone} /></div>
           </div>
         </div>
         <div className="notion-detail__hero-actions">

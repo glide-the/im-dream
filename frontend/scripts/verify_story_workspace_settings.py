@@ -1,3 +1,4 @@
+# [Sync] 2026-12-19: Check wheel scrolling and stable window dimensions on the embedded About route.
 # [Input] Story Workspace preview build and mocked authenticated API reads.
 # [Output] Provider-free browser layout verification and named screenshots.
 # [Pos] Frontend verification script.
@@ -200,10 +201,21 @@ with sync_playwright() as playwright:
     theme_after = page.locator("html").get_attribute("data-theme")
     assert theme_after == theme_before, (theme_before, theme_after)
 
+    window_size = "() => [innerWidth, innerHeight, outerWidth, outerHeight]"
+    before_about = page.evaluate(window_size)
     page.get_by_role("button", name="关于", exact=True).click()
     page.wait_for_url("**/story-workspace/settings/about")
-    page.locator("section#settings-about").wait_for()
+    about = page.locator("section#settings-about")
+    about.wait_for()
     assert page.locator("html").get_attribute("data-theme") == "dark"
+    timeline = about.get_by_role("region", name="Development Timeline", exact=True)
+    timeline.hover()
+    assert timeline.evaluate("el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth")
+    bounds = timeline.bounding_box()
+    page.mouse.wheel(0, 180)
+    page.wait_for_function("el => el.scrollTop > 0", arg=timeline.element_handle())
+    assert timeline.bounding_box() == bounds
+    assert page.evaluate(window_size) == before_about
 
     # The former top-level LeftSidebar Settings entry must now enter the same
     # embedded Story Workspace layout instead of mounting App's standalone

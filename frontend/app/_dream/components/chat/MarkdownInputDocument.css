@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Keep the last line reachable when the native editor shrinks below its natural minimum. */
 /* [Input] Original editor CSS, typography and theme tokens. */
 /* [Output] A transparent, editor-sized document scoped to the native composer route. */
 /* [Pos] Local DOM adaptation; original Web page selectors remain unchanged. */
@@ -6,4 +7,4 @@
 @font-face {font-family:'Xiaolai';src:url('/Xiaolai-Regular.woff2') format('woff2');font-weight:normal;font-style:normal;font-display:swap;unicode-range:U+4E00-9FFF,U+3400-4DBF,U+20000-2A6DF,U+F900-FAFF,U+3000-303F;}
 html[data-native-composer='true'],html[data-native-composer='true'] body {background:transparent;min-height:0;margin:0;}
 .native-composer-document {min-width:0;}
-html[data-native-composer='true'] .markdown-input-editor__content {max-height:min(20rem,100dvh);}
+html[data-native-composer='true'] .markdown-input-editor__content {min-height:min(4.5rem,100dvh);max-height:min(20rem,100dvh);}

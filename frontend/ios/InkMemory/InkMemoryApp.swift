@@ -1,4 +1,5 @@
 // [Input] SwiftUI lifecycle, UIKit host and the existing page's background/theme projection.
+// [Sync] 2026-12-20: Temporarily move the default diagnostics button clear of the visible Chat editor, respecting manual placement.
 // [Sync] 2026-11-27: retain a tapped task card's conversation until the authenticated React root is ready.
 // [Sync] 2026-11-03: expose diagnostics occupation to the idle overlay eligibility check.
 // [Sync] 2026-11-03: reuse the launch screen's StartupArtwork vector asset for the diagnostics entry, preserving its appearance variants and original colors.
@@ -119,7 +120,10 @@ private final class DiagnosticsOverlayWindow: UIWindow {
 private final class DiagnosticsOverlayController: UIViewController {
     let button = UIButton(type: .system)
     var expanded = false
-    private var position = CGPoint(x: 1, y: 0.25)
+    var editorFrame: CGRect? {
+        didSet { if editorFrame != oldValue { view.setNeedsLayout() } }
+    }
+    private var userPosition: CGPoint?
     private var dragOrigin = CGPoint.zero
     private var keyboardFrame: CGRect?
     private var keyboardObserver: NSObjectProtocol?
@@ -170,23 +174,56 @@ private final class DiagnosticsOverlayController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let area = availableCenters
-        button.center = CGPoint(x: area.minX + area.width * position.x, y: area.minY + area.height * position.y)
+        let position = userPosition ?? CGPoint(x: 1, y: 0.25)
+        let center = CGPoint(x: area.minX + area.width * position.x, y: area.minY + area.height * position.y)
+        guard userPosition == nil, let editorFrame else { button.center = center; return }
+
+        // Both full-screen windows use the same scene coordinates. Protect the
+        // entire rectangular hit target, including the corners outside the image.
+        let bounds = button.bounds
+        func overlap(_ point: CGPoint) -> CGFloat {
+            let frame = bounds.offsetBy(dx: point.x - bounds.midX, dy: point.y - bounds.midY)
+            let intersection = frame.intersection(editorFrame)
+            return intersection.isEmpty ? 0 : intersection.width * intersection.height
+        }
+        var best = center
+        var covered = overlap(center)
+        if covered > 0 {
+            // Try above first, then either side. With no clear edge, compare the
+            // upper corners too, without displacing the button toward Send.
+            let above = max(area.minY, editorFrame.minY - bounds.height / 2)
+            let left = max(area.minX, editorFrame.minX - bounds.width / 2)
+            let right = min(area.maxX, editorFrame.maxX + bounds.width / 2)
+            for candidate in [CGPoint(x: center.x, y: above),
+                              CGPoint(x: right, y: center.y), CGPoint(x: left, y: center.y),
+                              CGPoint(x: right, y: above), CGPoint(x: left, y: above)] {
+                let amount = overlap(candidate)
+                if amount < covered { best = candidate; covered = amount }
+                if covered == 0 { break }
+            }
+        }
+        button.center = best
     }
 
     @objc private func drag(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .began { dragOrigin = button.center }
-        let area = availableCenters, translation = gesture.translation(in: view)
-        let x = min(area.maxX, max(area.minX, dragOrigin.x + translation.x))
-        let y = min(area.maxY, max(area.minY, dragOrigin.y + translation.y))
-        position = CGPoint(x: area.width > 0 ? (x - area.minX) / area.width : 0,
-                           y: area.height > 0 ? (y - area.minY) / area.height : 0)
+        let translation = gesture.translation(in: view)
+        moveButton(x: dragOrigin.x + translation.x, y: dragOrigin.y + translation.y)
+    }
+
+    private func moveButton(x: CGFloat? = nil, y: CGFloat? = nil) {
+        let area = availableCenters
+        let cx = min(area.maxX, max(area.minX, x ?? button.center.x))
+        let cy = min(area.maxY, max(area.minY, y ?? button.center.y))
+        userPosition = CGPoint(x: area.width > 0 ? (cx - area.minX) / area.width : 0,
+                               y: area.height > 0 ? (cy - area.minY) / area.height : 0)
         view.setNeedsLayout()
     }
 
-    @objc private func moveLeft() -> Bool { position.x = 0; view.setNeedsLayout(); return true }
-    @objc private func moveRight() -> Bool { position.x = 1; view.setNeedsLayout(); return true }
-    @objc private func moveUp() -> Bool { position.y = 0; view.setNeedsLayout(); return true }
-    @objc private func moveDown() -> Bool { position.y = 1; view.setNeedsLayout(); return true }
+    @objc private func moveLeft() -> Bool { moveButton(x: availableCenters.minX); return true }
+    @objc private func moveRight() -> Bool { moveButton(x: availableCenters.maxX); return true }
+    @objc private func moveUp() -> Bool { moveButton(y: availableCenters.minY); return true }
+    @objc private func moveDown() -> Bool { moveButton(y: availableCenters.maxY); return true }
 }
 
 final class NativeDiagnosticsOverlay {
@@ -253,12 +290,26 @@ final class NativeDiagnosticsOverlay {
     }
 
     func configure(_ options: NSDictionary) {
+        func editorFrame() -> CGRect? {
+            guard let frame = options["editorFrame"] as? NSDictionary else { return nil }
+            func coordinate(_ key: String) -> CGFloat? {
+                guard let number = frame[key] as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+                let value = CGFloat(number.doubleValue)
+                return value.isFinite ? value : nil
+            }
+            guard let x = coordinate("x"), let y = coordinate("y"),
+                  let width = coordinate("width"), let height = coordinate("height"),
+                  width > 0, height > 0, (x + width).isFinite, (y + height).isFinite else { return nil }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
         func color(_ key: String) -> UIColor? {
             guard let value = options[key] as? String, value.count == 7, value.hasPrefix("#"),
                   let rgb = UInt32(value.dropFirst(), radix: 16) else { return nil }
             return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
                            green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
+        controller.editorFrame = editorFrame()
         background = color("background") ?? background
         controller.button.backgroundColor = color("surface") ?? background
         controller.button.tintColor = color("foreground") ?? .label

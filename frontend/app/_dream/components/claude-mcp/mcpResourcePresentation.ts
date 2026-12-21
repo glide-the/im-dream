@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Distinguish automatic retry, missing support and restricted management in both list surfaces.
 // [Input] Original managed MCP list labels, capability and auth predicates.
 // [Output] Shared list presentation metadata and original safe errors.
 // [Pos] Pure metadata; UI styles and backend state remain with their original owners.
@@ -78,14 +79,16 @@ export function safeOperationError(operation: ClaudeMcpOperation): string | null
     : null;
 }
 
+export const EMPTY_MCP_DIRECTORY = '尚未配置 MCP 服务。选择“连接工具”添加服务，进入详情可查看工具、资源与提示。';
+
 export function messageForCapability(capability: ClaudeMcpCapability): string {
   if (capability.reason_code === 'CLAUDE_MCP_SCHEMA_CAPABILITY_MISSING') {
-    return '当前 PostgreSQL 未发布或不匹配 Dream MCP 管理 capability；请核对 Admin Drizzle 0038 迁移状态。';
+    return '当前服务尚未支持 MCP 工具连接，请联系管理员。';
   }
   if (capability.reason_code === CAPABILITY_UNAVAILABLE) {
-    return 'Dream 暂时无法核验 PostgreSQL capability，数据库恢复后页面会自动重试。';
+    return '暂时无法确认 MCP 工具连接状态，页面会自动重试。';
   }
-  return 'Dream MCP 管理能力暂不可用，请检查数据库 capability 与服务策略。';
+  return '暂时无法管理 MCP 工具连接，请稍后再试。';
 }
 
 export function operationFor(

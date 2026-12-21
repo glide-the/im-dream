@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Scope clipboard feedback to the current native document revision.
 'use client';
 // [Input] Document-bound Mermaid source and concrete native clipboard/PNG acknowledgements.
 // [Output] Original strict Mermaid renderer, source fallback and shared immersive zoom controls.
@@ -46,5 +47,5 @@ export default function MermaidDocument(){
     if(current.current?.revision!==revision)throw Error('MERMAID_REVISION_CHANGED');
     await request({type:'png',requestId:'',name,base64:data.split(',')[1]??''});
   },[request]);
-  return <div ref={root} className="mermaid-document">{state?<MermaidBlock chart={state.chart} copyText={copyText} savePNG={savePNG} preview={{open:state.expanded,onChange:open=>emit({type:'preview',open})}}/>:null}</div>;
+  return <div ref={root} className="mermaid-document">{state?<MermaidBlock chart={state.chart} copyText={copyText} copyRevision={state.revision} savePNG={savePNG} preview={{open:state.expanded,onChange:open=>emit({type:'preview',open})}}/>:null}</div>;
 }

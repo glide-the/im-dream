@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Reserve natural text height for tile guidance within each five-entry menu.
 // [Sync] 2026-11-13: share the five-item More order on narrow Web and native.
 // [Input] Shared More entries, platform labels/icons/colors and existing navigation/theme callbacks.
 // [Output] The same journal cards, preference rows, guidance and theme feedback on native and narrow Web.
@@ -32,7 +33,7 @@ export default function MoreNavigationContent({colors: c, Label, renderIcon, che
   function entry(item: MoreNavigationItem, layout: 'row' | 'tile') {
     return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={t(item.labelKey)} accessibilityHint={item.id === 'theme' ? t('morePage.themeAction', {appearance, next: nextAppearance}) : t(`morePage.guidance.${item.id}`)} onPress={() => item.id === 'theme' ? changeTheme() : onNavigate(item.id)} style={({pressed}) => [styles.entry, layout === 'tile' ? styles.tile : styles.row, {backgroundColor: pressed ? c['color-bg-hover'] : c['color-bg-paper'], borderColor: c['color-border-paper']}]}>
       <View style={[styles.icon, {backgroundColor: c['color-bg-app']}]}>{renderIcon(item.id, c['color-text-primary'])}</View>
-      <View style={styles.copy}>
+      <View style={layout === 'tile' ? styles.tileCopy : styles.copy}>
         <Label style={[styles.label, {color: c['color-text-primary']}]}>{t(item.labelKey)}</Label>
         <Label style={[styles.description, {color: c['color-text-secondary']}]}>{item.id === 'theme' ? t('morePage.currentTheme', {appearance}) : t(`morePage.guidance.${item.id}`)}</Label>
       </View>
@@ -55,13 +56,15 @@ export default function MoreNavigationContent({colors: c, Label, renderIcon, che
 }
 
 const styles = StyleSheet.create({
-  content: {gap: 26, minWidth: 0},
+  content: {gap: 20, minWidth: 0, flexShrink: 0},
   intro: {fontSize: 14, lineHeight: 22},
   section: {gap: 12}, sectionTitle: {fontSize: 14},
-  entry: {minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 16, gap: 12},
+  entry: {minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, padding: 14, gap: 12},
   row: {flexDirection: 'row', alignItems: 'center', minHeight: 92},
   tiles: {flexDirection: 'row', gap: 12}, tile: {flex: 1, alignItems: 'flex-start', minHeight: 152},
   icon: {width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center'},
-  copy: {flex: 1, minWidth: 0, gap: 6}, label: {fontSize: 19},
+  copy: {flex: 1, minWidth: 0, gap: 4},
+  tileCopy: {alignSelf: 'stretch', minWidth: 0, gap: 4},
+  label: {fontSize: 18, fontWeight: '500'},
   description: {fontSize: 13, lineHeight: 20, flexShrink: 1},
 });

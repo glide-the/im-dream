@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Propagate failed catalog reads separately from valid empty results.
+// [Sync] 2026-12-18: preserve session read/delete HTTP status for Calendar access revocation.
 // [Sync] 2026-11-25: recover rejected Calendar title metadata when retrying a still-open draft.
 // [Sync] 2026-11-12: preserve pre-stream HTTP error codes and retryability for Writing and historical comment turns.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
@@ -216,6 +218,7 @@ function getAuthHeaders(): HeadersInit {
  */
 export async function getDefaultVoices(): Promise<Record<string, Omit<VoiceConfig, 'name' | 'enabled'>>> {
   const response = await fetch(`${API_BASE}/api/default-voices`);
+  if (!response.ok) throw new Error('DEFAULT_VOICES_UNAVAILABLE');
   return await response.json() as Record<string, Omit<VoiceConfig, 'name' | 'enabled'>>;
 }
 
@@ -477,6 +480,11 @@ type SessionRangeOptions = {
   limit?: number;
 };
 
+async function sessionRequestError(response: Response, fallback: string) {
+  const body = await response.json().catch(() => null);
+  return Object.assign(new Error(body?.detail || fallback), { status: response.status });
+}
+
 /**
  * List sessions metadata, optionally scoped to a date range.
  */
@@ -493,8 +501,7 @@ export async function listSessions(timezone?: string, options: SessionRangeOptio
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'List sessions failed');
+    throw await sessionRequestError(response, 'List sessions failed');
   }
 
   const data = await response.json();
@@ -510,8 +517,7 @@ export async function getSession(sessionId: string): Promise<UserSession> {
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'Get session failed');
+    throw await sessionRequestError(response, 'Get session failed');
   }
 
   return normalizeUserSession(await response.json());
@@ -548,8 +554,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
   });
 
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || 'Delete session failed');
+    throw await sessionRequestError(response, 'Delete session failed');
   }
 }
 
@@ -738,32 +743,27 @@ export async function ensureVoiceThread(voiceId: string, existingThreadId?: stri
  * This bridges the new deck system with the existing voice analysis system
  */
 export async function loadVoicesFromDecks(): Promise<Record<string, VoiceConfig>> {
-  try {
-    const decks = await listDecksWithVoices();
-    const voiceConfigs: Record<string, VoiceConfig> = {};
+  // An empty catalog clears the selection. A failed read must retain the current snapshot.
+  const decks = await listDecksWithVoices();
+  const voiceConfigs: Record<string, VoiceConfig> = {};
 
-    for (const deck of decks) {
-      if (!deck.enabled) continue;
-      for (const voice of deck.voices || []) {
-        if (!voice.enabled) continue;
-        voiceConfigs[voice.id] = {
-          name: voice.name,
-          systemPrompt: voice.system_prompt,
-          enabled: voice.enabled,
-          icon: voice.icon,
-          color: voice.color,
-          thread_id: voice.thread_id,
-          memory_workspace_config: voice.memory_workspace_config,
-        };
-      }
+  for (const deck of decks) {
+    if (!deck.enabled) continue;
+    for (const voice of deck.voices || []) {
+      if (!voice.enabled) continue;
+      voiceConfigs[voice.id] = {
+        name: voice.name,
+        systemPrompt: voice.system_prompt,
+        enabled: voice.enabled,
+        icon: voice.icon,
+        color: voice.color,
+        thread_id: voice.thread_id,
+        memory_workspace_config: voice.memory_workspace_config,
+      };
     }
-
-    return voiceConfigs;
-  } catch (err) {
-    console.error('Failed to load voices from decks:', err);
-    // Return empty object if loading fails - app can fall back to localStorage
-    return {};
   }
+
+  return voiceConfigs;
 }
 
 // ========== Friend System API ==========

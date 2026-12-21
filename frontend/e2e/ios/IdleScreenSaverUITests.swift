@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Protect existing text and wait for keyboard layout before selecting and clearing only the test marker.
 // [Input] Explicit ordinary Simulator bundle, existing authenticated account and original pages.
 // [Output] Idle overlay, retained draft, unified graphics and an explicit bounded ordinary-account task cycle.
 // [Pos] XCUITest uses visible production UI; no reset, account injection or historical deletion. Real model method is selected explicitly.
@@ -64,6 +65,21 @@ final class IdleScreenSaverUITests: XCTestCase {
         saver.tap()
     }
 
+    private func waitForEditing(_ editor: XCUIElement, in app: XCUIApplication) {
+        let keyboard = app.keyboards.firstMatch
+        var previous: [CGRect] = []
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard editor.isEnabled, editor.isHittable, keyboard.exists else {
+                previous = []
+                return false
+            }
+            let frames = [editor.frame, keyboard.frame]
+            defer { previous = frames }
+            return frames == previous && frames[0].maxY <= frames[1].minY
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
+    }
+
     func testKeyboardAndUnsentDraftRemain() throws {
         let app = try target()
         tab(app, "chat").tap()
@@ -77,13 +93,23 @@ final class IdleScreenSaverUITests: XCTestCase {
                 throw XCTSkip("Normal account configuration is unavailable; the original editor remains read-only")
             }
         }
-        let before = editor.value as? String ?? ""
+        let before = try XCTUnwrap(editor.value as? String)
         let marker = " idle-preservation-check"
-        let hasDraft = !before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !before.contains("Ask ")
+        // A contenteditable can expose a newline for its empty paragraph.
+        let hasDraft = before != "" && before != "\n"
         editor.tap()
-        if !hasDraft { editor.typeText(marker) }
-        let expected = editor.value as? String ?? ""
-        if !hasDraft { XCTAssertTrue(expected.contains(marker.trimmingCharacters(in: .whitespaces))) }
+        waitForEditing(editor, in: app)
+        XCTAssertEqual(editor.value as? String, before)
+        if !hasDraft {
+            editor.typeText(marker)
+        } else {
+            print("Existing draft retained without editing")
+        }
+        let expected = try XCTUnwrap(editor.value as? String)
+        if !hasDraft {
+            XCTAssertEqual(expected.trimmingCharacters(in: .whitespacesAndNewlines),
+                           marker.trimmingCharacters(in: .whitespaces))
+        }
         pause(28)
         XCTAssertFalse(app.buttons["idle-screen-saver-close"].exists, "An editing owner blocks the idle overlay")
         XCTAssertEqual(editor.value as? String ?? "", expected)
@@ -95,12 +121,30 @@ final class IdleScreenSaverUITests: XCTestCase {
         tab(app, "chat").tap()
         XCTAssertEqual(editor.value as? String ?? "", expected, "The retained input instance keeps its unsent draft through navigation and idle overlay")
         if !hasDraft {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                editor.isEnabled && editor.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
             editor.tap()
-            // An empty contenteditable exposes a paragraph newline through AX.
-            // Delete the test text; typing that newline would invoke the original Enter action.
-            editor.typeKey("a", modifierFlags: .command)
+            waitForEditing(editor, in: app)
+            XCTAssertEqual(editor.value as? String, expected)
+            // Use the native edit menu. A simulated Command-A can be consumed
+            // before the focused WebView receives a key or a selection change.
+            editor.tap()
+            let selectAll = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label IN %@", ["全选", "Select All"])).firstMatch
+            XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
+            XCTAssertTrue(selectAll.isHittable)
+            shot(app, "idle-marker-actions")
+            selectAll.tap()
+            waitForEditing(editor, in: app)
+            XCTAssertEqual(editor.value as? String, expected)
+            shot(app, "idle-marker-selection")
+            // Send one delete. Enter would submit the current draft.
             editor.typeText(XCUIKeyboardKey.delete.rawValue)
-            XCTAssertTrue((editor.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let cleared = try XCTUnwrap(editor.value as? String)
+            shot(app, "idle-marker-deleted")
+            XCTAssertTrue(cleared == "" || cleared == "\n")
         } else { XCTAssertEqual(editor.value as? String ?? "", before) }
         tab(app, "more").tap()
     }

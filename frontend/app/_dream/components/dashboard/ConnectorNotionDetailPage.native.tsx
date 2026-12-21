@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Return from Notion files, skills and source pages through the existing detail hierarchy.
 // [Input] Original Notion state/API, authenticated owner and concrete native visibility/link actions.
 // [Output] Native seven-section overview, resource selection, sources and read-only Skill/file pages.
 // [Pos] Settings Resources presentation; original hook/server own authorization, synchronization and revisions.
@@ -5,8 +6,9 @@
 // [Sync] 2026-11-01: iOS uses its packaged CLI; retain re-read and suppress host npm instructions for missing resources.
 // [Sync] 2026-11-01: retain the system Linking receiver for authorization links and catch synchronous open failures.
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {ActivityIndicator,BackHandler,Platform,Pressable,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
+import {ActivityIndicator,Platform,Pressable,ScrollView,StyleSheet,Switch,TextInput,View} from 'react-native';
 import {openExternalLink} from '../../../../src/platform/externalLinks.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import type {ResourceConnectorApi} from '../../api/resourceConnectorApi';
@@ -34,7 +36,6 @@ export default function ConnectorNotionDetailPage({ownerId,active,api,observatio
   const text={color:c['color-text-primary']},secondary={color:c['color-text-secondary']};
   const back=()=>{if(view==='file')setView('skill');else if(view!=='overview')setView('overview');else onBack();};
   useEffect(()=>{if(!active)setMoreOpen(false);},[active]);
-  useEffect(()=>{if(!active||Platform.OS!=='android')return;const listener=BackHandler.addEventListener('hardwareBackPress',()=>{back();return true;});return()=>listener.remove();},[active,view,onBack]);
   async function link(url:string){setLinkError(false);try{await openLink(url);}catch{setLinkError(true);}}
   const copy=(value:string|null|undefined,error=false)=>value?<InkLabel selectable accessibilityRole={error?'alert':undefined} style={error?{color:c['color-state-error']}:text}>{value}</InkLabel>:null;
   const button=(label:string,onPress:()=>void,disabled=false)=> <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={[s.button,{borderColor:c['color-border-paper'],opacity:disabled?0.5:1}]}><InkLabel style={text}>{label}</InkLabel></Pressable>;
@@ -49,7 +50,7 @@ export default function ConnectorNotionDetailPage({ownerId,active,api,observatio
     :syncPolicy.scheduleDue===undefined?'同步状态暂不可用，请稍后刷新。':syncPolicy.scheduleDue?`已到同步时间，等待后台同步。最近成功 ${formatDateTime(syncPolicy.lastSuccessAt)}`:`下次计划 ${formatDateTime(syncPolicy.nextSyncAt)}`;
   const title=view==='overview'?'Notion CLI':view==='skill'?(skillDetail?.skill.title||'Notion Skill'):view==='file'?(selectedSkillFile?.relativePath||'Skill 文件'):view==='resources'?'资源范围':'已挂载来源';
   const markdown=(body:string)=><ChatMarkdown text={body} origin={origin} onOpenLink={link}/>;
-  return <View style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
+  return <NativeBackView route={active?`settings-notion-${view}`:null} onBack={back} style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
     <View style={s.header}>{button(view==='overview'?'← 资源':view==='file'?'← Skill':'← Notion',back)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{title}</InkLabel></View>
     {linkError?<View style={s.notice}>{copy('链接暂时无法打开，请重试。',true)}</View>:null}
     {scene('overview',<>
@@ -92,6 +93,6 @@ export default function ConnectorNotionDetailPage({ownerId,active,api,observatio
       {sourceStats.total===0?copy('还没有挂载来源。前往“资源范围”选择数据库或页面并保存。'):(connector?.sources??[]).slice(0,sourceLimit).map(source=><View key={source.id} style={[s.resource,{borderColor:c['color-border-paper']}]}><View style={s.grow}>{copy(source.title)}<InkLabel style={secondary}>{`${formatStatusLabel(source.status)} · ${sourceKindLabel(source.type)}`}</InkLabel>{copy(source.description)}<InkLabel style={secondary}>{`${formatDateTime(source.syncedAt||source.updatedAt)}${shouldShowPageCount(source.pageCount)?` · ${source.pageCount} 页`:''}`}</InkLabel></View></View>)}
       {sourceLimit<sourceStats.total?button('加载更多',()=>setSourceLimit(value=>value+RESOURCE_PAGE_SIZE)):null}
     </>)}
-  </View>;
+  </NativeBackView>;
 }
 const s=StyleSheet.create({fill:{flex:1,minHeight:0},hidden:{display:'none'},header:{flexDirection:'row',alignItems:'center',gap:12,padding:12},title:{fontSize:22,flexShrink:1},content:{padding:20,gap:16,paddingBottom:32},row:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10},gap:{gap:8},grow:{flex:1,minWidth:0},button:{minHeight:44,padding:12,borderWidth:StyleSheet.hairlineWidth,borderRadius:10,justifyContent:'center',alignSelf:'flex-start'},section:{gap:12,paddingTop:20,borderTopWidth:StyleSheet.hairlineWidth},sectionTitle:{fontSize:18},input:{minHeight:44,borderWidth:1,borderRadius:10,padding:12},resource:{minHeight:52,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:12,borderBottomWidth:StyleSheet.hairlineWidth},notice:{paddingHorizontal:20,paddingBottom:12}});

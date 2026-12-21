@@ -1,6 +1,7 @@
 // [Input] Canonical Chat history APIs, native foreground state and an optional HTTP boundary.
 // [Output] Original paged history/search/delete reads with cancellation, retry and deleted-row suppression.
 // [Pos] Native history view coordinator; task execution, authentication and persistence retain their existing owners.
+// [Sync] 2026-12-19: Keep loaded pages after deletion while retiring only the stale list read.
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {AppState} from 'react-native';
 import {deleteChatThread,listChatThreads,type ChatHistoryThread} from '../../api/chatHistoryApi';
@@ -64,7 +65,15 @@ export default function useNativeChatHistory({enabled=true,transport:rawTranspor
   async function remove(id:string):Promise<boolean> {
     if(deleteLock.current)return false;deleteLock.current=true;update({deletingId:id,deleteError:false});
     try {
-      await deleteChatThread(id,transport);deleted.current.add(id);if(consumed.current.delete(id))offset.current=Math.max(0,offset.current-1);
+      await deleteChatThread(id,transport);
+      deleted.current.add(id);
+      if(consumed.current.size && (current.current.loading || current.current.loadingMore)){
+        listSequence.current++;
+        listReader.current?.abort();
+        moreLock.current=false;
+        update({loading:false,loadingMore:false});
+      }
+      if(consumed.current.delete(id))offset.current=Math.max(0,offset.current-1);
       update({threads:current.current.threads.filter(row=>row.id!==id),results:current.current.results.filter(row=>row.id!==id)});return true;
     }catch{update({deleteError:true});return false;}
     finally{deleteLock.current=false;update({deletingId:null});}

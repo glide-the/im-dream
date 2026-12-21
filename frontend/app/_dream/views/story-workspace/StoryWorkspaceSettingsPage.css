@@ -1,3 +1,6 @@
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
+/* [Sync] 2026-12-20: Keep active categories and work tabs within the touch viewport. */
+/* [Sync] 2026-12-18: Keep retry feedback inline and narrow horizontal navigation focus within the visible scrollport. */
 /* [Input] Story Workspace Settings structure, semantic theme tokens, and the shared 767px narrow-layout boundary. */
 /* [Output] Responsive Settings category rail, Work tabs, and single-column preference content. */
 /* [Pos] Canonical styling for the Story Workspace Settings and Work surfaces. */
@@ -104,6 +107,12 @@
   border: 0;
   font: inherit;
   font-size: 13px;
+}
+
+.story-workspace-settings__sidebar input::placeholder,
+.model-config-section input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
 }
 
 .story-workspace-settings__sidebar input:focus-visible {
@@ -345,6 +354,33 @@
   border-top: 1px dashed var(--color-border-paper);
 }
 
+.story-workspace-settings__theme-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  color: var(--color-state-error);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.story-workspace-settings__connector-row {
+  background: transparent;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.story-workspace-settings__connector-row:hover:enabled {
+  background: var(--color-bg-hover);
+}
+
+.story-workspace-settings__connector-row:focus-visible,
+.story-workspace-work__panel [data-mcp-trigger]:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
 .story-workspace-settings__theme-options {
   display: flex;
   flex-wrap: wrap;
@@ -354,7 +390,7 @@
 
 .story-workspace-settings__theme-button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 44px;
   align-items: center;
   gap: 7px;
   padding: 8px 14px;
@@ -461,6 +497,9 @@
   .story-workspace-settings__nav-item {
     flex: 0 0 auto;
     width: auto;
+    max-width: 100%;
+    min-height: 44px;
+    overflow-wrap: anywhere;
   }
 
   .story-workspace-settings__content-inner {
@@ -483,7 +522,15 @@
     scrollbar-width: thin;
   }
 
+  .story-workspace-work__tabs button:focus-visible,
+  .story-workspace-settings__nav-item:focus-visible {
+    outline-offset: -2px;
+  }
+
   .story-workspace-work__tabs button {
     flex: 0 0 auto;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }

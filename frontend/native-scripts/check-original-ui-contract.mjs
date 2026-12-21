@@ -1,6 +1,7 @@
 // [Input] Canonical Web icon geometry/theme CSS and their native projections.
 // [Output] Scoped fidelity receipt; this check makes no whole-page or business acceptance claim.
 // [Pos] Source-level migration gate for original visual assets and token values.
+// [Sync] 2026-12-18: Compare explicit and system palettes on both OS appearances.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -59,10 +60,16 @@ function tokens(selector) {
   const body = css.slice(start + selector.length,css.indexOf('}', start));
   return Object.fromEntries([...body.matchAll(/--(color-[\w-]+):\s*([^;]+);/g)].map(match => [match[1],match[2].trim()]));
 }
+const light = tokens(':root {');
+const dark = tokens("[data-theme='dark'] {");
+const systemDarkTokens = tokens(':root:not([data-theme]) {');
 const palettes = [
-  ['light',false,tokens(':root {')],
-  ['dark',false,tokens("[data-theme='dark'] {")],
-  ['system',true,tokens(":root:not([data-theme='light']) {")],
+  ['light',false,light],
+  ['light',true,light],
+  ['dark',false,dark],
+  ['dark',true,dark],
+  ['system',false,light],
+  ['system',true,systemDarkTokens],
 ];
 let checkedTokens = 0;
 for (const [mode,systemDark,expected] of palettes) for (const [key,value] of Object.entries(inkColors(mode,systemDark))) {

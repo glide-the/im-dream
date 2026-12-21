@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-19: Keep session feedback and a reachable retry within the local tool surface. */
 /* [Input] Fixed tool-result document attribute and original theme variables. */
 /* [Output] Natural document height for the native message scroll owner. */
 /* [Pos] Local tool document only; ordinary Web layout remains unchanged. */
@@ -8,4 +9,26 @@ html[data-tool-result-document] body {
   margin: 0;
   overflow: hidden;
   background: var(--color-bg-app);
+}
+.tool-result-session-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  color: var(--color-text-body);
+  overflow-wrap: anywhere;
+}
+.tool-result-session-error button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--color-action-link);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.tool-result-session-error button:focus-visible {
+  outline: 2px solid var(--color-border-focus);
 }

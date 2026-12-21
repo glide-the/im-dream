@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: cancel stale reads, focus the close action and show only the effective next run.
 // [Sync] 2026-10-28: reuse identical rule/conversation presentation in native detail; original Web DOM and read lifecycle remain.
 // [Input] A scheduled-task id, optional creation snapshot, and authenticated scheduled-task APIs.
 // [Output] Read-only right detail sidebar with task information, owned conversations, schedule, retry, and exact Thread navigation.
@@ -5,14 +6,14 @@
 // [Sync] 2026-10-07: display v3 repeat, source/new Chat mode and captured model without duplicating a reused source conversation.
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getScheduledHistory, getScheduledTask, type ScheduledTask, type ScheduledTrigger } from '../../api/scheduledTaskApi';
 import { IconClock, IconX } from './Icons';
 import type { ScheduledTaskMarkerSnapshot } from './scheduledTaskMarkerModel';
 import './ScheduledTaskDetailSidebar.css';
 
-import {scheduledTaskConversations,scheduledTaskRuleText} from './scheduledTaskDetailPresentation';
+import {scheduledTaskConversations,scheduledTaskRuleText,scheduledTaskTime} from './scheduledTaskDetailPresentation';
 
 export default function ScheduledTaskDetailSidebar({ taskId, snapshot, onClose, onOpenThread }: {
   taskId: string;
@@ -21,37 +22,49 @@ export default function ScheduledTaskDetailSidebar({ taskId, snapshot, onClose, 
   onOpenThread: (threadId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [task, setTask] = useState<ScheduledTask | null>(null);
-  const [triggers, setTriggers] = useState<ScheduledTrigger[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const load = useCallback(async () => {
-    setLoading(true); setError(false);
-    try {
-      const [definition, history] = await Promise.all([getScheduledTask(taskId), getScheduledHistory(taskId, 20)]);
-      if (!definition.task) throw new Error('Scheduled task was not found.');
-      setTask(definition.task); setTriggers(history.triggers);
-    } catch { setError(true); }
-    finally { setLoading(false); }
-  }, [taskId]);
-  useEffect(() => { void load(); }, [load]);
-  const conversations = useMemo(() => scheduledTaskConversations(task?.source_thread_id,triggers),[task?.source_thread_id,triggers]);
-  const title = task?.title ?? snapshot?.title ?? t('chat.scheduledTask.detailTitle');
-  const rule = task?.rule ?? snapshot?.rule;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{
+    id: string; task: ScheduledTask | null; triggers: ScheduledTrigger[];
+  } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setResult(null);
+    closeButton.current?.focus({ preventScroll: true });
+    void Promise.all([getScheduledTask(taskId, { signal }), getScheduledHistory(taskId, 20, undefined, { signal })])
+      .then(([definition, history]) => {
+        if (signal.aborted) return;
+        if (definition.task?.id !== taskId || !Array.isArray(history.triggers)
+          || history.triggers.some(trigger => trigger.task_id !== taskId)) throw new Error('SCHEDULE_DETAIL_INVALID');
+        setResult({ id: taskId, task: definition.task, triggers: history.triggers });
+      })
+      .catch(() => { if (!signal.aborted) setResult({ id: taskId, task: null, triggers: [] }); });
+    return () => controller.abort();
+  }, [taskId, retry]);
+  const current = result?.id === taskId ? result : null;
+  const task = current?.task;
+  const marker = snapshot?.id === taskId ? snapshot : null;
+  const conversations = useMemo(() => scheduledTaskConversations(task?.source_thread_id, current?.triggers ?? []), [current, task]);
+  const title = task?.title ?? marker?.title ?? t('chat.scheduledTask.detailTitle');
+  const rule = task?.rule ?? marker?.rule;
   const ruleText = scheduledTaskRuleText(rule,t);
-  const status = task?.status ?? snapshot?.status;
-  const formatDate = (value: string | null | undefined) => value ? new Date(value).toLocaleString(i18n.language) : '—';
-  return <aside className="scheduled-task-detail" aria-label={t('chat.scheduledTask.detailTitle')}>
+  const status = task?.status;
+  return <aside className="scheduled-task-detail" aria-label={t('chat.scheduledTask.detailTitle')}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.stopPropagation(); event.preventDefault(); onClose();
+    }}>
     <header className="scheduled-task-detail__header">
       <span className="scheduled-task-detail__icon" aria-hidden="true"><IconClock /></span>
       <div><strong>{title}</strong><small>{ruleText}</small></div>
-      <button type="button" onClick={onClose} aria-label={t('chat.scheduledTask.close')}><IconX /></button>
+      <button ref={closeButton} type="button" onClick={onClose} aria-label={t('chat.scheduledTask.close')}><IconX /></button>
     </header>
     <div className="scheduled-task-detail__body">
-      {loading ? <p role="status">{t('chat.scheduledTask.loading')}</p> : null}
-      {error ? <div className="scheduled-task-detail__error" role="alert"><span>{t('chat.scheduledTask.unavailable')}</span>
-        <button type="button" onClick={() => void load()}>{t('calendar.scheduledRetry')}</button></div> : null}
-      {!loading && !error ? <>
+      {!current ? <p role="status">{t('chat.scheduledTask.loading')}</p> : null}
+      {current && !task ? <div className="scheduled-task-detail__error" role="alert"><span>{t('chat.scheduledTask.unavailable')}</span>
+        <button type="button" onClick={() => setRetry(count => count + 1)}>{t('calendar.scheduledRetry')}</button></div> : null}
+      {task ? <>
         <section><h3>{t('chat.scheduledTask.taskInfo')}</h3><dl>
           <div><dt>{t('calendar.scheduledStatusLabel')}</dt><dd>{status ? t(`calendar.scheduledStatus.${status}`, { defaultValue: status }) : '—'}</dd></div>
           <div><dt>{t('chat.scheduledTask.runMode')}</dt><dd>{task?.run_thread_mode === 'new_thread_each_run'
@@ -67,7 +80,7 @@ export default function ScheduledTaskDetailSidebar({ taskId, snapshot, onClose, 
             {conversations.map((trigger) => <button type="button" key={trigger.id}
               onClick={() => onOpenThread(trigger.target_thread_id!)}>
               <span><strong>{t('chat.scheduledTask.runConversation')}</strong>
-                <small>{formatDate(trigger.scheduled_at ?? trigger.created_at)} · {t(`calendar.scheduledStatus.${trigger.status}`, { defaultValue: trigger.status })}</small></span>
+                <small>{scheduledTaskTime(trigger.scheduled_at ?? trigger.created_at, trigger.time_zone, i18n.language)} · {t(`calendar.scheduledStatus.${trigger.status}`, { defaultValue: trigger.status })}</small></span>
               <span aria-hidden="true">›</span>
             </button>)}
             {!task?.source_thread_id && conversations.length === 0
@@ -76,7 +89,7 @@ export default function ScheduledTaskDetailSidebar({ taskId, snapshot, onClose, 
         </section>
         <section><h3>{t('chat.scheduledTask.taskCycle')}</h3><dl>
           <div><dt>{t('calendar.scheduledRule')}</dt><dd>{ruleText}</dd></div>
-          <div><dt>{t('calendar.scheduledNext')}</dt><dd>{formatDate(task?.next_run_at ?? snapshot?.nextRunAt)}</dd></div>
+          <div><dt>{t('calendar.scheduledNext')}</dt><dd>{scheduledTaskTime(task.next_run_at, task.rule.time_zone, i18n.language)}</dd></div>
         </dl></section>
       </> : null}
     </div>

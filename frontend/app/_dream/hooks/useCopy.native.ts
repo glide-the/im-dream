@@ -1,15 +1,24 @@
+// [Sync] 2026-12-18: Report unavailable or rejected native writes without using browser clipboard APIs.
 // [Input] User-selected message text and the original copy reset delay.
-// [Output] Native clipboard completion and the same copied/copy interface as Web.
+// [Output] Native clipboard completion and retryable feedback.
 // [Pos] Clipboard-only platform hook; user text is written only after the original Copy action.
-import {useCallback,useEffect,useRef,useState} from 'react';
-import {NativeModules} from 'react-native';
-export function useCopy(resetDelay=2000){
-  const [copied,setCopied]=useState(false),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),mounted=useRef(true);
-  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(timer.current)clearTimeout(timer.current);};},[]);
-  const copy=useCallback((text:string)=>{
-    const write=NativeModules.InkRuntime?.copyText;
-    if(typeof write!=='function'){setCopied(false);return;}
-    void Promise.resolve(write(text)).then(()=>{if(!mounted.current)return;setCopied(true);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>setCopied(false),resetDelay);}).catch(()=>{if(mounted.current)setCopied(false);});
-  },[resetDelay]);
-  return {copied,copy};
+import { useEffect } from 'react';
+import { AccessibilityInfo, NativeModules, Platform } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { useCopyState } from './useCopyState';
+
+async function writeClipboard(text: string): Promise<void> {
+  await NativeModules.InkRuntime.copyText(text);
+}
+
+export function useCopy(resetDelay = 2000) {
+  const { t } = useTranslation();
+  const feedback = useCopyState(resetDelay, writeClipboard);
+  const { copied, failed } = feedback;
+  useEffect(() => {
+    if (Platform.OS === 'ios' && (copied || failed)) {
+      AccessibilityInfo.announceForAccessibility(t(copied ? 'chat.copyComplete' : 'chat.copyFailed'));
+    }
+  }, [copied, failed, t]);
+  return feedback;
 }

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: retain read failures separately from confirmed empty manifests and support explicit rereads.
 // [Input] Original Thread plugin receipt, Deck references and authenticated HTTP transport.
 // [Output] Shared receipt polling and ready configured-plugin snapshots for Web and native metadata.
 // [Pos] Read-only data lifecycle extracted from PluginReceiptBadge; plugin and Thread ownership stay on the server.
@@ -14,7 +15,16 @@ const MAX_RECEIPT_ATTEMPTS=40;
 export default function usePluginReceiptBadgeData({threadId,deck,transport=fetch,enabled=true,abortReads=false,observePacking=true}:{threadId:string|null;deck?:Deck;transport?:typeof fetch;enabled?:boolean;abortReads?:boolean;observePacking?:boolean}) {
   const [receipt,setReceipt]=useState<PluginLoadReceipt|null>(null);
   const [configuredPlugins,setConfiguredPlugins]=useState<ClaudePluginInstallation[]|null>(null);
-  useEffect(()=>{setReceipt(null);},[threadId]);
+  const [receiptFailed,setReceiptFailed]=useState(false);
+  const [configurationFailed,setConfigurationFailed]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const deckId=deck?.id;
+  useEffect(()=>{
+    setReceipt(null);
+    setConfiguredPlugins(null);
+    setReceiptFailed(false);
+    setConfigurationFailed(false);
+  },[threadId,deckId]);
   useEffect(()=>{
     if(!threadId || !enabled)return;
     let cancelled=false,attempts=0;
@@ -25,26 +35,34 @@ export default function usePluginReceiptBadgeData({threadId,deck,transport=fetch
     function load() {
       void getThreadPluginLoadReceipt(threadId!,read).then(payload=>{
         if(cancelled)return;
+        setReceiptFailed(false);
         const packed=payload?.receipt?.plugins ?? payload?.launch_manifest?.plugins ?? [];
         if(packed.length>0){setReceipt(payload);return;}
         retry();
-      }).catch(()=>{if(!cancelled)retry();});
+      }).catch(()=>{if(!cancelled){setReceiptFailed(true);retry();}});
     }
     load();
     return()=>{cancelled=true;controller?.abort();if(retryTimer!==undefined)clearTimeout(retryTimer);};
-  },[threadId,transport,enabled,abortReads,observePacking]);
+  },[threadId,deckId,transport,enabled,abortReads,observePacking,refresh]);
   const hasReceiptPlugins=(receipt?.receipt?.plugins ?? receipt?.launch_manifest?.plugins ?? []).length>0;
   useEffect(()=>{
     if(!deck || hasReceiptPlugins || !enabled)return;
     let cancelled=false;
     const controller=abortReads?new AbortController():undefined;
     const read:typeof fetch=(input,init)=>transport(input,controller?{...init,signal:controller.signal}:init);
-    setConfiguredPlugins(null);
     void listClaudePluginInstallations(read).then(({installations})=>{
-      if(!cancelled)setConfiguredPlugins(installations.filter(installation=>installation.status==='ready'
+      if(cancelled)return;
+      setConfigurationFailed(false);
+      setConfiguredPlugins(installations.filter(installation=>installation.status==='ready'
         && (installation.deck_refs ?? []).some(ref=>ref.deck_id===deck.id && ref.enabled)));
-    }).catch(()=>{if(!cancelled)setConfiguredPlugins([]);});
+    }).catch(()=>{if(!cancelled)setConfigurationFailed(true);});
     return()=>{cancelled=true;controller?.abort();};
-  },[deck,hasReceiptPlugins,transport,enabled,abortReads]);
-  return {receipt,configuredPlugins};
+  },[deck,threadId,hasReceiptPlugins,transport,enabled,abortReads,refresh]);
+  const readFailed=receiptFailed || (!hasReceiptPlugins && configurationFailed);
+  const retry=()=>{
+    setReceiptFailed(false);
+    setConfigurationFailed(false);
+    setRefresh(value=>value+1);
+  };
+  return {receipt,configuredPlugins,readFailed,retry};
 }

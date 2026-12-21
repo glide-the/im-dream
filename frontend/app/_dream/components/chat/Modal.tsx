@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Keep early field selection inside the active modal when its first focus frame runs.
 // [Sync] 2026-11-18: allow caller-owned conversation preview portals while retaining shared focus and close lifecycle.
 // [Input] Open state, title/content, close callback, optional caller-owned initial focus/surface class, presentation variant, media toolbar actions, and controlled zoom state.
 // [Output] Portal-backed accessible modal with backdrop/Escape close, focus containment/restoration, and one shared media-preview skeleton whose controls resize only marked media content.
@@ -93,7 +94,12 @@ export default function Modal({
       : null;
     if (openModalCount === 0) modalBodyOverflow = document.body.style.overflow;
     openModalCount += 1;
+    const isTopDialog = () => {
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      return !!dialogRef.current && dialogs.item(dialogs.length - 1) === dialogRef.current;
+    };
     const focusFrame = window.requestAnimationFrame(() => {
+      if (!isTopDialog() || dialogRef.current?.contains(document.activeElement)) return;
       const requestedTarget = initialFocusRef?.current;
       const autofocusTarget = dialogRef.current?.querySelector<HTMLElement>('[autofocus]');
       const safeRequestedTarget = requestedTarget && dialogRef.current?.contains(requestedTarget)
@@ -104,8 +110,7 @@ export default function Modal({
 
     document.body.style.overflow = 'hidden';
     const handleKeyDown = (event: KeyboardEvent) => {
-      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
-      if (dialogs.item(dialogs.length - 1) !== dialogRef.current) return;
+      if (!isTopDialog()) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current();

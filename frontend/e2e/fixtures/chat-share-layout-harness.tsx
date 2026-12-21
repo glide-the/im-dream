@@ -1,14 +1,15 @@
+// [Sync] 2026-12-18: Add opt-in production attachment, tool and matching export surfaces.
 // [Input] Identical synthetic text in the production Chat list, public reader and export card.
 // [Output] Side-by-side message presentation and an actual PNG capture for style verification.
 // [Pos] Provider-free fixture; Project/Episode/Artifact/Run/Hook/PostgreSQL and real accounts are out of scope.
 import {useEffect, useState} from 'react';
-import {createRoot} from 'react-dom/client';
+import {createRoot, hydrateRoot} from 'react-dom/client';
 import type {UIMessage} from 'ai';
 import ChatMessageList from '../../app/_dream/components/chat/ChatMessageList';
 import PublicShareContent from '../../app/_dream/components/sharing/PublicShareContent';
 import ThreadImageCard from '../../app/_dream/components/chat/ThreadImageCard';
 import {renderThreadImage, releaseThreadImage, type RenderedThreadImage} from '../../app/_dream/components/chat/exportThreadImage';
-import type {ExportChatMessage, ExportImageLabels} from '../../app/_dream/components/chat/chatImageProjection';
+import {toExportChatMessage, type ExportChatMessage, type ExportImageLabels} from '../../app/_dream/components/chat/chatImageProjection';
 import {setThemeMode} from '../../app/_dream/utils/theme';
 import i18n from '../../app/_dream/i18n';
 import '../../app/_dream/index.css';
@@ -20,7 +21,30 @@ const sample = [
 const messages: UIMessage[] = sample.map((m,index) => ({id: String(index),role: m.role,parts: [{type: 'text',text: m.content}]}));
 const projected: ExportChatMessage[] = sample.map(m => ({role:m.role,files:[],blocks:[{kind:'text',text:m.content}]}));
 const labels: ExportImageLabels = {you:'You',assistant:'AI',footer:'Kastention',thinking:'Thinking',truncated:'Truncated',workspaceImageUnavailable:'Image unavailable'};
+const tools: UIMessage = {id:'tool-reply',role:'assistant',parts:[
+  {type:'dynamic-tool',toolName:'Bash',toolCallId:'run',state:'output-available',input:{command:'printf original'},output:'$ printf original\noriginal\nExit code: 0'},
+  {type:'dynamic-tool',toolName:'Bash',toolCallId:'exit',state:'output-available',input:{command:'exit 1'},output:'$ exit 1\nfailed\nExit code: 1'},
+  {type:'dynamic-tool',toolName:'Write',toolCallId:'write',state:'output-available',input:{file_path:'notes/story.md',content:'Original notes'},output:'Saved'},
+]};
+const file: UIMessage = {id:'attachment',role:'user',parts:[
+  {type:'file',filename:'Original-'+ 'story'.repeat(24)+'.'+'type'.repeat(9),mediaType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',url:'data:text/plain,Original'},
+]};
+const exportedTools=toExportChatMessage(tools,'auto',i18n.t);
+async function hydratePublicReader() {
+  const host = document.createElement('section');
+  host.dataset.testid = 'hydrated-public';
+  document.body.appendChild(host);
+  const {renderToString} = await import('react-dom/server');
+  const messages = [sample[0], {...sample[1], content: sample[1].content + '\n\n~~~mermaid\ngraph LR\nA-->B\n~~~'}];
+  const reader = <PublicShareContent snapshot={{kind:'chat',title:'分享预览',created_at:null,messages}}/>;
+  host.innerHTML = renderToString(reader);
+  host.dataset.serverLabel = host.querySelector('button')?.getAttribute('aria-label') ?? '';
+  await i18n.changeLanguage('zh');
+  hydrateRoot(host, reader);
+}
+
 export function Fixture() {
+  const [showTools,setShowTools] = useState(false);
   const [preview,setPreview] = useState<RenderedThreadImage|null>(null), [busy,setBusy] = useState(false);
   const [capturedDiagram, setCapturedDiagram] = useState('');
   useEffect(() => () => releaseThreadImage(preview), [preview]);
@@ -48,6 +72,13 @@ export function Fixture() {
       <section data-testid="image" style={{maxWidth:'100%',overflowX:'auto'}}><ThreadImageCard title="分享预览" messages={projected} labels={labels} dateText="2026-11-13"/></section>
       {preview ? <section data-testid="png">{preview.images.map(image=><img key={image} src={image} alt="Captured Chat preview" style={{maxWidth:'100%',height:'auto'}}/>)}</section> : null}
     </div>
+    <button onClick={()=>void hydratePublicReader()}>Hydrate Chinese reader</button>
+    <button onClick={()=>void i18n.changeLanguage('en')}>English reader</button>
+    <button onClick={()=>setShowTools(value=>!value)}>Tool and file messages</button>
+    {showTools?<div style={{maxWidth:'100%'}}>
+      <section data-testid="tools"><ChatMessageList messages={[file,tools]} threadId="" isLoading={false} addToolResult={()=>{}} readonly/></section>
+      <section data-testid="tool-image" style={{maxWidth:'100%',overflowX:'auto'}}><ThreadImageCard title="Tool preview" messages={exportedTools?[exportedTools]:[]} labels={labels} dateText="2026-11-13"/></section>
+    </div>:null}
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);

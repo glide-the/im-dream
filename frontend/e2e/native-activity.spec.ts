@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: a paused detail with no next run overrides the active list snapshot.
 // [Input] Production Native activity/detail components, original shared coordinators/APIs and explicit HTTP/AppState fixtures.
 // [Output] Read-only activity, source-local retry, exact Thread navigation and foreground/stale-response contracts.
 // [Pos] Provider-free browser harness; all accounts, tasks and HTTP receipts are synthetic, no backend/model/database execution.
@@ -33,7 +34,7 @@ async function transport(input,init={}){
   const reply=()=>f.failDay?new Response(null,{status:503}):Response.json({tasks:[{...task,title:f.dayTitle}],triggers:[trigger]});
   if(f.holdDay){const captured=reply();return new Promise(resolve=>f.held.push({signal:init.signal,release:()=>resolve(captured)}));}return reply();
  }
- if(url.pathname==='/api/claude-agent/scheduled-tasks/'+task.id)return f.failDetail?new Response(null,{status:503}):Response.json({task});
+ if(url.pathname==='/api/claude-agent/scheduled-tasks/'+task.id)return f.failDetail?new Response(null,{status:503}):Response.json({task:f.paused?{...task,status:'paused',next_run_at:null}:task});
  if(url.pathname==='/api/claude-agent/scheduled-tasks/'+task.id+'/history')return Response.json({triggers:[trigger,{...trigger,id:'fixture-reuse',target_thread_id:task.source_thread_id}]});
  throw Error('UNEXPECTED_FIXTURE_HTTP '+method+' '+path);
 }
@@ -123,6 +124,18 @@ test('native activity search uses the original query and opens only the selected
 test('native activity 401 requests the existing session refresh without starting business',async({page})=>{
   await page.evaluate(()=>(window as any).__activityFixture.expired=true);await page.getByRole('button',{name:'Open activity',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).__activityFixture.expirations)).toBeGreaterThan(0);
+  expect(await page.evaluate(()=>(window as any).__activityFixture.calls.every((call:any)=>call.method==='GET'))).toBe(true);
+});
+
+test('native paused detail keeps the empty next run and original execution zone',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>(window as any).__activityFixture.paused=true);
+  await page.getByRole('button',{name:'Daily fixture task',exact:true}).click();
+  await expect(page.getByText('fixture-model',{exact:true})).toBeVisible();
+  await expect(page.getByText('—',{exact:true})).toHaveCount(1);
+  await expect(page.getByText(/Asia\/Shanghai · Running/)).toBeVisible();
+  await page.getByRole('button',{name:'Close scheduled task details',exact:true}).click();
+  await expect(page.getByLabel('Source draft',{exact:true})).toHaveValue('Existing unsent draft');
   expect(await page.evaluate(()=>(window as any).__activityFixture.calls.every((call:any)=>call.method==='GET'))).toBe(true);
 });
 

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Verify anonymous share privacy headers alongside the original runtime cache controls.
 // [Input] Actual frontend Next config, launch cwd, backend URL and standalone option.
 // [Output] Provider-free project-root, route ownership and cache-header configuration regressions.
 // [Pos] Configuration tests in the existing Playwright runner; no browser/server/database required.
@@ -52,6 +53,13 @@ test('standalone, runtime configuration cache headers and shell flags stay intac
   expect(config.reactStrictMode).toBe(true);
   expect(config.poweredByHeader).toBe(false);
   expect(config.headers).toEqual([{
+    source: '/share/:path*',
+    headers: [
+      { key: 'Cache-Control', value: 'no-store' },
+      { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+      { key: 'Referrer-Policy', value: 'no-referrer' },
+    ],
+  }, {
     source: '/runtime-config.js',
     headers: [
       { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate' },

@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 补充匿名访问的失效、暂时不可用和复制反馈。 -->
 <!-- [Sync] 2026-11-13: 操作浮层与共享设置接入原状态合同，补充正常、失败恢复和界面状态图。 -->
 <!-- [Input] AI与笔记分享需求、设置PRD、现行Chat/Session实现和better-chatbot代码。 -->
 <!-- [Output] 统一快照与状态合同、公开阅读、正常/异常业务时序和状态转换。 -->
@@ -372,3 +373,54 @@ Admin `packages/db/src/schema/dream.ts`为唯一表定义。前向`0087_external
 本轮样式验证、限制和交付状态见[Chat分享呈现记录](../../exec/chat-share-layout-20261113.md)。
 
 操作浮层与共享设置实现、隔离技术验证和采用边界见[弹窗改造记录](../../exec/external-links-popup-20261113.md)。
+
+## 公开页面的主题和反馈
+
+失效页和暂时无法读取的反馈在服务端分支中独立呈现。两种分支都要提供可读的背景和文字。通过复用主题初始化与独立的双语正文容器，避免引入登录、账户或工作区导航。沿用动态匿名读取、404 及原跳转规则。非法旧地址与已失效地址共用同一提示，禁止展示原文、账户、令牌与撤销细节。临时错误仅提示稍后重试。桌面限宽居中，窄屏保留安全区和纵向滚动。读取成功后沿用原快照。正文复制失败只显示通用提示，不读取剪贴板，不记录复制内容。
+
+```mermaid
+sequenceDiagram
+  actor U as 访问者
+  participant P as SharedContentPage
+  participant R as readPublicShare
+  participant C as PublicShareContent
+  U->>P: 访问分享页
+  P->>R: 匿名读取
+  R-->>P: 有效快照
+  P->>C: 展示正文
+  U->>C: 复制一条消息
+  C-->>U: 完成后反馈
+```
+
+```mermaid
+sequenceDiagram
+  actor U as 访问者
+  participant P as SharedContentPage
+  participant R as readPublicShare
+  U->>P: 打开地址
+  P->>R: 匿名读取
+  alt 缺失或失效
+    R-->>P: 404
+    P-->>U: 统一无法访问
+  else 暂时无法读取
+    R-->>P: 503
+    P-->>U: 提示稍后重试
+    U->>P: 重新打开
+    P->>R: 重新核对公开状态
+  end
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Reading
+  Reading --> Closed: 不可访问
+  Reading --> Temporary: 暂时失败
+  Temporary --> Reading: 重新打开
+  Reading --> Content: 有效快照
+  Content --> Copying: 选择复制
+  Copying --> Content: 成功
+  Copying --> Failed: 拒绝或不可用
+  Failed --> Copying: 再次复制
+```
+
+公开聊天复制操作的服务端文本与浏览器首次渲染保持一致，交互就绪后按本机语言显示。验收覆盖中文首屏、语言切换、手动及系统明暗、短屏、放大、匿名读取、失效、上游不可用、复制被拒与原入口重试。分享图像导出沿原模板。

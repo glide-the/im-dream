@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep read errors and retry beside Notion without interrupting MCP or keyboard navigation.
+// [Sync] 2026-12-18: Display directory rows on the Settings paper and restore the exact connector trigger after detail navigation.
 // [Sync] 2026-11-13: Settings owns connections/auth; Chat owns per-Thread tool selection.
 // [Sync] 2026-10-29: share original actor-scoped resource summary state; preserve Web render tree and focus behavior.
 import useConnectorSummary from '../../hooks/useConnectorSummary';
@@ -17,10 +19,9 @@ import type {ConnectorTone} from './connectorSummaryPresentation';
 // [Sync] 2026-08-20: hand MCP server cards to the dedicated Notion-aligned detail workbench.
 // [Sync] 2026-08-29: restore the Feishu/local CLI discovery placeholders while keeping
 //                    them disabled, and surface server-reported degraded Notion state.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { listConnectors, type ResourceConnector } from '../../api/resourceConnectorApi';
+import { useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { rememberConnectorPosition, type ConnectorReturn } from './connectorReturn';
 import { useAuth } from '../../contexts/AuthContext';
-import { useConnectorStatusRefresh } from '../../hooks/useConnectorStatusRefresh';
 import ClaudeMcpResourceSection from '../claude-mcp/ClaudeMcpResourceSection';
 import {
   IconChevronRight,
@@ -35,6 +36,7 @@ import {
 
 interface ConnectorSettingsSectionProps {
   focusNonce?: number;
+  returnTo?: RefObject<ConnectorReturn | null>;
   isMobile?: boolean;
   /** Navigates to the dedicated Notion "具体配置页面" instead of expanding inline. */
   onOpenNotionDetail?: () => void;
@@ -103,22 +105,22 @@ function ConnectorOptionCard({
   return (
     <button
       type="button"
+      className="story-workspace-settings__connector-row"
+      data-connector-trigger={onAction ? 'notion' : undefined}
       onClick={onAction}
       disabled={disabled || !onAction}
       style={{
         width: '100%',
-        border: `1px solid ${palette.border}`,
-        borderRadius: '1rem',
-        background: disabled ? 'var(--color-bg-surface)' : 'var(--color-bg-surface-solid)',
-        padding: '0.9rem 0.95rem',
+        border: 0,
+        borderBottom: '1px solid var(--color-border-paper)',
+        padding: '0.9rem 0.25rem',
         cursor: disabled || !onAction ? 'not-allowed' : 'pointer',
         textAlign: 'left',
         display: 'grid',
         gridTemplateColumns: '2.4rem minmax(0, 1fr) auto',
         gap: '0.85rem',
         alignItems: 'center',
-        opacity: disabled ? 0.74 : 1,
-        boxShadow: '0 10px 24px var(--color-shadow-soft)',
+        minHeight: 44,
       }}
     >
       <div
@@ -171,10 +173,10 @@ function ConnectorOptionCard({
         <p style={{ margin: '0.32rem 0 0', fontSize: '0.78rem', lineHeight: 1.55, color: 'var(--color-text-secondary)' }}>
           {subtitle}
         </p>
-        <div style={{ marginTop: '0.42rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+        {detail && <div style={{ marginTop: '0.42rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
           <IconClock style={{ width: '0.82rem', height: '0.82rem' }} />
           {detail}
-        </div>
+        </div>}
       </div>
 
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', justifySelf: 'end', color: disabled ? 'var(--color-text-muted)' : 'var(--color-action-link)' }}>
@@ -187,18 +189,45 @@ function ConnectorOptionCard({
 
 export default function ConnectorSettingsSection({
   focusNonce = 0,
+  returnTo,
   isMobile = false,
   onOpenNotionDetail,
   onOpenClaudeMcpDetail,
 }: ConnectorSettingsSectionProps) {
   const { user, isAuthenticated } = useAuth();
-  const {loading,error,loadConnectors,notionConnector,notionStatusLabel,notionStatusTone,notionLastInteraction}=useConnectorSummary({ownerId:user?.id??null,authenticated:isAuthenticated,focusNonce});
+  const {loadingLabel,error,loadConnectors,notionDetail,notionStatusLabel,notionStatusTone}=useConnectorSummary({ownerId:user?.id??null,authenticated:isAuthenticated,focusNonce});
   const sectionRef=useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (focusNonce <= 0) return;
-    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    sectionRef.current?.focus({ preventScroll: true });
-  }, [focusNonce]);
+  const handledNonce = useRef<number | null>(null);
+  const restoreTrigger = useCallback(() => {
+    const origin = returnTo?.current;
+    const section = sectionRef.current;
+    if (!returnTo || !origin || !section) return;
+    returnTo.current = null;
+    // MCP can finish loading after the user has moved elsewhere.
+    if (document.activeElement !== document.body && document.activeElement !== section) return;
+    const target = origin.serverName === null
+      ? section.querySelector<HTMLButtonElement>('[data-connector-trigger="notion"]')
+      : Array.from(section.querySelectorAll<HTMLButtonElement>('[data-mcp-trigger]'))
+          .find(button => button.dataset.mcpTrigger === origin.serverName);
+    origin.restore(target ?? section);
+  }, [returnTo]);
+
+  useLayoutEffect(() => {
+    if (handledNonce.current === focusNonce) return;
+    handledNonce.current = focusNonce;
+    if (returnTo?.current) {
+      if (returnTo.current.serverName === null) restoreTrigger();
+      return;
+    }
+    if (focusNonce > 0) {
+      sectionRef.current?.scrollIntoView({ block: 'start' });
+      sectionRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusNonce, restoreTrigger, returnTo]);
+
+  const remember = (serverName: string | null) => {
+    if (returnTo) returnTo.current = { serverName, restore: rememberConnectorPosition(sectionRef.current) };
+  };
 
   return (
     <section
@@ -210,8 +239,7 @@ export default function ConnectorSettingsSection({
         flexDirection: 'column',
         gap: '0.9rem',
         // The settings page already provides the section layout and heading.
-        // Keep this module surface-level so it does not render a second outer card;
-        // individual connector option cards retain their own boundaries.
+        // Directory rows share the Settings paper. MCP retains per-service controls.
         border: 0,
         borderRadius: 0,
         background: 'transparent',
@@ -250,12 +278,24 @@ export default function ConnectorSettingsSection({
               icon={<IconDatabase style={{ width: '1rem', height: '1rem' }} />}
               title="Notion"
               subtitle="在 Notion 详情页管理账号授权、数据库、页面和索引同步。"
-              detail={`${notionConnector ? `最近交互 ${notionLastInteraction}` : '暂无交互'} · ${notionConnector?.sources.length ?? 0} 个来源`}
+              detail={notionDetail}
               statusLabel={notionStatusLabel}
               tone={notionStatusTone}
               actionLabel="管理"
-              onAction={onOpenNotionDetail}
+              onAction={onOpenNotionDetail && (() => { remember(null); onOpenNotionDetail(); })}
             />
+            {loadingLabel && (
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--color-text-muted)', fontSize: '0.82rem' }}>
+                <IconLoader style={{ width: '0.9rem', height: '0.9rem' }} />
+                {loadingLabel}
+              </div>
+            )}
+            {error && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <span role="alert" style={{ fontSize: '0.82rem', color: 'var(--color-state-error)' }}>{error}</span>
+                <button type="button" className="story-workspace-settings__theme-button" onClick={() => void loadConnectors()}>重试</button>
+              </div>
+            )}
             <ConnectorOptionCard
               icon={<IconSettings style={{ width: '1rem', height: '1rem' }} />}
               title="飞书"
@@ -268,7 +308,10 @@ export default function ConnectorSettingsSection({
             />
           </div>
 
-          <ClaudeMcpResourceSection onOpenServerDetail={onOpenClaudeMcpDetail} />
+          <ClaudeMcpResourceSection
+            onDirectoryReady={restoreTrigger}
+            onOpenServerDetail={onOpenClaudeMcpDetail && (name => { remember(name); onOpenClaudeMcpDetail(name); })}
+          />
         </section>
 
         <div style={{ height: '1px', background: 'var(--color-border-paper)' }} />
@@ -295,18 +338,6 @@ export default function ConnectorSettingsSection({
           />
         </section>
 
-        {loading ? (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--color-text-muted)', fontSize: '0.78rem' }}>
-            <IconLoader style={{ width: '0.9rem', height: '0.9rem' }} />
-            刷新连接器状态中…
-          </div>
-        ) : null}
-
-        {error ? (
-          <div style={{ fontSize: '0.78rem', color: 'var(--color-state-error)' }}>
-            {error}
-          </div>
-        ) : null}
       </div>
     </section>
   );

@@ -1,7 +1,13 @@
+/* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
+/* [Input] The available width of an independent story, character or scene review page. */
+/* [Output] Responsive search, status filters, sorting, bulk actions and pagination. */
+/* [Pos] Story Workspace review tables. Horizontal data scrolling belongs to the table shell. */
+/* [Sync] 2026-12-20: Keep every control inside its column and expand filters in flow on narrow screens. */
 .story-workspace-page {
+  container: review-list / inline-size;
   box-sizing: border-box;
   min-height: 100%;
-  padding: 40px clamp(28px, 4vw, 56px);
+  padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 56px);
   color: var(--color-text-body);
 }
 
@@ -37,6 +43,7 @@
 .story-workspace-toolbar,
 .story-workspace-batch-toolbar {
   display: flex;
+  flex-wrap: wrap;
   min-height: 52px;
   align-items: center;
   gap: 12px;
@@ -52,6 +59,8 @@
 .story-workspace-toolbar__search {
   box-sizing: border-box;
   width: 240px;
+  max-width: 100%;
+  min-width: 0;
   height: 36px;
   padding: 0 15px;
   color: var(--color-text-body);
@@ -62,8 +71,14 @@
   font-size: 14px;
 }
 
+.story-workspace-toolbar__search::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
 .story-workspace-toolbar__search:focus,
 .story-workspace-toolbar__select:focus,
+.story-workspace-toolbar__filters > summary:focus-visible,
 .story-workspace-pagination button:focus-visible,
 .story-workspace-batch-toolbar button:focus-visible,
 .story-workspace-table button:focus-visible,
@@ -73,6 +88,8 @@
 }
 
 .story-workspace-toolbar__select {
+  box-sizing: border-box;
+  max-width: 100%;
   height: 36px;
   padding: 0 30px 0 12px;
   color: var(--color-text-body);
@@ -98,6 +115,7 @@
   border: 1px solid var(--color-border-neutral);
   border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
   font-size: 13px;
   list-style: none;
 }
@@ -109,7 +127,7 @@
 .story-workspace-toolbar__filter-panel {
   position: absolute;
   z-index: 10;
-  top: 42px;
+  top: calc(100% + 6px);
   left: 0;
   display: grid;
   min-width: 190px;
@@ -461,6 +479,7 @@
 
 .story-workspace-pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -486,4 +505,90 @@
 .story-workspace-pagination button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+/* The main column can be narrow even in a desktop window with a visible sidebar. */
+@container review-list (max-width: 42rem) {
+  .story-workspace-page__header {
+    margin-bottom: 20px;
+  }
+
+  .story-workspace-toolbar {
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .story-workspace-toolbar__search,
+  .story-workspace-toolbar__filters[open],
+  .story-workspace-batch-toolbar__count {
+    flex-basis: 100%;
+  }
+
+  .story-workspace-toolbar__filters {
+    flex-shrink: 0;
+  }
+
+  .story-workspace-toolbar__select {
+    flex: 1 0 auto;
+  }
+
+  .story-workspace-toolbar__hint {
+    white-space: nowrap;
+  }
+
+  .story-workspace-toolbar__search,
+  .story-workspace-toolbar__filters > summary,
+  .story-workspace-toolbar__select,
+  .story-workspace-toolbar__filter-option,
+  .story-workspace-batch-toolbar button,
+  .story-workspace-pagination button,
+  .story-workspace-table__action,
+  .story-workspace-table__execution-link {
+    min-height: 44px;
+  }
+
+  .story-workspace-toolbar__filter-panel {
+    position: static;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+    min-width: 0;
+    margin-top: 8px;
+    gap: 0 8px;
+    box-shadow: none;
+  }
+
+  .story-workspace-toolbar__filter-label {
+    grid-column: 1 / -1;
+  }
+
+  .story-workspace-batch-toolbar,
+  .story-workspace-pagination {
+    gap: 8px;
+  }
+
+  .story-workspace-batch-toolbar button,
+  .story-workspace-pagination button {
+    padding-inline: 10px;
+    white-space: nowrap;
+  }
+
+  .story-workspace-batch-toolbar button {
+    flex: 1 0 auto;
+  }
+
+  .story-workspace-table__action {
+    opacity: 1;
+  }
+
+  .story-workspace-page > div > textarea {
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+}
+
+@media (hover: none) {
+  .story-workspace-table__action {
+    opacity: 1;
+  }
 }

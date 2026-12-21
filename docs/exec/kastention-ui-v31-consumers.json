@@ -1,0 +1,1239 @@
+{
+  "meta": {
+    "input": "前端静态导入与正式页面测试源码。文件路径相对 frontend。",
+    "output": "按调用方登记检查用例和其他验收范围。line 标记测试定义，循环定义可展开为多项。",
+    "position": "Kastention UI v3.1 使用方检查索引。实际测试状态以同批回执为准。",
+    "sync": "2026-12-19",
+    "scope": "八组共享入口按相对导入收集 92 个去重候选，按平台拆分同名外框。直接断言仅说明测试核对了 expectation 所列行为。类型引用、替身边界和旧版无现行入口的组件分别标注。测试文件中可同时包含真实组件和隔离接口。",
+    "references": {
+      "app/_dream/styles/tokens.css": 4,
+      "src/components/inkColors.ts": 3,
+      "src/components/useInkColors.native.ts": 64,
+      "src/components/InkLabel.native.tsx": 54,
+      "src/components/ScreenFrame.native.tsx": 1,
+      "app/_dream/components/chat/Modal.tsx": 10,
+      "app/_dream/components/chat/ChatPanel.tsx": 3,
+      "app/_dream/utils/theme.ts": 11,
+      "src/components/ScreenFrame.tsx": 1
+    }
+  },
+  "checks": [
+    {
+      "id": 1,
+      "consumer": "app/_dream/DreamRoot.tsx",
+      "spec": "e2e/settings-language-persistence.spec.ts",
+      "line": 289,
+      "expectation": "核对根入口版本标识、跟随系统的解析状态与应用背景，刷新后再切换外观。",
+      "level": "直接断言",
+      "gap": "设备系统外观与页面恢复另验。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 2,
+      "consumer": "app/_dream/components/AboutView.native.tsx",
+      "spec": "e2e/native-settings-categories.spec.ts",
+      "line": 287,
+      "expectation": "进入原生关于页，核对唯一署名与四个指定仓库链接。单条打开失败时显示提示且仅重试该条。",
+      "level": "直接断言",
+      "gap": "真机系统浏览器交接、读屏和连续滚动后返回位置。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 3,
+      "consumer": "app/_dream/components/AnalysisView.native.tsx",
+      "spec": "e2e/native-reflections.spec.ts",
+      "line": 375,
+      "expectation": "在短屏回顾首页打开同一时间的第二条报告，返回时核对原预览在视口中且纵向位置误差不超过一像素。",
+      "level": "直接断言",
+      "gap": "系统大字、横竖屏切换及真机手势返回后焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 4,
+      "consumer": "app/_dream/components/CalendarPopup.tsx",
+      "spec": "e2e/calendar-right-panel-tabs.spec.ts",
+      "line": 269,
+      "expectation": "从写作打开日历，用键盘切换定时任务、日记与 Notion，核对单一面板、当前页签、输入和焦点。",
+      "level": "直接断言",
+      "gap": "软键盘弹出与真机辅助技术下的弹层返回。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 5,
+      "consumer": "app/_dream/components/CollectionsView.native.tsx",
+      "spec": "e2e/native-timeline.spec.ts",
+      "line": 50,
+      "expectation": "打开原生时间线并滚到最早一行，核对九月三十日空日期文字及祖先透明度、重试按钮边界和加载更早日期后的定位。 核对首帧前打开报告、隐藏、返回和主动上滑的取数及阅读位置。",
+      "level": "直接断言",
+      "gap": "真机安全区、原生大字和连续加载后的长列表滚动。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ],
+      "additionalLines": [
+        128,
+        153,
+        180
+      ]
+    },
+    {
+      "id": 6,
+      "consumer": "app/_dream/components/CollectionsView.tsx",
+      "spec": "e2e/reflections-analysis-content.spec.ts",
+      "line": 840,
+      "expectation": "从 Web 时间线打开历史图片，核对日期标题、关闭按钮焦点、图片和评论状态，按 Escape 回到原图按钮。",
+      "level": "直接断言",
+      "gap": "移动浏览器长图缩放、屏幕旋转和关闭后阅读行。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 7,
+      "consumer": "app/_dream/components/DeckClaudePluginSelector.native.tsx",
+      "spec": "e2e/native-deck-management.spec.ts",
+      "line": 214,
+      "expectation": "从原生卡片编辑器进入 Claude 插件页签，核对可选与未就绪条目、保存失败后保留选择及原位重试反馈。",
+      "level": "直接断言",
+      "gap": "真实插件权限、长名称和切换主题后的选中态。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 8,
+      "consumer": "app/_dream/components/DeckEditorModal.native.tsx",
+      "spec": "e2e/native-deck-management.spec.ts",
+      "line": 194,
+      "expectation": "原生新建卡片后修改名称，失焦保存失败时保留输入，切换页签回来重试并核对名称。",
+      "level": "直接断言",
+      "gap": "真机软键盘、编辑中边缘手势及远端版本冲突。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 9,
+      "consumer": "app/_dream/components/DeckManager.native.tsx",
+      "spec": "e2e/native-deck-management.spec.ts",
+      "line": 292,
+      "expectation": "从原生首页创建草稿，目录回读失败及暂未列出草稿时保持创建保护，重读成功后只打开原草稿。",
+      "level": "直接断言",
+      "gap": "真实目录延迟、真机后台恢复及页头触摸。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 10,
+      "consumer": "app/_dream/components/Editor/WritingDocument.tsx",
+      "spec": "e2e/writing-document.spec.ts",
+      "line": 163,
+      "expectation": "在写作内嵌文档输入正文并切换深浅色与能量栏，拒绝其他文档和旧版本消息，正文保持不变。",
+      "level": "直接断言",
+      "gap": "实际 WebView 前后台恢复、系统外观首帧与键盘重排。",
+      "families": [
+        "app/_dream/styles/tokens.css",
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 11,
+      "consumer": "app/_dream/components/ReflectionAnalysisContentControls.native.tsx",
+      "spec": "e2e/native-reflections.spec.ts",
+      "line": 251,
+      "expectation": "打开分析内容，选中 Notion 和分析角色，关闭重开后检查勾选和角色，明确生成前不创建任务。",
+      "level": "直接断言",
+      "gap": "系统返回与重分析内嵌选项的焦点顺序。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 12,
+      "consumer": "app/_dream/components/ReflectionBlogPage.native.tsx",
+      "spec": "e2e/native-reflections.spec.ts",
+      "line": 403,
+      "expectation": "从已保存报告展开详情，核对拖动与吸附、独立正文滚动、返回触摸区及不触发新分析。",
+      "level": "直接断言",
+      "gap": "真机手柄与边缘手势冲突、读屏和横屏切换。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 13,
+      "consumer": "app/_dream/components/WritingView.native.tsx",
+      "spec": "e2e/writing-native-header.spec.ts",
+      "line": 26,
+      "expectation": "原生写作页头读取心情，加载时禁用，显示唯一心情按钮，触发选择并拒绝旧快照。",
+      "level": "直接断言",
+      "gap": "真机内嵌文档和键盘交接。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 14,
+      "consumer": "app/_dream/components/chat/AIInputDock.native.tsx",
+      "spec": "e2e/native-composer-skill-menu.spec.ts",
+      "line": 160,
+      "expectation": "挂载真实原生输入区和编辑文档。普通草稿不读取目录，斜杠筛选与 Escape 保留输入，回车选择只修改草稿，显式发送一次后清空。",
+      "level": "直接断言",
+      "gap": "真机键盘与文件选择。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 15,
+      "consumer": "app/_dream/components/chat/AIInputDockControls.native.tsx",
+      "spec": "e2e/chat-tools.spec.ts",
+      "line": 106,
+      "expectation": "在原生操作行打开角色与工具，选择 Writer，再切换模型，核对发送按钮可用、草稿保留且窄屏无横向溢出。",
+      "level": "直接断言",
+      "gap": "键盘展开时附件、停止和待确认控件的真实触摸范围。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 16,
+      "consumer": "app/_dream/components/chat/ActivitySidebar.native.tsx",
+      "spec": "e2e/native-activity.spec.ts",
+      "line": 68,
+      "expectation": "打开原生活动面板，核对定时任务与历史对话顺序，关闭后保留原输入草稿，活动读取维持只读。",
+      "level": "直接断言",
+      "gap": "真机长列表滚动、左缘返回和读屏焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 17,
+      "consumer": "app/_dream/components/chat/ChatHistoryList.native.tsx",
+      "spec": "e2e/native-app-delete.spec.ts",
+      "line": 106,
+      "expectation": "从原生历史列表点击指定对话的删除按钮，检查确认层中显示目标名称，取消与 Escape 均不删除，原草稿保留。",
+      "level": "直接断言",
+      "gap": "分页后删除行的读屏焦点、主题与系统大字。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ],
+      "related": {
+        "spec": "e2e/native-activity.spec.ts",
+        "lines": [
+          68,
+          104
+        ],
+        "expectation": "实际活动面板内核对历史列表行、排序和筛选。"
+      },
+      "isolation": "删除用例替换配色钩子。"
+    },
+    {
+      "id": 18,
+      "consumer": "app/_dream/components/chat/ChatHistorySearch.native.tsx",
+      "spec": "e2e/native-activity.spec.ts",
+      "line": 114,
+      "expectation": "在原生活动中打开对话搜索，输入 23，核对匹配结果并只打开选中的历史对话。",
+      "level": "直接断言",
+      "gap": "系统输入法组合过程、键盘遮挡与取消后焦点恢复。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 19,
+      "consumer": "app/_dream/components/chat/ChatMarkdown.native.tsx",
+      "spec": "e2e/native-messages.spec.ts",
+      "line": 105,
+      "expectation": "原生消息阅读器显示 Markdown 标题、嵌套列表、表格和代码，HTML 保持文字，表头与数据列对齐。",
+      "level": "直接断言",
+      "gap": "真机长文重排、字体缩放及系统链接交接。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 20,
+      "consumer": "app/_dream/components/chat/ChatMath.native.tsx",
+      "spec": "e2e/chat-math.spec.ts",
+      "line": 99,
+      "expectation": "在 390 像素宽度的原生 Markdown 中打开公式，核对实际 MathML、长公式局部横滚、链接与失效高度回执。",
+      "level": "直接断言",
+      "gap": "真机公式读屏。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 21,
+      "consumer": "app/_dream/components/chat/ChatMessageList.native.tsx",
+      "spec": "e2e/native-messages.spec.ts",
+      "line": 120,
+      "expectation": "接收新内容时检查消息列表跟随底部，向上阅读历史时保留位置，点击回到底部后恢复跟随。",
+      "level": "直接断言",
+      "gap": "真机惯性滚动、键盘与持续增量内容并发重排。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 22,
+      "consumer": "app/_dream/components/chat/ChatPage.native.tsx",
+      "spec": "e2e/native-chat-history.spec.ts",
+      "line": 148,
+      "expectation": "原生对话首页的输入容器位于历史上方，进入首个会话后移到消息下方，保留同一输入实例和草稿。",
+      "level": "直接断言",
+      "gap": "该用例使用替代输入子组件，需另验真实输入区与系统键盘。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 23,
+      "consumer": "app/_dream/components/chat/ChatShareSurface.native.tsx",
+      "spec": "e2e/native-share.spec.ts",
+      "line": 63,
+      "expectation": "从对话导出图片，核对完整历史及待确认问题，系统取消后保留可重试预览，成功后退出并释放临时文件。",
+      "level": "直接断言",
+      "gap": "真机系统分享面板及取消后焦点和资源释放。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 24,
+      "consumer": "app/_dream/components/chat/ChatTopActions.native.tsx",
+      "spec": "e2e/plugin-receipt-badge.spec.ts",
+      "line": 116,
+      "expectation": "390 像素宽度显示长名称，核对卡片信息按钮左右边界和弹层范围。核对新建、活动、更多入口的宽度及右侧边界。",
+      "level": "直接断言",
+      "gap": "真机安全区、文字缩放和手势热区。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 25,
+      "consumer": "app/_dream/components/chat/ChatView.tsx",
+      "spec": "e2e/chat-dream-agent-refactor.spec.ts",
+      "line": 171,
+      "expectation": "进入已有对话，切换同一卡片的角色，输入斜杠选命令并发送，核对请求身份和窄屏重读后的角色选中状态。",
+      "level": "直接断言",
+      "gap": "真实模型回复、断网及重开后同一会话的持久化结果。",
+      "families": [
+        "app/_dream/components/chat/ChatPanel.tsx"
+      ]
+    },
+    {
+      "id": 26,
+      "consumer": "app/_dream/components/chat/ComposerAgentSelector.native.tsx",
+      "spec": "e2e/chat-tools.spec.ts",
+      "line": 106,
+      "expectation": "从原生角色与工具入口进入角色选择，选中 Writer 后核对操作行显示该角色，保留草稿。",
+      "level": "直接断言",
+      "gap": "长名称搜索、空结果、读屏与同卡片选择限制。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 27,
+      "consumer": "app/_dream/components/chat/ComposerSkillMenu.native.tsx",
+      "spec": "e2e/native-composer-skill-menu.spec.ts",
+      "line": 201,
+      "expectation": "原生指令菜单在回执等待期间直接显示 /compact，切换会话后只显示当前候选，迟到结果不改选项，Tab 选中后保持未发送草稿。",
+      "level": "直接断言",
+      "gap": "真机触摸、读屏和键盘遮挡。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 28,
+      "consumer": "app/_dream/components/chat/ComposerToolsMenu.native.tsx",
+      "spec": "e2e/chat-tools.spec.ts",
+      "line": 106,
+      "expectation": "点击原生角色与工具按钮，核对单一入口、子菜单可选角色，选择后回到已更新的操作行。",
+      "level": "直接断言",
+      "gap": "真机长工具列表与权限项反馈、搜索和返回子层。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 29,
+      "consumer": "app/_dream/components/chat/FileMessagePart.native.tsx",
+      "spec": "e2e/native-tool-results.spec.ts",
+      "line": 99,
+      "expectation": "打开原生附件并触发图片解码失败，核对错误可见且保留下载，按重试后恢复 Photo.png 预览。",
+      "level": "直接断言",
+      "gap": "真实文件授权、长文件名、网络中断和系统下载交接。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 30,
+      "consumer": "app/_dream/components/chat/MarkdownInputEditor.native.tsx",
+      "spec": "e2e/native-composer-focus.spec.ts",
+      "line": 58,
+      "expectation": "聚焦原生输入文档并保留草稿，离开页面时失焦，返回不自动抢焦，再次点按可编辑且未提交。",
+      "level": "直接断言",
+      "gap": "真机软键盘、光标定位及中日韩输入法。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 31,
+      "consumer": "app/_dream/components/chat/MermaidBlock.native.tsx",
+      "spec": "e2e/native-mermaid.spec.ts",
+      "line": 37,
+      "expectation": "从原生 Mermaid 图进入全屏预览，核对仅一个展开文档，关闭预览后只释放对应查看器。",
+      "level": "直接断言",
+      "gap": "真机 WebView 缩放、旋转、返回与图形读屏。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 32,
+      "consumer": "app/_dream/components/chat/MermaidBlock.tsx",
+      "spec": "e2e/mermaid-document.spec.ts",
+      "line": 27,
+      "expectation": "网页 Mermaid 图进入预览，检查 SVG、源文本、缩放至 110% 和下载 PNG 文件名。",
+      "level": "直接断言",
+      "gap": "键盘关闭后的焦点和短屏边界。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 33,
+      "consumer": "app/_dream/components/chat/MermaidDocument.tsx",
+      "spec": "e2e/mermaid-document.spec.ts",
+      "line": 44,
+      "expectation": "向原生图表文档送入图，展开后核对缩放及关闭回执对应当前文档版本。",
+      "level": "直接断言",
+      "gap": "宿主实际旋转与系统外观切换。",
+      "families": [
+        "app/_dream/styles/tokens.css",
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 34,
+      "consumer": "app/_dream/components/chat/NotionPageDocument.tsx",
+      "spec": "app/_dream/components/chat/__tests__/NotionWorkspacePreview.browser.test.ts",
+      "line": 230,
+      "expectation": "从 Notion 预览展开正文折叠块并重试图片，核对表格、公式、图片恢复和错误消失。",
+      "level": "直接断言",
+      "gap": "长内容下切换外观时的阅读位置。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 35,
+      "consumer": "app/_dream/components/chat/NotionWorkspacePreview.tsx",
+      "spec": "app/_dream/components/chat/__tests__/NotionWorkspacePreview.browser.test.ts",
+      "line": 92,
+      "expectation": "会话展开已有 Notion 结果，在窄屏切换正文和 JSON、下载并关闭，核对内容和权限失败反馈。",
+      "level": "直接断言",
+      "gap": "原生读屏不在该网页用例内。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 36,
+      "consumer": "app/_dream/components/chat/PlanPanel.native.tsx",
+      "spec": "e2e/native-task-activity.spec.ts",
+      "line": 38,
+      "expectation": "打开任务面板，核对五个区块和待办展开、收起，关闭后原草稿保留且只有读取。",
+      "level": "直接断言",
+      "gap": "大字触摸边界和读屏焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 37,
+      "consumer": "app/_dream/components/chat/PluginReceiptBadge.native.tsx",
+      "spec": "e2e/plugin-receipt-badge.spec.ts",
+      "line": 109,
+      "expectation": "打开卡片结构元数据，复制冻结插件摘要，核对完整摘要、已复制提示和关闭。",
+      "level": "直接断言",
+      "gap": "系统剪贴板拒绝及长摘要换行。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 38,
+      "consumer": "app/_dream/components/chat/QuickActionStrip.native.tsx",
+      "spec": "e2e/native-chat-history.spec.ts",
+      "line": 119,
+      "expectation": "原生会话首页逐一点击生成图片、写作与查找，核对各自回调、44 点高度、锁定与恢复后草稿保持。",
+      "level": "直接断言",
+      "gap": "仅记录原动作标识，实际模型生成和系统读屏另验。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 39,
+      "consumer": "app/_dream/components/chat/ScheduledTaskDetailSidebar.native.tsx",
+      "spec": "e2e/native-activity.spec.ts",
+      "line": 78,
+      "expectation": "活动列表打开定时任务，核对模型、提示、创建与执行会话入口，选择执行会话仅导航且无写入。",
+      "level": "直接断言",
+      "gap": "原生横屏下的详情返回和焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 40,
+      "consumer": "app/_dream/components/chat/SelectModel.native.tsx",
+      "spec": "e2e/chat-tools.spec.ts",
+      "line": 106,
+      "expectation": "原生输入栏切换 Agent，打开模型选择器选长名称模型，检查仅提交相应模型字段。",
+      "level": "直接断言",
+      "gap": "系统大字和搜索键盘收起后的焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 41,
+      "consumer": "app/_dream/components/chat/SketchInputDialog.tsx",
+      "spec": "e2e/sketch-input.spec.ts",
+      "line": 321,
+      "expectation": "窄屏深色中文输入栏打开草图，核对画笔焦点、触绘、关闭重开笔迹、附件移除与发送。",
+      "level": "直接断言",
+      "gap": "多种键盘高度及真实触控笔。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 42,
+      "consumer": "app/_dream/components/chat/SketchInputSurface.native.tsx",
+      "spec": "e2e/native-chat-docks.spec.ts",
+      "line": 266,
+      "expectation": "原生草图宿主打开实际绘图文档，绘制后关闭重开并添加到消息，核对拒绝释放、重试移交和成功后清空。",
+      "level": "直接断言",
+      "gap": "WebView 通道和文件句柄采用本机替代，设备原生文件与实际上传另验。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 43,
+      "consumer": "app/_dream/components/chat/SubagentMessageTimeline.native.tsx",
+      "spec": "e2e/native-task-activity.spec.ts",
+      "line": 56,
+      "expectation": "从任务面板进入子任务执行详情，展开唯一工具结果，核对脱敏提示、只读限制和返回。",
+      "level": "直接断言",
+      "gap": "极长脱敏记录及读屏朗读顺序。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 44,
+      "consumer": "app/_dream/components/chat/TaskSessionNavigation.native.tsx",
+      "spec": "e2e/native-task-activity.spec.ts",
+      "line": 49,
+      "expectation": "从创建的任务进入子会话，核对来源入口在首条用户内容前且只有一个，翻页后返回来源会话。",
+      "level": "直接断言",
+      "gap": "后台切换后焦点是否保留。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 45,
+      "consumer": "app/_dream/components/chat/TaskSessionSidebar.tsx",
+      "spec": "e2e/chat-route-cache.spec.ts",
+      "line": 302,
+      "expectation": "网页带 task_thread 打开侧聊，读取历史并在侧聊独立发送和接收流式回复，检查窄屏按钮及输入可达、关闭后主稿和无关查询参数保留。 Dream 宽屏窄栏从任务关系进入，关闭后核对主稿和焦点。覆盖同任务追加消息、附件移除、关联任务刷新和跨任务的迟到响应。",
+      "level": "直接断言",
+      "gap": "本地合成 SSE，实际跨设备恢复和真实模型由专门验收检查。",
+      "families": [
+        "app/_dream/components/chat/ChatPanel.tsx"
+      ],
+      "additionalLines": [
+        379,
+        434,
+        470,
+        556,
+        612
+      ]
+    },
+    {
+      "id": 46,
+      "consumer": "app/_dream/components/chat/ThreadInputQueueCard.native.tsx",
+      "spec": "e2e/native-chat-session.spec.ts",
+      "line": 475,
+      "expectation": "原生排队消息打开更多菜单，核对图标、窄屏边界及横屏自动关闭，确认无操作写入。",
+      "level": "直接断言",
+      "gap": "大字换行后菜单定位及系统读屏。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 47,
+      "consumer": "app/_dream/components/chat/ToolConfirmationDock.native.tsx",
+      "spec": "e2e/native-chat-docks.spec.ts",
+      "line": 152,
+      "expectation": "原生工具确认面板主动批准，核对等待期间按键锁定、503 提示、显式重试及草稿保留。同文件覆盖拒绝、只拒绝、取消和必填多选。 核对单选、复选、503 后保留答案或改选重试。",
+      "level": "直接断言",
+      "gap": "确认 API 使用合成响应，实际权限与外部工具行为另验。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ],
+      "additionalLines": [
+        180,
+        195,
+        218
+      ]
+    },
+    {
+      "id": 48,
+      "consumer": "app/_dream/components/chat/ToolMessagePart.native.tsx",
+      "spec": "e2e/native-tool-results.spec.ts",
+      "line": 117,
+      "expectation": "原生终端与写入工具卡核对文字前景、退出码以及写入卡的复制反馈与其他卡独立。",
+      "level": "直接断言",
+      "gap": "暗色及超长输出下的选择和复制。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 49,
+      "consumer": "app/_dream/components/chat/ToolResultDocument.tsx",
+      "spec": "e2e/mcp-webkit-document.spec.ts",
+      "line": 39,
+      "expectation": "工具文档收到新状态后保留已有表单，发送后核对双文本分段及匹配的接收回执。",
+      "level": "直接断言",
+      "gap": "实际设备 WebView 键盘和后台恢复。",
+      "families": [
+        "app/_dream/styles/tokens.css",
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 50,
+      "consumer": "app/_dream/components/chat/ToolResultSurface.native.tsx",
+      "spec": "e2e/native-tool-results.spec.ts",
+      "line": 106,
+      "expectation": "切换会话时，原生工具宿主等待匹配关闭回执，错误标识无法提前切换，正确回执仅卸载一次。",
+      "level": "直接断言",
+      "gap": "WebView 桥使用模拟回执，实际系统销毁时序另验。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 51,
+      "consumer": "app/_dream/components/chat/WorkspaceFilePreview.native.tsx",
+      "spec": "e2e/native-workspace-files.spec.ts",
+      "line": 86,
+      "expectation": "打开工作区报告预览，核对 Markdown、相对链接和只读 HTML，关闭后保留输入草稿。",
+      "level": "直接断言",
+      "gap": "原生预览超长文件的缩放和键盘返回。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 52,
+      "consumer": "app/_dream/components/chat/WorkspaceFileReference.tsx",
+      "spec": "app/_dream/components/chat/__tests__/WorkspaceUriPreview.test.ts",
+      "line": 103,
+      "expectation": "网页会话图片点开大图，核对与缩略图资源相同、放大和缩小后的尺寸及失败回退。",
+      "level": "直接断言",
+      "gap": "短屏下载按钮命中和焦点返回。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 53,
+      "consumer": "app/_dream/components/chat/WorkspaceImage.native.tsx",
+      "spec": "e2e/native-workspace-files.spec.ts",
+      "line": 93,
+      "expectation": "原生工作区图片打开全屏，添加到当前消息，核对独立副本只加入一次且未提前释放。",
+      "level": "直接断言",
+      "gap": "真实系统图片解码与分享。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 54,
+      "consumer": "app/_dream/components/claude-mcp/ClaudeMcpResourceSection.native.tsx",
+      "spec": "e2e/native-mcp-resources.spec.ts",
+      "line": 48,
+      "expectation": "原生资源页连接 MCP 服务，核对列表入口、开始和取消认证、移除后保留原会话草稿且无横向溢出。",
+      "level": "直接断言",
+      "gap": "系统授权页返回和读屏焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 55,
+      "consumer": "app/_dream/components/claude-mcp/ClaudeMcpResourceSection.tsx",
+      "spec": "e2e/claude-mcp-resources.spec.ts",
+      "line": 190,
+      "expectation": "网页资源页打开添加服务弹窗，核对短屏正文滚动、固定确认操作、Escape 关闭恢复焦点及服务移除。",
+      "level": "直接断言",
+      "gap": "系统字体缩放和对比度。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 56,
+      "consumer": "app/_dream/components/claude-mcp/ClaudeMcpServerDetailPage.native.tsx",
+      "spec": "e2e/native-mcp-resources.spec.ts",
+      "line": 53,
+      "expectation": "原生服务详情切换工具、资源、提示词，核对策略冲突后更新修订和编辑服务后的清单重读。",
+      "level": "直接断言",
+      "gap": "后台中断编辑及读屏状态。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 57,
+      "consumer": "app/_dream/components/claude-plugin-admin/ClaudePluginAdminPage.native.tsx",
+      "spec": "e2e/native-work-plugins.spec.ts",
+      "line": 60,
+      "expectation": "原生插件市场目录重试后查看批准版本与摘要，安装失败后重试，检查草稿保留及横向边界。",
+      "level": "直接断言",
+      "gap": "横屏长名称和系统放大。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 58,
+      "consumer": "app/_dream/components/dashboard/ConnectorNotionDetailPage.native.tsx",
+      "spec": "e2e/native-notion-resources.spec.ts",
+      "line": 61,
+      "expectation": "原生 Notion 详情打开技能文件、分页搜索资源并查看挂载来源，返回保留搜索和原会话草稿。",
+      "level": "直接断言",
+      "gap": "真实账户授权与来源同步。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 59,
+      "consumer": "app/_dream/components/dashboard/ConnectorSettingsSection.native.tsx",
+      "spec": "e2e/native-settings-navigation.spec.ts",
+      "line": 58,
+      "expectation": "设置搜索 Notion 进入资源链接，打开 Notion CLI 并返回，再从日历进入，核对选中栏目、草稿和只读请求。",
+      "level": "直接断言",
+      "gap": "系统手势返回目录时的重读与焦点。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 60,
+      "consumer": "app/_dream/components/dashboard/FileSidebar.native.tsx",
+      "spec": "e2e/native-workspace-files.spec.ts",
+      "line": 143,
+      "expectation": "原生文件侧栏删除文件遇错保留条目，显式重试后核对原路径、会话和请求数量。",
+      "level": "直接断言",
+      "gap": "原生确认窗口系统返回和长文件名。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 61,
+      "consumer": "app/_dream/components/dashboard/ModelConfigSection.native.tsx",
+      "spec": "e2e/native-model-settings.spec.ts",
+      "line": 79,
+      "expectation": "原生模型配置切换工作区，核对沙箱网络及环境变量显隐、权限保存失败提示和开关回退。",
+      "level": "直接断言",
+      "gap": "代理访问分段选项主题对比及系统大字。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 62,
+      "consumer": "app/_dream/components/dashboard/Sidebar.tsx",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 536,
+      "expectation": "独立挂载旧版 Sidebar，核对默认模型及不可用选项、键盘选择三种主题、选中边框与纸面、保存请求、关闭遮罩后桌面栏保留和重开后的手动暗色。",
+      "level": "直接断言",
+      "gap": "仅确认旧 AppLayout 引用，未发现现行路由，组件级证据不覆盖线上入口。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 63,
+      "consumer": "app/_dream/components/deck/DeckAgentIcon.native.tsx",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 490,
+      "expectation": "在原生屏幕容器挂载已配置的心形图标和无效名称图标。核对两种 SVG 视图范围、主题蓝色和缺省链接色，系统切换暗色后重新检查填色。",
+      "level": "直接断言",
+      "gap": "分析选择器实际用户入口见 native-reflections.spec.ts 第 251 行。真实设备上的 SVG 还需单独核对。",
+      "families": [
+        "src/components/inkColors.ts"
+      ],
+      "typeOnly": [
+        "src/components/inkColors.ts"
+      ]
+    },
+    {
+      "id": 64,
+      "consumer": "app/_dream/components/deck/DeckChatSelector.native.tsx",
+      "spec": "e2e/native-reflections.spec.ts",
+      "line": 251,
+      "expectation": "原生回顾的分析内容中勾选 Notion 并选择 Reflective analyst，关闭重开后两项保留。生成分析后核对结果标签和 agent_id、connector_id、snapshot_version。",
+      "level": "直接断言",
+      "gap": "需核对选择列表在大字和窄屏时的滚动及失效 Agent 提示。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 65,
+      "consumer": "app/_dream/components/deck/DeckLaunchScreen.native.tsx",
+      "spec": "e2e/deck-presentation.spec.ts",
+      "line": 122,
+      "expectation": "原生卡片结构入口按中英文展示一个标题。创建和刷新同排，搜索下方为已安装区及设置，四个控件尺寸均至少 44，标题与搜索左对齐。",
+      "level": "直接断言",
+      "gap": "原生大字号、设备键盘和安全区仍需单独核对。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 66,
+      "consumer": "app/_dream/components/notes/NoteNotionArticleReader.tsx",
+      "spec": "e2e/note-notion-articles.spec.ts",
+      "line": 191,
+      "expectation": "360 像素写作页输入独立链接并回车，点卡片查看原文。未选页面和上游读取失败分别提示，重试显示正文，Escape 后焦点回编辑器并可继续输入。",
+      "level": "直接断言",
+      "gap": "需核对深色与长文档滚动后的读屏焦点。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 67,
+      "consumer": "app/_dream/components/sharing/ExternalShareSettingsDialog.tsx",
+      "spec": "e2e/external-links.spec.ts",
+      "line": 116,
+      "expectation": "外部链接列表打开共享设置，撤销遭拒后提示重试。重试沿用原请求标识，成功后只移动目标记录，已失效记录的访问开关禁用。",
+      "level": "直接断言",
+      "gap": "需补弹窗跨主题时的键盘焦点和长地址换行。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx"
+      ]
+    },
+    {
+      "id": 68,
+      "consumer": "app/_dream/components/sharing/PublicShareContent.tsx",
+      "spec": "e2e/chat-share-layout.spec.ts",
+      "line": 156,
+      "expectation": "公开对话阅读器从英文标记恢复中文复制操作，剪贴板失败显示提示，重试成功后切换英文并再次复制。",
+      "level": "直接断言",
+      "gap": "未在该用例切换系统外观，长报告和对话的暗色纸面仍需核对。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 69,
+      "consumer": "app/_dream/components/story-workspace/dream/StoryWorkspaceDreamThreadChat.tsx",
+      "spec": "e2e/chat-dream-agent-refactor.spec.ts",
+      "line": 171,
+      "expectation": "从对话选择 Dream 卡片结构，附件被拒后保留目标，移除附件重发只创建一次。进入对应工作台后完整消息区和聊天输入框可见，无页面横向溢出。 另见 chat-route-cache.spec.ts 的窄栏侧会话。",
+      "level": "直接断言",
+      "gap": "实际模型执行、跨设备切换与原对话后续生成由用户验收。",
+      "families": [
+        "app/_dream/components/chat/ChatPanel.tsx"
+      ],
+      "related": {
+        "spec": "e2e/chat-route-cache.spec.ts",
+        "lines": [
+          379
+        ],
+        "expectation": "窄栏 Dream 内打开任务对话、侧聊发送接收与关闭返回。"
+      }
+    },
+    {
+      "id": 70,
+      "consumer": "app/_dream/components/story-workspace/layout/MoreNavigationContent.tsx",
+      "spec": "e2e/more-navigation.spec.ts",
+      "line": 169,
+      "expectation": "核对五个入口顺序。写作、主题、设置各占整行，时间线和回顾同排等宽。在 320 和 390 像素、中英文及两种系统外观下核对 Web 与原生对应卡片几何和用途。",
+      "level": "直接断言",
+      "gap": "仍需核对系统大字号换行与屏幕阅读顺序。",
+      "families": [
+        "src/components/inkColors.ts"
+      ],
+      "typeOnly": [
+        "src/components/inkColors.ts"
+      ],
+      "additionalLines": [
+        135,
+        164
+      ]
+    },
+    {
+      "id": 71,
+      "consumer": "app/_dream/components/story-workspace/layout/MoreNavigationPage.native.tsx",
+      "spec": "e2e/native-appearance.spec.ts",
+      "line": 56,
+      "expectation": "原生更多显示五项同层入口，主题切到暗色只更改本地外观，关闭保留未发草稿，重新加载后仍为暗色。",
+      "level": "直接断言",
+      "gap": "原生设备横屏安全区、大字号卡片和真实触控仍待检查。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 72,
+      "consumer": "app/_dream/components/story-workspace/layout/MoreNavigator.native.tsx",
+      "spec": "e2e/native-more-navigation.spec.ts",
+      "line": 53,
+      "expectation": "更多进入时间线，打开分析报告后切回更多根菜单，再进时间线仍显示同一报告。逐级返回更多，历史只读一次且未创建分析。",
+      "level": "直接断言",
+      "gap": "未覆盖应用进程重启后报告位置的恢复。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 73,
+      "consumer": "app/_dream/components/story-workspace/layout/StoryWorkspaceSidebar.tsx",
+      "spec": "e2e/more-navigation.spec.ts",
+      "line": 160,
+      "expectation": "窄屏从有草稿的对话打开更多，关闭按钮获得焦点。Shift+Tab 和 Tab 在弹窗内循环，Escape 关闭不改变路由，草稿保留，浏览器后退可关闭重开的弹窗。",
+      "level": "直接断言",
+      "gap": "此用例未覆盖桌面侧栏账号切换和长列表滚动。",
+      "families": [
+        "app/_dream/components/chat/Modal.tsx",
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 74,
+      "consumer": "app/_dream/index.css",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 248,
+      "expectation": "在全局样式下用键盘进入写作评语组，反向切换折叠、负反馈、收藏和选项控件，逐个核对焦点、2 像素实线轮廓和点击区域，选中并收藏指定评语。",
+      "level": "直接断言",
+      "gap": "全局字体继承和其他页面控件的焦点可见性仍需分组核对。",
+      "families": [
+        "app/_dream/styles/tokens.css"
+      ]
+    },
+    {
+      "id": 75,
+      "consumer": "app/_dream/views/story-workspace/ExternalLinksSettings.native.tsx",
+      "spec": "e2e/external-links.spec.ts",
+      "line": 143,
+      "expectation": "原生外部链接经更多操作拷贝及查看地址，进入共享设置关闭访问，确认后设置页消失，其他记录仍保留且只提交一次。",
+      "level": "直接断言",
+      "gap": "剪贴板和系统浏览器由隔离边界接收，真实平台交接未验证。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 76,
+      "consumer": "app/_dream/views/story-workspace/GeneralSettings.native.tsx",
+      "spec": "e2e/native-appearance.spec.ts",
+      "line": 74,
+      "expectation": "原生通用设置快速切换暗色再切亮色，选中态立即生效，账户保存失败有明确反馈。手动重试仅重发最新值，提示消失且对话草稿保留。",
+      "level": "直接断言",
+      "gap": "需核对大字下提示和重试按钮可达性。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 77,
+      "consumer": "app/_dream/views/story-workspace/MemoryBehaviorSettings.native.tsx",
+      "spec": "e2e/native-settings-categories.spec.ts",
+      "line": 80,
+      "expectation": "原生记忆设置启用后修改压力回应方式，保存请求含原修订号、目标动作和 CSRF，重载后仍启用且选项文案正确，无额外写入。",
+      "level": "直接断言",
+      "gap": "系统字体缩放及长选项的真实设备滚动仍待核对。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 78,
+      "consumer": "app/_dream/views/story-workspace/StoryWorkspaceSettingsPage.native.tsx",
+      "spec": "e2e/native-settings-navigation.spec.ts",
+      "line": 52,
+      "expectation": "原生设置首页显示六类入口，进入各分类能逐级返回。工作管理显示卡片结构、资源和插件，退出失败反馈可见，原对话草稿不丢失。",
+      "level": "直接断言",
+      "gap": "各子页使用独立边界，仍需实际设备逐层返回和焦点恢复。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 79,
+      "consumer": "app/_dream/views/story-workspace/StoryWorkspaceSettingsPage.tsx",
+      "spec": "e2e/settings-language-persistence.spec.ts",
+      "line": 134,
+      "expectation": "Web 通用设置切换外观，本机存储失败时不发送写入且可重试。账户写入失败保留本机亮色，重试成功后刷新仍选中亮色。",
+      "level": "直接断言",
+      "gap": "未逐一覆盖设置子页的滚动、返回和主题渲染。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 80,
+      "consumer": "app/_dream/views/story-workspace/StoryWorkspaceSubscriptionPage.native.tsx",
+      "spec": "e2e/native-settings-categories.spec.ts",
+      "line": 115,
+      "expectation": "原生订阅页先显示 Free，重新读取遇 503 仍保留套餐并显示错误。再次读取成功后清除错误，保留原聊天草稿。",
+      "level": "直接断言",
+      "gap": "长计划名称和小屏下额度、套餐面板仍需核对。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 81,
+      "consumer": "app/_dream/views/story-workspace/useAppearancePreference.ts",
+      "spec": "e2e/settings-language-persistence.spec.ts",
+      "line": 134,
+      "expectation": "Web 通用设置触发本机写入失败并重试，挂起暗色请求时选择亮色，队列依次提交暗、亮，手动重试只提交亮色，刷新保持选择。",
+      "level": "直接断言",
+      "gap": "原生调用还需结合 native-appearance.spec.ts 中的账户切换与读写失败用例。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ],
+      "typeOnly": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 82,
+      "consumer": "app/share/ShareUnavailable.tsx",
+      "spec": "e2e/note-share-boundaries.spec.ts",
+      "line": 117,
+      "expectation": "320 像素公开失效链接显示中英文匿名提示及深色前背景。放大到 200% 无横向溢出，英文段落可滚动查看，不展示标题或令牌。临时失败后重新加载恢复。",
+      "level": "直接断言",
+      "gap": "跟随系统变色及真实读屏仍未核对。",
+      "families": [
+        "app/_dream/utils/theme.ts"
+      ]
+    },
+    {
+      "id": 83,
+      "consumer": "src/App.tsx",
+      "spec": "e2e/native-app-side-recovery.spec.ts",
+      "line": 129,
+      "expectation": "原生 App 恢复写作侧会话并保留草稿，重新打开源笔记前发送受保护，回原会话后只发送一次，核对保存回复、原会话和编辑上下文。",
+      "level": "直接断言",
+      "gap": "真实 App 负责编排，写作入口、消息控件、会话门禁与外层框架有替身，不能替代完整原生界面验收。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx",
+        "src/components/ScreenFrame.native.tsx"
+      ],
+      "related": {
+        "spec": "e2e/ui-guidelines-v31.spec.ts",
+        "lines": [
+          490
+        ],
+        "expectation": "另行挂载实际原生容器、主题与屏保，核对纸面和输入。"
+      },
+      "isolation": "恢复用例替换原生外框和配色钩子，单独核对页面编排。"
+    },
+    {
+      "id": 84,
+      "consumer": "src/App.web.tsx",
+      "spec": "e2e/settings-language-persistence.spec.ts",
+      "line": 289,
+      "expectation": "核对应用框架命名和唯一性、桌面与窄屏纸面高度、无横向溢出、外观和重载。",
+      "level": "直接断言",
+      "gap": "浏览器动态地址栏与真机安全区另验。",
+      "families": [
+        "src/components/ScreenFrame.tsx"
+      ]
+    },
+    {
+      "id": 85,
+      "consumer": "src/components/IdleScreenSaver.native.tsx",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 490,
+      "expectation": "在保留输入内容的原生组件中，焦点占用时经过空闲周期不显示屏保。失焦后出现可关闭的三针时钟，未知任务状态保持隐藏，系统变色后关闭不穿透，原草稿和操作可继续使用。",
+      "level": "直接断言",
+      "gap": "RN Web 使用浏览器焦点和受控时钟，独立 iOS 用例见 e2e/ios/IdleScreenSaverUITests.swift 第 32、67 行。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 86,
+      "consumer": "src/components/RuntimeDiagnostics.native.tsx",
+      "spec": "e2e/native-session-gate.spec.ts",
+      "line": 215,
+      "expectation": "从关于进入开发者控制页，复制诊断摘要失败后重试成功，窄屏与宽屏无横向溢出，返回关于再返回原输入仍保留草稿。",
+      "level": "直接断言",
+      "gap": "需结合 iOS 独立窗口与左缘手势核对真实返回。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 87,
+      "consumer": "src/components/RuntimePerformanceCharts.native.tsx",
+      "spec": "e2e/native-session-gate.spec.ts",
+      "line": 276,
+      "expectation": "从关于打开性能图，首个区间前显示等待说明，连续合成样本后显示 App CPU 25.0%。暂停、恢复及后台切换影响采样，退出后原草稿保留。",
+      "level": "直接断言",
+      "gap": "数据为隔离合成计数，不能说明实际设备采样准确率，暗色图线需另测。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 88,
+      "consumer": "src/components/ScreenFrame.native.tsx",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 490,
+      "expectation": "真实 ScreenFrame.native.tsx 包裹保留的原生输入框与屏保。核对应用可访问名称、390×844 全高边界及亮暗背景，切换主题并关闭屏保后草稿保留。",
+      "level": "直接断言",
+      "gap": "真实设备横屏、安全区及侧会话模态容器另验。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 89,
+      "consumer": "src/components/StartupArtwork.native.tsx",
+      "spec": "e2e/ui-guidelines-v31.spec.ts",
+      "line": 474,
+      "expectation": "亮色、暗色和系统外观下挂载原生时钟，切换系统外观后核对三根 SVG 指针的颜色和绕指定中心旋转，未写入用户设置。",
+      "level": "直接断言",
+      "gap": "SVG 投影不能证明 iOS 真机离散跳针的逐帧节奏。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    },
+    {
+      "id": 90,
+      "consumer": "src/components/StartupScreen.native.tsx",
+      "spec": "e2e/native-session-gate.spec.ts",
+      "line": 140,
+      "expectation": "快速启动时原生启动页显示透明无框图形，999 毫秒仍可见，达到一秒进入已登录主页，启动页消失且只初始化一次。",
+      "level": "直接断言",
+      "gap": "受控时钟不能代替实际启动耗时和系统 LaunchScreen 过渡。",
+      "families": [
+        "src/components/useInkColors.native.ts",
+        "src/components/InkLabel.native.tsx"
+      ]
+    },
+    {
+      "id": 91,
+      "consumer": "src/components/useInkColors.native.ts",
+      "spec": "e2e/native-appearance.spec.ts",
+      "line": 63,
+      "expectation": "通过更多和通用设置切换外观，核对 useInkColors 返回的背景色与主题状态。手动暗色忽略系统变化，选回系统后实时跟随。",
+      "level": "直接断言",
+      "gap": "测试读取主题值。容器实际背景另见第 88 项，实际设备由用户验收。",
+      "families": [
+        "src/components/inkColors.ts"
+      ]
+    },
+    {
+      "id": 92,
+      "consumer": "src/platform/SessionGate.native.tsx",
+      "spec": "e2e/native-session-gate.spec.ts",
+      "line": 52,
+      "expectation": "登录页发起原生登录，提前回前台不会抢先进入主页。登录面板完成后显示原账号和主页，核对两次会话读取。",
+      "level": "直接断言",
+      "gap": "实际登录面板与原生凭据由隔离边界模拟，真实账号不在本次范围。",
+      "families": [
+        "src/components/useInkColors.native.ts"
+      ]
+    }
+  ]
+}

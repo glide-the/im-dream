@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Check MCP directory failures and recovery after an unavailable capability check.
+// [Sync] 2026-12-20: Distinguish unknown, last-read and empty Notion summaries across retry and AppState changes.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Production Settings/resource-owner composition, original DTOs and explicit native module/HTTP fixtures.
 // [Output] Six-category/Work/Calendar navigation, retained Chat state and account-scoped OAuth/read lifecycles.
@@ -26,10 +28,10 @@ async function transport(input,init={}){
  if(path==='/api/gateway/models')return Response.json({defaultModelAlias:'chat-a',data:[{modelAlias:'chat-a',displayName:'Original Chat',protocol:'openai',capabilities:{chat:true,tools:true},contextWindow:null,maxOutputTokens:null,enabled:true,callable:true,availability:'included',requiredPlanCode:null,upgradeHint:null,images:off,responsesImage:off}]});
  if(path==='/api/memory/behavior')return Response.json(initial);
  if(path.includes('/api/story-workspace/subscription/'))return Response.json(path.endsWith('/plans')?plans:context);
- if(path==='/api/connectors')return Response.json({connectors:[]});
+ if(path==='/api/connectors')return f.connectorResponse?.clone()??Response.json({connectors:[]});
  if(path==='/api/connectors/notion/capabilities')return Response.json({catalog:{schema_version:5,package_revision:'settings-navigation-1',cli_installation:{status:'missing',required_version:'0.15.1',install_command:'npm install -g ntn@0.15.1'},mcp_inventory:{status:'not_integrated',revision:null,read_status:'not_integrated',write_status:'not_integrated'},skills:[],operations:[]}});
- if(path==='/api/claude-mcp/capability')return Response.json({enabled:false,reason_code:'CLAUDE_MCP_SCHEMA_CAPABILITY_UNAVAILABLE',cli_version:null,minimum_cli_version:null,headless_minimum_cli_version:null,credential_identity:null,management_mode:'managed_db',schema_capability:'dream.managed-mcp-resources.v1',schema_version:1,transports:['streamable_http','sse','stdio']});
- if(path==='/api/claude-mcp/servers')return Response.json({servers:[]});
+ if(path==='/api/claude-mcp/capability')return f.mcpCapabilityError?.clone()??Response.json({enabled:f.mcpEnabled??false,reason_code:f.mcpEnabled?null:f.mcpReason??'CLAUDE_MCP_SCHEMA_CAPABILITY_UNAVAILABLE',cli_version:null,minimum_cli_version:null,headless_minimum_cli_version:null,credential_identity:null,management_mode:'managed_db',schema_capability:'dream.managed-mcp-resources.v1',schema_version:1,transports:['streamable_http','sse','stdio']});
+ if(path==='/api/claude-mcp/servers')return f.mcpServersError?.clone()??Response.json({servers:[]});
  if(path.includes('/api/claude-mcp/auth-operations/'))return Response.json({operation:operation(path.split('/').at(-2))});
  if(path==='/api/claude-plugins/installations')return Response.json({installations:[],permissions:{can_manage_shared_plugins:true}});
  if(path==='/api/claude-plugins/operations')return Response.json({operations:[]});
@@ -59,6 +61,165 @@ test('native Settings search and Calendar resources intent reach the original re
  await page.goto(base);await page.getByRole('textbox',{name:'Search settings',exact:true}).fill('notion');await page.getByRole('button',{name:'Resource links',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();await page.getByRole('button',{name:'Notion',exact:true}).click();await expect(page.getByRole('heading',{name:'Notion CLI',exact:true})).toBeVisible();await expect(page.getByRole('tab')).toHaveCount(0);await page.getByRole('button',{name:'← 资源',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Open Settings root',exact:true}).click();await expect(page.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();await page.getByRole('button',{name:'Open Calendar resources',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();await expect(page.getByRole('tab',{name:'Resource links',exact:true})).toHaveAttribute('aria-selected','true');
  await page.getByRole('button',{name:'Toggle Settings',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'Toggle Settings',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Original unsent Chat draft');expect((await facts(page)).calls.filter((call:any)=>call.method!=='GET')).toEqual([]);await page.screenshot({path:'/tmp/ink-native-settings-owner-20261029/native-settings-resources.png'});
+});
+for (const [reason, advice] of [
+  ['CLAUDE_MCP_SCHEMA_CAPABILITY_MISSING', '联系管理员'],
+  ['CLAUDE_MCP_DISABLED', '稍后再试'],
+]) {
+  test(`native Work keeps MCP actions unavailable for ${reason}`, async ({page}) => {
+    await page.goto(base);
+    await page.evaluate(value => { (window as any).__settingsNav.mcpReason = value; }, reason);
+    await page.getByRole('button', {name: 'Work', exact: true}).click();
+    await page.getByRole('tab', {name: 'Resource links', exact: true}).click();
+    const feedback = page.getByRole('alert').filter({hasText: 'MCP'});
+    await expect(feedback).toContainText(advice);
+    await expect(feedback).not.toContainText(/自动重试|PostgreSQL|Drizzle|capability|0038/);
+    await expect(page.getByRole('button', {name: '连接工具'})).toHaveCount(0);
+    await expect(page.getByRole('button', {name: 'Notion', exact: true})).toBeEnabled();
+  });
+}
+
+async function retryMcpDirectory(page: Page, expectedReads: number) {
+  const retry = page.getByRole('button', {name: '重新读取 MCP', exact: true});
+  await expect(page.getByText('尚未配置 MCP 服务')).toHaveCount(0);
+  await expect(page.getByText(/已连接\s*0|已启用\s*0/)).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Notion', exact: true})).toBeEnabled();
+  await page.evaluate(() => {
+    const f = (window as any).__settingsNav;
+    delete f.mcpCapabilityError;
+    delete f.mcpServersError;
+    f.mcpEnabled = true;
+  });
+  await retry.click();
+  await expect(page.getByText('尚未配置 MCP 服务')).toBeVisible();
+  await expect(page.getByRole('button', {name: '连接工具', exact: true})).toBeEnabled();
+  await expect(page.getByRole('alert').filter({hasText: 'MCP'})).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  const result = await facts(page);
+  for (const path of ['/api/claude-mcp/capability', '/api/claude-mcp/servers']) {
+    expect(result.calls.filter((call: {path: string}) => call.path === path)).toHaveLength(expectedReads);
+  }
+  expect(result.calls.every((call: {method: string}) => call.method === 'GET')).toBe(true);
+  expect(result.expired).toBe(0);
+}
+
+for (const status of [503, 403]) {
+  test(`native Work recovers MCP directory after servers returns ${status}`, async ({page}) => {
+    await page.goto(base);
+    await page.getByRole('button', {name: 'Work', exact: true}).click();
+    await page.evaluate(code => {
+      const f = (window as any).__settingsNav;
+      f.mcpEnabled = true;
+      f.mcpServersError = Response.json({error: {code: 'SERVER_LIST_FAILURE', message: 'fixture list error'}}, {status: code});
+    }, status);
+    await page.getByRole('tab', {name: 'Resource links', exact: true}).click();
+    const alert = page.getByRole('alert').filter({hasText: 'MCP'});
+    await expect(alert).toContainText(status === 403 ? '无权查看 MCP 服务列表' : '未能读取 MCP 服务列表');
+    await expect(alert).not.toContainText(/fixture list error|SERVER_LIST_FAILURE/);
+    await retryMcpDirectory(page, 2);
+  });
+}
+
+test('native Work recovers MCP directory after the automatic capability retry fails', async ({page}) => {
+  await page.clock.install({time: new Date('2026-12-20T00:00:00Z')});
+  await page.clock.pauseAt(new Date('2026-12-20T00:00:01Z'));
+  await page.goto(base);
+  await page.getByRole('button', {name: 'Work', exact: true}).click();
+  await page.getByRole('tab', {name: 'Resource links', exact: true}).click();
+  const alert = page.getByRole('alert').filter({hasText: 'MCP'});
+  await expect(alert).toContainText('自动重试');
+  await page.evaluate(() => {
+    (window as any).__settingsNav.mcpCapabilityError = Response.json(
+      {error: {code: 'CAPABILITY_READ_FAILURE', message: 'fixture capability error'}}, {status: 503},
+    );
+  });
+  await page.clock.fastForward(2000);
+  await expect(alert).toContainText('未能确认 MCP 工具连接状态');
+  await expect(page.getByText('自动重试')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: '连接工具', exact: true})).toHaveCount(0);
+  await page.clock.fastForward(2000);
+  await retryMcpDirectory(page, 3);
+});
+
+for (const status of [401, 403]) {
+  test(`native Work clears a known result on ${status} and respects session ownership`, async ({page}) => {
+    await page.goto(base);
+    await page.getByRole('button', {name: 'Work', exact: true}).click();
+    await page.getByRole('tab', {name: 'Resource links', exact: true}).click();
+    const row = page.getByRole('button', {name: 'Notion', exact: true});
+    await expect(row).toContainText(/0\s*个来源/);
+    await page.evaluate(code => {
+      const platform = (window as any).__resourcePlatform;
+      platform.change('background');
+      (window as any).__settingsNav.connectorResponse = Response.json({detail: 'access denied'}, {status: code});
+      platform.change('active');
+    }, status);
+    const alerts = page.getByRole('alert');
+    await expect(alerts.filter({hasText: 'Notion'})).toContainText(status === 401 ? '重新登录' : '账户权限');
+    await expect(alerts.filter({hasText: 'MCP'})).toContainText('自动重试');
+    await expect(alerts).toHaveCount(2);
+    await expect(row).not.toContainText(/未连接|最近交互|个来源/);
+    const result = await facts(page);
+    expect(result.expired).toBe(status === 401 ? 1 : 0);
+    expect(result.calls.every((call: {method: string}) => call.method === 'GET')).toBe(true);
+  });
+}
+
+test('native Work retries unknown Notion status and keeps the last sources on a failed foreground refresh', async ({page}, info) => {
+  await page.setViewportSize({width: 375, height: 667});
+  await page.goto(base);
+  await page.getByRole('button', {name: 'Work', exact: true}).click();
+  await page.evaluate(() => {
+    (window as any).__settingsNav.connectorResponse = Response.json({detail: 'Not Found'}, {status: 404});
+  });
+  await page.getByRole('tab', {name: 'Resource links', exact: true}).click();
+  const row = page.getByRole('button', {name: 'Notion', exact: true});
+  const alert = page.getByRole('alert').filter({hasText: /Notion|上次/});
+  const retry = page.getByRole('button', {name: /重试/});
+  await expect(alert).toContainText('未能读取 Notion 连接状态');
+  await expect(page.getByText('Not Found')).toHaveCount(0);
+  await expect(row).toBeEnabled();
+  await expect(row).toContainText('状态未知');
+  await expect(row).not.toContainText(/未连接|暂无交互|0\s*个来源/);
+  await info.attach('native-first-read', {body: await page.screenshot(), contentType: 'image/png'});
+  await page.evaluate(() => {
+    (window as any).__settingsNav.connectorResponse = Response.json({connectors: [{
+      id: 'notion-native', name: 'Notion Resource Connector', platform: 'notion', auth_status: 'authenticated',
+      updated_at: '2026-10-29T00:00:00Z', last_synced_at: '2026-10-28T00:00:00Z',
+      sources: [{id: 'source-db-old', external_id: 'db-old', resource_type: 'notion_database',
+        title: '原有成功索引', sync_status: 'synced', page_count: 2, updated_at: '2026-10-28T00:00:00Z'}],
+    }]});
+  });
+  await retry.click();
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  await expect(alert).toHaveCount(0);
+  await page.evaluate(() => {
+    const platform = (window as any).__resourcePlatform;
+    platform.change('background');
+    (window as any).__settingsNav.connectorResponse = Response.json({detail: 'Not Found'}, {status: 404});
+    platform.change('active');
+  });
+  await expect(alert).toContainText('上次');
+  await expect(page.getByText('Not Found')).toHaveCount(0);
+  await info.attach('native-refresh', {body: await page.screenshot(), contentType: 'image/png'});
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  await page.evaluate(() => { delete (window as any).__settingsNav.connectorResponse; });
+  await retry.click();
+  await expect(row).toContainText('未连接');
+  await expect(row).toContainText(/0\s*个来源/);
+  await expect(alert).toHaveCount(0);
+  await row.click();
+  await expect(page.getByRole('heading', {name: 'Notion CLI', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: '← 资源', exact: true}).click();
+  await expect(row).toContainText('未连接');
+  await page.getByRole('button', {name: 'Back', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Settings', exact: true})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'Existing Chat draft'})).toHaveValue('Original unsent Chat draft');
+  const result = await facts(page);
+  expect(result.expired).toBe(0);
+  expect(result.calls.every((call: {method: string}) => call.method === 'GET')).toBe(true);
 });
 test('resource owner stores only its original public operation ID and submits the same callback',async({page})=>{
  await owner(page);await page.evaluate(()=>(window as any).__settingsNav.authorize('a','op-a'));await expect.poll(async()=>(await facts(page)).prompts.length).toBe(1);const current=await facts(page);expect(JSON.parse(current.pending)).toEqual({owner_id:'7',value:'op-a'});await page.evaluate(()=>(window as any).__resourcePlatform.finish('op-a','com.inkmemory.mobile.mcp:/oauth/callback?code=fixture-private-code&state=fixture-private-state'));await expect.poll(async()=>(await facts(page)).results['op-a']).toBe('completed');const result=await facts(page);expect(result.calls).toHaveLength(1);expect(result.calls[0]).toMatchObject({path:'/api/claude-mcp/auth-operations/op-a/redirect',method:'POST',body:{redirect_url:'com.inkmemory.mobile.mcp:/oauth/callback?code=fixture-private-code&state=fixture-private-state'}});expect(result.pending).toBe('');

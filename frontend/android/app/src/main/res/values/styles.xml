@@ -1,10 +1,11 @@
-<!-- [Input] Android system theme attributes. -->
-<!-- [Output] Edge-to-edge compatible application theme without an action bar. -->
+<!-- [Input] ReactActivity AppCompat parent and Android system bar attributes. -->
+<!-- [Output] DayNight application theme without an action bar. -->
 <!-- [Pos] Android host visual shell theme. -->
+<!-- [Sync] 2026-12-20: Inherit the AppCompat host theme and retain the existing system bar settings. -->
 <!-- [Sync] 2026-10-24: add the WebView host theme. -->
 
 <resources>
-    <style name="Theme.InkMemory" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.InkMemory" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#FAFAF8</item>

@@ -1,6 +1,7 @@
 // [Input] Deterministic actor-scoped Dream/Episode REST snapshots served at the browser boundary.
 // [Output] Local Chrome evidence for index-first EP01/EP02 navigation, isolation, return focus, and responsive workbench behavior.
 // [Pos] Story Workspace Episode Execution mocked-browser QA (U12); never claims external workflow success.
+// [Sync] 2026-12-20: Resolve authenticated legacy, review and execution links and measure rendered Web controls in four viewport/theme pairs.
 // [Sync] 2026-09-05: resolve the execution source contract from the non-framework app/_dream/views tree.
 // [Sync] 2026-08-13: unbound EP01 remains read-only while the turn Hook publishes and binds.
 // [Sync] 2026-08-13: Dream Agent dialog uses its full conversation row and contains long
@@ -21,12 +22,12 @@
 // [Sync] 2026-09-04: prove a settled shared Chat turn invalidates dream-files
 //                    and renders newly projected character/scene assets without reload.
 
-// @ts-expect-error Playwright E2E has Node built-ins; the browser app tsconfig omits Node types.
 import { mkdirSync, readFileSync } from 'node:fs';
-// @ts-expect-error Playwright E2E has Node built-ins; the browser app tsconfig omits Node types.
 import { resolve } from 'node:path';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { storyWorkspaceParseEpisodeArtifactSurface } from '../app/_dream/hooks/story-workspace/contracts';
+import { composerModels } from './fixtures/chatComposerApi';
+import { expectWebSession, installWebSession } from './fixtures/webSession';
 
 const WEB_BASE = process.env.INK_E2E_WEB_BASE ?? 'http://127.0.0.1:4177';
 const RUN_ID = `run_${'1'.repeat(32)}`;
@@ -69,7 +70,7 @@ const EVIDENCE_DIR = resolve(
   '../output/playwright/story-workspace-episode-execution-u12',
 );
 
-test.use({ channel: 'chrome', timezoneId: 'Asia/Shanghai' });
+test.use({ channel: 'chrome', timezoneId: 'Asia/Shanghai', serviceWorkers: 'block' });
 
 // Provider-free QA impact contract:
 // Project title stays unchanged in the mocked Story Index; EP01 identity and
@@ -487,6 +488,26 @@ type BrowserFixtureState = {
 };
 
 async function installApiFixture(page: Page, state: BrowserFixtureState) {
+  const base = new URL(WEB_BASE);
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) {
+    throw new Error('Episode fixtures require a loopback Web server');
+  }
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base.origin) return route.abort('blockedbyclient');
+    if (/^\/(?:auth|api)\//.test(url.pathname)) {
+      throw new Error(`Unallowlisted fixture request: ${url.pathname}`);
+    }
+    return route.continue();
+  });
+  await installWebSession(page, WEB_BASE, {
+    id: '12', email: 'u12@example.test', display_name: 'U12 QA',
+    avatar_url: null, role: 'user', created_at: null,
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('migration_completed', 'true');
+    localStorage.setItem('ink-language', 'zh');
+  });
   await page.route(`${WEB_BASE}/api/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -514,10 +535,42 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       await json(route, {});
       return;
     }
-    if (matches('GET', '/api/decks')) {
+    if (matches('GET', '/api/decks') || matches('GET', '/api/decks/catalog')) {
       await json(route, { decks: [] });
       return;
     }
+    if (matches('POST', '/api/decks/defaults/reconcile')) {
+      return json(route, { deck_id: null, reconciled: false, reason: 'default_not_found' });
+    }
+    if (matches('GET', '/api/gateway/models')) {
+      await expectWebSession(request);
+      return json(route, { data: composerModels, defaultModelAlias: composerModels[0].modelAlias });
+    }
+    if (matches('GET', '/api/connectors')) return json(route, []);
+    if (matches('GET', '/api/claude-agent/skill-commands')) return json(route, { commands: [] });
+    if (matches('GET', '/api/claude-agent/threads', '?limit=21')) {
+      return json(route, { threads: [] });
+    }
+    const thread = '/api/claude-agent/threads/thread-u12-browser';
+    if (method === 'GET' && path === `${thread}/inputs`) {
+      await expectWebSession(request);
+      expect([...url.searchParams.keys()]).toEqual(['chat_client_id']);
+      expect(url.searchParams.get('chat_client_id')).toBeTruthy();
+      // The fixture's Thread is idle. An active local owner would enqueue the
+      // message for an existing turn instead of starting the expected turn.
+      return json(route, { entries: [], local_owner: false, remote_running: false });
+    }
+    if (matches('GET', `${thread}/turn-navigation`)) return json(route, { items: [] });
+    if (matches('GET', `${thread}/task-links`) || matches('GET', `${thread}/scheduled-tasks`)) {
+      return json(route, { source: null, created: [] });
+    }
+    if (matches('GET', `${thread}/plan`)) {
+      return json(route, { exists: false, plan_mode: 'none', content: null });
+    }
+    if (matches('GET', `${thread}/todos`)) {
+      return json(route, { exists: false, source: null, todos: [], truncated: false });
+    }
+    if (matches('GET', `${thread}/subagents`)) return json(route, { tasks: [], updated_at: null });
     if (matches('GET', '/api/preferences')) {
       await json(route, {
         first_login_completed: true,
@@ -575,6 +628,10 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       await json(route, { pictures: [] });
       return;
     }
+    if (matches('GET', '/api/reflections/latest')) return json(route, { task: null, results: [] });
+    if (method === 'GET' && path === '/api/reports/history') {
+      return json(route, { reports: [], next_cursor: null });
+    }
     if (matches('GET', '/api/reports')) {
       await json(route, { reports: [] });
       return;
@@ -588,6 +645,7 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       return;
     }
     if (matches('GET', `/api/story-workspace/workflow-runs/${RUN_ID}`)) {
+      await expectWebSession(request);
       await json(route, workflowRun());
       return;
     }
@@ -600,6 +658,7 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       return;
     }
     if (matches('GET', `/api/story-workspace/workflow-runs/${RUN_ID}/dream-files`)) {
+      await expectWebSession(request);
       state.dreamFileReads = (state.dreamFileReads ?? 0) + 1;
       await json(route, dreamFiles(state.assetPublished === true));
       return;
@@ -756,7 +815,7 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       }
       return;
     }
-    throw new Error(`Unallowlisted API request: ${method} ${path}`);
+    throw new Error(`Unallowlisted API request: ${method} ${path}${url.search}`);
   });
 }
 
@@ -769,6 +828,221 @@ async function expectNoHorizontalOverflow(page: Page) {
       return element === null || element.scrollWidth <= element.clientWidth + 1;
     })(),
   }))).toEqual({ document: true, body: true, workbench: true });
+}
+
+// Record Web target geometry separately from icon size. A sub-24px rectangle
+// needs a spacing/exception review, not an automatic failure or an iOS verdict.
+async function measureRouteControls(page: Page) {
+  const main = page.locator('[data-story-workspace-region="main"]');
+  return main.locator('button:visible, a[href]:visible, [role="button"]:visible, [role="textbox"]:visible')
+    .evaluateAll((nodes) => {
+      const scroll = new Map<Element, [number, number]>();
+      const rect = (element: Element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const controls = nodes.map((node) => {
+        for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+          if (parent.scrollHeight > parent.clientHeight || parent.scrollWidth > parent.clientWidth) {
+            scroll.set(parent, [parent.scrollLeft, parent.scrollTop]);
+          }
+        }
+        return {
+          element: node.tagName, className: node.className,
+          ariaLabel: node.getAttribute('aria-label'), title: node.getAttribute('title'),
+          text: node instanceof HTMLElement ? node.innerText.trim().slice(0, 120) : '',
+          disabled: node.matches(':disabled,[aria-disabled="true"]'), initial: rect(node),
+        };
+      });
+      try {
+        return controls.map((control, index) => {
+          const node = nodes[index];
+          node.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+          const box = rect(node);
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          const hit = (dx: number, dy: number) => node.contains(document.elementFromPoint(x + dx, y + dy));
+          // WCAG 2.5.8 spacing check for a 24 CSS px circle at the control centre.
+          const overlaps: number[] = [];
+          if (box.width < 24 || box.height < 24) {
+            nodes.forEach((other, otherIndex) => {
+              if (index === otherIndex || controls[otherIndex].disabled) return;
+              const r = other.getBoundingClientRect();
+              const nearest = Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0));
+              const centers = Math.hypot(r.x + r.width / 2 - x, r.y + r.height / 2 - y);
+              if (nearest < 12 || ((r.width < 24 || r.height < 24) && centers < 24)) overlaps.push(otherIndex);
+            });
+          }
+          return {
+            ...control, box, overlaps, center: hit(0, 0),
+            at11px: { left: hit(-11, 0), right: hit(11, 0), up: hit(0, -11), down: hit(0, 11) },
+          };
+        });
+      } finally {
+        scroll.forEach(([left, top], node) => node.scrollTo({ left, top, behavior: 'instant' }));
+      }
+    });
+}
+
+// A syntactically valid Story UUID is still invalid as a legacy workflow Run ID.
+// Episode review is a Dream alias. Only execution selects the Episode workbench.
+const routeAppearances = [
+  { width: 1366, height: 864, mode: 'light', system: 'dark' },
+  { width: 390, height: 844, mode: 'dark', system: 'light' },
+  { width: 320, height: 568, mode: 'system', system: 'light' },
+  { width: 390, height: 844, mode: 'system', system: 'dark' },
+] as const;
+
+for (const { width, height, mode, system } of routeAppearances) {
+  const appearance = `${width}-${mode}-${system}`;
+  test.describe(`Episode deep links ${appearance}`, () => {
+    test.use({ viewport: { width, height }, colorScheme: system, contextOptions: { reducedMotion: 'reduce' } });
+
+    async function openRoute(page: Page, path: string) {
+      const state: BrowserFixtureState = { revisionIndex: 0, artifactReads: 0, assetPublished: true };
+      await page.clock.setFixedTime(FROZEN_NOW);
+      await installApiFixture(page, state);
+      await page.addInitScript((theme) => localStorage.setItem('ink-theme', theme), mode);
+      await page.goto(WEB_BASE + path);
+      return state;
+    }
+
+    async function capture(page: Page, info: TestInfo, route: string) {
+      const root = page.locator('html');
+      await expect(root).toHaveAttribute('data-theme-mode', mode);
+      await expect(root).toHaveCSS('color-scheme', mode === 'system' ? system : mode);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await expectNoHorizontalOverflow(page);
+      await info.attach(`route-${route}-${appearance}.png`, {
+        body: await page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'css' }),
+        contentType: 'image/png',
+      });
+      const controls = await measureRouteControls(page);
+      await info.attach(`controls-${route}-${appearance}.json`, {
+        body: JSON.stringify({ url: page.url(), width, height, mode, system, controls }),
+        contentType: 'application/json',
+      });
+      expect(controls.length).toBeGreaterThan(0);
+    }
+
+    const run = `/story-workspace/runs/${RUN_ID}`;
+    const review = `/story-workspace/episodes/${EPISODE_ID}/review?run=${RUN_ID}`;
+    for (const link of [
+      {
+        route: 'dream-legacy',
+        from: `${run}?episode=${EPISODE_ID}`,
+        to: `/story-workspace/dream?episode=${EPISODE_ID}&run=${RUN_ID}`,
+      },
+      { route: 'episode-review', from: review, to: review },
+    ]) {
+      test(`${link.route} loads the requested manuscript and its storyboard`, async ({ page }, info) => {
+        const state = await openRoute(page, link.from);
+        await expect(page).toHaveURL(WEB_BASE + link.to);
+        await expect(page.getByRole('heading', { name: '创作工作空间' })).toBeVisible();
+        await expect(page.getByRole('button', { name: '查看短剧创作阶段指引' })).toBeEnabled();
+        await expect(page.getByRole('button').filter({ hasText: '林夏' })).toBeVisible();
+        const modules = page.getByRole('navigation', { name: 'Dream 文件模块' });
+        const storyboards = modules.getByRole('button', { name: /分镜/ });
+        const agent = page.getByRole('button', { name: '打开 Dream Agent 消息', exact: true });
+        const conversation = page.getByRole('region', { name: 'Dream Agent 完整消息' });
+        const latest = conversation.getByText('人物与场景已经写入 canonical workspace。', { exact: true });
+        const close = conversation.getByRole('button', { name: '← 返回 Dream 内容' });
+        const episode = page.getByRole('button').filter({ hasText: 'EP01: 雨夜重逢' });
+        await expect(agent).toHaveAttribute('aria-expanded', 'true');
+        await expect(agent.locator('.story-workspace-dream__activity-mark')).toBeVisible();
+        await expect(latest).toBeVisible();
+        await expect(storyboards).toBeEnabled();
+        expect(state.dreamFileReads).toBeGreaterThan(0);
+        await capture(page, info, link.route);
+        const label = (await agent.innerText()).trim().replace(/\s+/g, ' ');
+        if (width < 768) {
+          expect.soft(label).toBe('Dream Agent');
+          const heading = page.getByRole('heading', { name: '创作工作空间', exact: true });
+          const triggerBox = await agent.boundingBox();
+          const headingBox = await heading.boundingBox();
+          expect(triggerBox!.y).toBeLessThan(headingBox!.y);
+          expect(triggerBox!.x + triggerBox!.width).toBeLessThanOrEqual(width);
+        } else expect.soft(label).toContain('打开同一 Agent 会话');
+        await modules.evaluate((nav) => nav.scrollIntoView({ behavior: 'instant', block: 'center' }));
+        await expect(modules.getByRole('button')).toHaveCount(3);
+        const boxes = await modules.getByRole('button').evaluateAll((buttons) => buttons.map((button) => {
+          const { left, right, top, bottom } = button.getBoundingClientRect();
+          const y = (top + bottom) / 2;
+          return {
+            left, right, overflow: button.scrollWidth - button.clientWidth,
+            edgesHit: [left + 1, right - 1].every((x) => button.contains(document.elementFromPoint(x, y))),
+          };
+        }));
+        for (const [index, box] of boxes.entries()) {
+          expect.soft(box.left).toBeGreaterThanOrEqual(boxes[index - 1]?.right ?? 0);
+          expect.soft(box.right).toBeLessThanOrEqual(width);
+          expect.soft(box.overflow).toBeLessThanOrEqual(1);
+          expect.soft(box.edgesHit).toBe(true);
+        }
+        await storyboards.click();
+        await expect(storyboards).toHaveAttribute('aria-current', 'page');
+        await expect(episode).toBeVisible();
+        await expect(agent).toHaveAttribute('aria-expanded', 'false');
+        await agent.click();
+        await expect(agent).toHaveAttribute('aria-expanded', 'true');
+        await expect(close).toBeFocused();
+        await expect(latest).toBeVisible();
+        await close.press('Enter');
+        await expect(conversation).toBeHidden();
+        await expect(agent).toHaveAttribute('aria-expanded', 'false');
+        await expect(agent).toBeFocused();
+        await expect(storyboards).toHaveAttribute('aria-current', 'page');
+        await expect(episode).toHaveAttribute('aria-current', 'true');
+        await expect(page).toHaveURL(WEB_BASE + link.to);
+        await expectNoHorizontalOverflow(page);
+        expect(state.chatPostCount ?? 0).toBe(0);
+      });
+    }
+
+    test('run-execution opens EP01 and returns from EP02 without retaining EP01 contents', async ({ page }, info) => {
+      const execution = `${run}/execution`;
+      const first = `${execution}?episode=${EPISODE_ID}`;
+      const state = await openRoute(page, first);
+      await expect(page).toHaveURL(WEB_BASE + first);
+      await expect(page.getByRole('heading', { name: '雨夜归途', exact: true })).toBeVisible();
+      const workbench = page.getByRole('region', { name: 'Episode 产物工作台' });
+      await expect(workbench.getByRole('heading', { name: 'EP01', exact: true }).first()).toBeVisible();
+      await expect(workbench.getByRole('heading', { name: '雨夜重逢' }).first()).toBeVisible();
+      const back = workbench.getByRole('button', { name: '← 返回 Episode 索引' });
+      await expect(back).toBeEnabled();
+      const firstEntry = workbench.getByRole('button', { name: /^EP01，/ });
+      const secondEntry = workbench.getByRole('button', { name: /^EP02，/ });
+      await capture(page, info, 'run-execution');
+      await back.click();
+      await expect(page).toHaveURL(WEB_BASE + execution);
+      await expect(firstEntry).toBeFocused();
+      await expect(firstEntry).toContainText('6 项产物可查看');
+      await expect(secondEntry).toContainText('尚无可查看产物');
+      await secondEntry.click();
+      await expect(page).toHaveURL(`${WEB_BASE}${execution}?episode=${EP02_ID}`);
+      await expect(workbench.getByRole('heading', { name: 'EP02', exact: true })).toBeVisible();
+      await expect(workbench.getByRole('status').filter({ hasText: '故事线尚未生成' })).toBeVisible();
+      await expect(workbench.getByText('雨夜重逢', { exact: true })).toHaveCount(0);
+      await expectNoHorizontalOverflow(page);
+      await back.click();
+      await expect(page).toHaveURL(WEB_BASE + execution);
+      await expect(secondEntry).toBeFocused();
+      expect(state.artifactReads).toBeGreaterThanOrEqual(2);
+      expect(state.chatPostCount ?? 0).toBe(0);
+    });
+
+    test('invalid legacy UUID falls back to Chat without opening a workflow', async ({ page }, info) => {
+      const state = await openRoute(page, `/story-workspace/runs/${STORY_INDEX_ID}`);
+      await expect(page).toHaveURL(`${WEB_BASE}/story-workspace/chat`);
+      const chat = page.getByTestId('retained-chat-route');
+      await expect(chat.getByRole('textbox', { name: '聊天输入' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '创作工作空间' })).toHaveCount(0);
+      await capture(page, info, 'invalid-legacy');
+      expect(state.dreamFileReads ?? 0).toBe(0);
+      expect(state.artifactReads).toBe(0);
+      expect(state.chatPostCount ?? 0).toBe(0);
+    });
+  });
 }
 
 async function expectDreamAgentConversationLayout(page: Page) {
@@ -866,11 +1140,6 @@ test('settled Dream Chat turn refreshes newly projected character and scene asse
 
   await page.clock.setFixedTime(FROZEN_NOW);
   await installApiFixture(page, state);
-  await page.addInitScript(() => {
-    localStorage.setItem('auth_token', 'u12-browser-token');
-    localStorage.setItem('migration_completed', 'true');
-    localStorage.setItem('ink-language', 'zh');
-  });
 
   await page.goto(`${WEB_BASE}/story-workspace/runs/${RUN_ID}/execution`);
   const draft = page.getByRole('region', { name: 'Dream 初稿工作台' });
@@ -930,11 +1199,6 @@ test('keeps an empty Episode index read-only while automatic publication and bin
   };
   await page.clock.setFixedTime(FROZEN_NOW);
   await installApiFixture(page, state);
-  await page.addInitScript(() => {
-    localStorage.setItem('auth_token', 'u12-browser-token');
-    localStorage.setItem('migration_completed', 'true');
-    localStorage.setItem('ink-language', 'zh');
-  });
 
   await page.goto(`${WEB_BASE}/story-workspace/runs/${RUN_ID}/execution`);
   await expect(page.getByRole('region', { name: 'Dream 初稿工作台' })).toBeVisible();
@@ -977,11 +1241,6 @@ test('Dream run title opens the static creation guide without adding an index it
 
   await page.clock.setFixedTime(FROZEN_NOW);
   await installApiFixture(page, state);
-  await page.addInitScript(() => {
-    localStorage.setItem('auth_token', 'u12-browser-token');
-    localStorage.setItem('migration_completed', 'true');
-    localStorage.setItem('ink-language', 'zh');
-  });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${WEB_BASE}/story-workspace/dream?run=${RUN_ID}`);
 
@@ -1044,11 +1303,6 @@ test('mocked REST facts recover responsively and preserve the selected shot acro
     expect(() => storyWorkspaceParseEpisodeArtifactSurface(episodeSurface(0))).not.toThrow();
     await page.clock.setFixedTime(FROZEN_NOW);
     await installApiFixture(page, state);
-    await page.addInitScript(() => {
-      localStorage.setItem('auth_token', 'u12-browser-token');
-      localStorage.setItem('migration_completed', 'true');
-      localStorage.setItem('ink-language', 'zh');
-    });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${WEB_BASE}/story-workspace/runs/${RUN_ID}/execution`);
     await expect(page).toHaveURL(new RegExp(`/story-workspace/runs/${RUN_ID}/execution$`));
@@ -1309,15 +1563,41 @@ test('mocked REST facts recover responsively and preserve the selected shot acro
     const storylineToggle = page.getByRole('button', { name: '打开故事线' });
     await expect(storylineToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByRole('tree', { name: 'Episode 故事线' })).toBeHidden();
-    const visibleActions = page.locator('.story-workspace-collaboration button:visible');
+    // The narrow shell reserves space for its fixed bottom navigation.
+    // Check every action against the rendered main column and the actual hit target.
+    const main = page.locator('[data-story-workspace-region="main"]');
+    const bottomNav = page.locator('[data-story-workspace-region="sidebar"]');
+    const column = await main.boundingBox();
+    const bar = await bottomNav.boundingBox();
+    expect(column).not.toBeNull();
+    expect(bar).not.toBeNull();
+    expect(column!.x).toBe(0);
+    expect(column!.width).toBe(390);
+    expect(bar!.x).toBe(0);
+    expect(bar!.width).toBe(column!.width);
+    expect(bar!.y + bar!.height).toBe(844);
+    const scrollTop = await executionRoot.evaluate((node) => node.scrollTop);
+    const visibleActions = executionRoot.locator('button:visible');
+    expect(await visibleActions.count()).toBeGreaterThan(0);
     for (let index = 0; index < await visibleActions.count(); index += 1) {
-      const box = await visibleActions.nth(index).boundingBox();
-      if (box === null) continue;
-      expect(box.width).toBeGreaterThanOrEqual(44);
-      expect(box.height).toBeGreaterThanOrEqual(44);
-      expect(box.x).toBeGreaterThanOrEqual(71);
-      expect(box.x + box.width).toBeLessThanOrEqual(391);
+      const box = await visibleActions.nth(index).evaluate((node) => {
+        node.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+        const { width, height, left, right, top, bottom } = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+        return {
+          width, height, left, right, top, bottom, reachable: node.contains(hit),
+          name: node.getAttribute('aria-label') || node.textContent || 'button',
+        };
+      });
+      expect(box.width, box.name).toBeGreaterThanOrEqual(44);
+      expect(box.height, box.name).toBeGreaterThanOrEqual(44);
+      expect(box.left, box.name).toBeGreaterThanOrEqual(column!.x);
+      expect(box.right, box.name).toBeLessThanOrEqual(column!.x + column!.width);
+      expect(box.top, box.name).toBeGreaterThanOrEqual(column!.y);
+      expect(box.bottom, box.name).toBeLessThanOrEqual(bar!.y);
+      expect(box.reachable, box.name).toBe(true);
     }
+    await executionRoot.evaluate((node, top) => { node.scrollTop = top; }, scrollTop);
     await page.screenshot({ path: resolve(EVIDENCE_DIR, 'narrow-390x844.png'), fullPage: true });
 
     await openAgent.click();

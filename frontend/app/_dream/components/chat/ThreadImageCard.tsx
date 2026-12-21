@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Match exported terminal colors to chat without changing image layout.
 // [Sync] 2026-11-19: private media and download elements consume Bearer-fetched bytes.
 import { AuthenticatedImage, AuthenticatedLink } from './AuthenticatedResource';
 // [Sync] 2026-11-13: render Chat message components and shared stack geometry in image previews.
@@ -122,13 +123,13 @@ function ToolTerminalCard({ block, truncatedLabel }: { block: ExportToolBlock; t
   const exitCodeNumber = block.exitCode != null ? Number(block.exitCode) : null;
   return (
     <div style={{ overflow: 'hidden', borderRadius: '12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.75rem', color: 'var(--color-code-text)' }}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: '0.55rem' }}>
           <span style={{ flexShrink: 0 }}>‹ {block.terminalLabel ?? 'Terminal'}</span>
           {block.summary ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-code-text)' }}>{block.summary}</span> : null}
         </span>
         {block.statusLabel ? (
-          <span style={{ flexShrink: 0, color: block.status === 'error' ? 'var(--color-state-error)' : block.status === 'completed' ? 'var(--color-state-success)' : 'var(--color-action-link)' }}>
+          <span style={{ flexShrink: 0, color: block.status === 'error' ? 'var(--color-code-error)' : block.status === 'completed' ? 'var(--color-code-success)' : 'var(--color-code-accent)' }}>
             {block.statusLabel}
           </span>
         ) : null}
@@ -136,18 +137,18 @@ function ToolTerminalCard({ block, truncatedLabel }: { block: ExportToolBlock; t
       <div style={{ padding: '0 1rem 0.9rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.8rem', lineHeight: 1.65 }}>
         {block.command ? (
           <p style={{ margin: '0 0 0.45rem' }}>
-            <span style={{ color: 'var(--color-action-link)' }}>$</span> <span style={{ wordBreak: 'break-all' }}>{block.command}</span>
+            <span style={{ color: 'var(--color-code-accent)' }}>$</span> <span style={{ wordBreak: 'break-all' }}>{block.command}</span>
           </p>
         ) : null}
         {block.output ? (
           <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--color-code-text)' }}>{block.output}</pre>
         ) : null}
         {block.outputTruncated ? (
-          <div style={{ marginTop: '0.35rem', fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>{truncatedLabel}</div>
+          <div style={{ marginTop: '0.35rem', fontSize: '0.72rem', color: 'var(--color-code-text)' }}>{truncatedLabel}</div>
         ) : null}
       </div>
       {exitCodeNumber != null ? (
-        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: exitCodeNumber === 0 ? 'var(--color-state-success)' : 'var(--color-state-error)' }}>
+        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '0.55rem 1rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.75rem', color: exitCodeNumber === 0 ? 'var(--color-code-success)' : 'var(--color-code-error)' }}>
           Exit code: {block.exitCode}
         </div>
       ) : null}

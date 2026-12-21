@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# [Sync] 2026-12-20: reuse the same side-chat adapter for a single-slot admission rejection.
+# [Sync] 2026-12-20: select the queued side-chat provider only in a dedicated Simulator copy.
+# [Sync] 2026-12-20: optionally add read-only Work directory responses to the isolated Simulator copy.
 # [Sync] 2026-12-18: give the Simulator copy its own app and extension IDs, without OAuth schemes.
 # [Sync] 2026-12-18: reuse the isolated storage adapter with production Service execution.
 # [Input] The freshly built Simulator app, a new output path and an isolated loopback port.
@@ -17,6 +20,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument("app", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--port", type=int, required=True)
+providers = parser.add_mutually_exclusive_group()
+providers.add_argument("--work-resources", action="store_true",
+                       help="Fail the first connector read, then serve one mounted source in the QA app")
+providers.add_argument("--side-chat", action="store_true",
+                       help="Allow two simultaneous turns in the isolated side-chat fixture")
+providers.add_argument("--side-chat-single", action="store_true",
+                       help="Limit the isolated side-chat fixture to one running turn")
 args = parser.parse_args()
 source = args.app.resolve(strict=True)
 target = args.output.resolve()
@@ -49,12 +59,17 @@ shutil.copy2(here.parents[2] / "backend/tests/ios_chat_recovery_fixture.py",
              target / "app/ios_chat_recovery_fixture.py")
 shutil.copy2(here.parents[2] / "backend/tests/fixtures/continuation_persistence.py",
              target / "app/ios_recovery_storage.py")
+provider = "ios_chat_recovery_fixture"
+if args.work_resources or args.side_chat or args.side_chat_single:
+    provider = "ios_work_resources_fixture" if args.work_resources else "ios_side_chat_fixture"
+    shutil.copy2(here / f"{provider}.py", target / "app" / f"{provider}.py")
+bind_option = ", single=True" if args.side_chat_single else ""
 with (target / "app/mobile_runtime/ios.py").open("a") as composition:
-    composition.write("""
+    composition.write(f"""
 async def _bind_runtime(endpoint):
     try:
-        from ios_chat_recovery_fixture import bind
-        await bind(endpoint)
+        from {provider} import bind
+        await bind(endpoint{bind_option})
     except Exception:
         import traceback
         traceback.print_exc()

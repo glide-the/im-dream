@@ -1,3 +1,7 @@
+// [Sync] 2026-12-20: Resolve ambiguous diary dates before editing and serialize the first save of each new day.
+// [Sync] 2026-12-20: Expose the first resolved diary for this account and engine, ordering later saves after new-day creation.
+// [Sync] 2026-12-18: Limit initialization, timezone writes and selection updates to the originating account and editor.
+// [Sync] 2026-12-18: Keep manual save feedback in App and apply receipts only to the original editor and session.
 // [Input] Auth state, browser timezone, editor engine, session API helpers, and voice preference setters.
 // [Output] Provide editor session lifecycle state, persistence helpers, exact persisted-session activation, and current user_session metadata.
 // [Pos] session-lifecycle hook in frontend/app/_dream/hooks
@@ -11,8 +15,9 @@
 // [Sync] 2026-09-01: include the Session-owned Writing suggestion Thread in
 //                    persistence signatures and saved EditorState snapshots.
 // [Sync] 2026-11-01: an optional native Writing Session binding saves the current engine snapshot and rejects selection changes.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorEngine } from '../engine/EditorEngine';
+import { getBrowserCsrfToken } from '../lib/browserSession';
 import type { EditorState, TextCell } from '../engine/EditorEngine';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { EDIT_SESSION_AUTO_SAVE_DEBOUNCE_MS } from '../constants/sessionSync';
@@ -41,11 +46,6 @@ export function getEditorStatePersistenceSignature(editorState: EditorState): st
   });
 }
 
-type LegacyEditorState = EditorState & {
-  currentEntryId?: string;
-  sessionId?: string;
-};
-
 function collectTextCellContent(editorState: EditorState): Map<string, string> {
   const texts = new Map<string, string>();
   editorState.cells
@@ -60,7 +60,8 @@ type SetVoiceConfigs = React.Dispatch<React.SetStateAction<Record<string, VoiceC
 type SetStateConfig = React.Dispatch<React.SetStateAction<StateConfig>>;
 
 interface UseSessionLifecycleParams {
-  isAuthenticated: boolean;
+  hasPendingInput: (draft: EditorState) => boolean;
+  account: {isAuthenticated: boolean; sessionScope: ReturnType<typeof getBrowserCsrfToken>};
   browserTimezone: string;
   setVoiceConfigs: SetVoiceConfigs;
   setStateConfig: SetStateConfig;
@@ -73,22 +74,27 @@ interface PersistedEditorSession {
 }
 
 export function useSessionLifecycle({
-  isAuthenticated,
+  hasPendingInput,
+  account,
   browserTimezone,
   setVoiceConfigs,
   setStateConfig
 }: UseSessionLifecycleParams) {
+  const {isAuthenticated, sessionScope} = account;
   const engineRef = useRef<EditorEngine | null>(null);
+  const [initialDiary, setInitialDiary] = useState<{account: typeof account; engine: EditorEngine} | null>(null);
+  const diaryReady = initialDiary?.account === account && initialDiary.engine === engineRef.current;
+  const initialCreation = useRef<{engine: EditorEngine; id: string; signature: string; saved: Promise<void>} | null>(null);
   const [state, setState] = useState<EditorState | null>(null);
   const [localTexts, setLocalTexts] = useState<Map<string, string>>(new Map());
   const [selectedState, setSelectedState] = useState<string | null>(null);
-  const [selectedStateLoading, setSelectedStateLoading] = useState(true);
+  const [preferencesLoading, setSelectedStateLoading] = useState(true);
+  const selectedStateLoading = !diaryReady || preferencesLoading;
   const [userTimezone, setUserTimezone] = useState(browserTimezone);
   const [currentSessionLabels, setCurrentSessionLabels] = useState<SessionLabels>([]);
 
   const ensuredSessionForDayRef = useRef<string | null>(null);
   const userTimezoneRef = useRef(userTimezone);
-  const timezoneSyncRef = useRef<string | null>(null);
   const latestStateRef = useRef<EditorState | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAutoSaveSignatureRef = useRef<string | null>(null);
@@ -108,8 +114,7 @@ export function useSessionLifecycle({
     pendingAutoSaveSignatureRef.current = null;
   }, []);
 
-  const markSessionPersisted = useCallback((editorState: EditorState) => {
-    const signature = getEditorStatePersistenceSignature(editorState);
+  const markSessionPersisted = useCallback((editorState: EditorState, signature = getEditorStatePersistenceSignature(editorState)) => {
     lastPersistedSessionSignatureRef.current = signature;
     if (pendingAutoSaveSignatureRef.current === signature) {
       pendingAutoSaveSignatureRef.current = null;
@@ -135,25 +140,25 @@ export function useSessionLifecycle({
   }, []);
 
   const saveSessionToDatabase = useCallback(async (editorState: EditorState, firstLine?: string) => {
+    const snapshotId = editorState.id;
+    const idToSave = snapshotId || createSessionId();
     const line = firstLine ?? getFirstLineFromState(editorState);
+    const engine = engineRef.current;
+    const scope = getBrowserCsrfToken();
+    const creation = initialCreation.current;
+    if (creation && creation.engine === engine && creation.id === idToSave) await creation.saved;
     const { saveSession } = await import('../api/voiceApi');
-    const idToSave = editorState.id || createSessionId();
-    await saveSession(idToSave, editorState, line);
-    markSessionPersisted(
-      editorState.id === idToSave ? editorState : { ...editorState, id: idToSave }
-    );
-
-    if (engineRef.current) {
-      const liveId = engineRef.current.getState().id;
-      const snapshotId = editorState.id;
-      const isSafeToUpdate = liveId === idToSave || liveId === snapshotId;
-
-      if (isSafeToUpdate) {
-        engineRef.current.setCurrentEntryId(idToSave);
-      } else {
-        console.warn(`🛡️ Race Condition Caught: Save finished for ${idToSave}, but editor is on ${liveId}. Skipping ID reset.`);
-      }
-    }
+    if (scope !== getBrowserCsrfToken() || engine !== engineRef.current) throw Error('Writing session changed');
+    // Cells can be mutated by the engine while the network request is in flight.
+    const submitted = snapshotId ? editorState : { ...editorState, id: idToSave };
+    const signature = getEditorStatePersistenceSignature(submitted);
+    await saveSession(idToSave, submitted, line);
+    if (scope !== getBrowserCsrfToken() || engine !== engineRef.current) throw Error('Writing session changed');
+    const live = engine?.getState();
+    if (live && live.id !== snapshotId && live.id !== idToSave) return idToSave;
+    if (live?.id === idToSave && getEditorStatePersistenceSignature(live) !== signature) return idToSave;
+    markSessionPersisted(submitted, signature);
+    if (live?.id !== idToSave) engine?.setCurrentEntryId(idToSave);
     return idToSave;
   }, [getFirstLineFromState, markSessionPersisted]);
 
@@ -166,6 +171,23 @@ export function useSessionLifecycle({
       console.error('Failed to persist session immediately:', error);
     }
   }, [getFirstLineFromState, isAuthenticated, saveSessionToDatabase]);
+
+  const persistNewDay = useCallback(async (engine: EditorEngine, blank: EditorState) => {
+    const signature = getEditorStatePersistenceSignature(blank);
+    const saved = persistSessionImmediately(blank);
+    const creation = {engine, id: blank.id, signature, saved};
+    initialCreation.current = creation;
+    try {
+      await saved;
+    } finally {
+      if (initialCreation.current === creation) initialCreation.current = null;
+    }
+  }, [persistSessionImmediately]);
+
+  const isPendingBlank = useCallback((engine: EditorEngine, id: string, signature: string) => {
+    const creation = initialCreation.current;
+    return creation?.engine === engine && creation.id === id && creation.signature === signature;
+  }, []);
 
   const ensureSessionPersistedForAgent = useCallback(async (expectedSessionId?: string) => {
     if (!isAuthenticated) {
@@ -245,29 +267,26 @@ export function useSessionLifecycle({
     if (!isAuthenticated) {
       localStorage.setItem(STORAGE_KEYS.EDITOR_STATE, JSON.stringify(blankState));
     } else if (persistImmediately) {
-      await persistSessionImmediately(blankState);
+      await persistNewDay(engineRef.current, blankState);
     }
-  }, [buildBlankState, isAuthenticated, persistSessionImmediately]);
+    return blankState.id;
+  }, [buildBlankState, isAuthenticated, persistNewDay]);
 
-  const handleNewSession = useCallback(async (currentState?: EditorState | null) => {
-    const workingState = currentState ?? state;
-    if (!workingState || !engineRef.current) return;
-
-    if (isAuthenticated) {
-      const hasContent = workingState.cells.some(c => c.type === 'text' && (c as TextCell).content.trim());
-
-      if (hasContent) {
-        try {
-          const firstLine = getFirstLineFromState(workingState);
-          await saveSessionToDatabase(workingState, firstLine);
-        } catch (error) {
-          console.error('❌ Failed to save current session:', error);
-        }
-      }
+  const handleNewSession = useCallback(async (canSwitch: () => boolean) => {
+    const engine = engineRef.current;
+    if (!engine || !canSwitch()) return;
+    const current = engine.getState();
+    const hasContent = current.cells.some(c => c.type === 'widget' || (c.type === 'text' && c.content.trim()));
+    if (isAuthenticated && hasContent) {
+      const id = current.id;
+      const signature = getEditorStatePersistenceSignature(current);
+      await saveSessionToDatabase(current);
+      if (!canSwitch() || engineRef.current !== engine || engine.getState().id !== id) return;
+      if (getEditorStatePersistenceSignature(engine.getState()) !== signature) return 'changed';
     }
 
     const emptyState = buildBlankState({ preserveSelectedState: false });
-    engineRef.current.loadState(emptyState);
+    engine.loadState(emptyState);
     setState(emptyState);
     setLocalTexts(new Map());
     setCurrentSessionLabels([]);
@@ -276,7 +295,7 @@ export function useSessionLifecycle({
       localStorage.removeItem(STORAGE_KEYS.EDITOR_STATE);
       localStorage.removeItem(STORAGE_KEYS.SELECTED_STATE);
     }
-  }, [buildBlankState, getFirstLineFromState, isAuthenticated, saveSessionToDatabase, state]);
+  }, [buildBlankState, isAuthenticated, saveSessionToDatabase]);
 
   const confirmStartFresh = useCallback(async () => {
     if (!engineRef.current) return;
@@ -301,64 +320,13 @@ export function useSessionLifecycle({
     }
   }, [buildBlankState, isAuthenticated, markSessionPersisted]);
 
+  // Keep manual saves on the same guarded ID update as auto-save and linked Chat.
   const handleSaveToday = useCallback(async () => {
-    if (!engineRef.current) return;
-    if (!isAuthenticated) {
-      const toast = document.createElement('div');
-      toast.textContent = 'Please sign in to save';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-error);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 2000);
-      return;
-    }
-    const currentState = ensureStateForPersistence();
-    if (!currentState) return;
-
-    try {
-      const firstLine = getFirstLineFromState(currentState);
-      const savedSessionId = await saveSessionToDatabase(currentState, firstLine);
-      engineRef.current.setCurrentEntryId(savedSessionId);
-      const toast = document.createElement('div');
-      toast.textContent = 'Saved';
-      toast.style.cssText = `
-        position: fixed;
-        top: 70px;
-        right: 20px;
-        background: var(--color-state-success);
-        color: white;
-        padding: 12px 20px;
-        borderRadius: 6px;
-        fontSize: 14px;
-        fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-        zIndex: 10000;
-        boxShadow: 0 4px 12px var(--color-shadow-medium);
-      `;
-      document.body.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.3s';
-        setTimeout(() => document.body.removeChild(toast), 300);
-      }, 1200);
-    } catch (error) {
-      console.error('Failed to save session:', error);
-    }
-  }, [ensureStateForPersistence, getFirstLineFromState, isAuthenticated, saveSessionToDatabase]);
+    if (!engineRef.current || !isAuthenticated) return;
+    const current = ensureStateForPersistence();
+    if (!current || engineRef.current.getState().id !== current.id) return;
+    return saveSessionToDatabase(current);
+  }, [ensureStateForPersistence, isAuthenticated, saveSessionToDatabase]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -366,35 +334,42 @@ export function useSessionLifecycle({
       return;
     }
 
-    if (timezoneSyncRef.current === browserTimezone) {
-      return;
-    }
-
+    let active = true;
+    const current = () => active && sessionScope === getBrowserCsrfToken();
     const syncTimezone = async () => {
       try {
         const timezone = browserTimezone || 'UTC';
         const { getPreferences, savePreferences } = await import('../api/voiceApi');
+        if (!current()) return;
         const prefs = await getPreferences();
+        if (!current()) return;
         if ((prefs?.timezone || 'UTC') !== timezone) {
           await savePreferences({ timezone });
-          setUserTimezone(timezone);
+          if (current()) setUserTimezone(timezone);
         } else {
           setUserTimezone(prefs?.timezone || timezone);
         }
       } catch (error) {
-        console.error('Failed to sync timezone preference:', error);
-      } finally {
-        timezoneSyncRef.current = browserTimezone;
+        if (current()) console.error('Failed to sync timezone preference:', error);
       }
     };
 
-    syncTimezone();
-  }, [browserTimezone, isAuthenticated]);
+    void syncTimezone();
+    return () => {active = false;};
+  }, [browserTimezone, isAuthenticated, sessionScope]);
 
   useEffect(() => {
     const sessionId = createSessionId();
     const engine = new EditorEngine(sessionId);
     engineRef.current = engine;
+    setInitialDiary(null);
+    initialCreation.current = null;
+    clearAutoSaveTimer();
+    lastPersistedSessionSignatureRef.current = null;
+    ensuredSessionForDayRef.current = null;
+    setSelectedState(null);
+    setCurrentSessionLabels([]);
+    setLocalTexts(new Map());
 
     const initialState = engine.getState();
     if (!initialState.createdAt) {
@@ -402,23 +377,33 @@ export function useSessionLifecycle({
       setState(initialState);
     }
     engine.subscribe((newState) => {
+      if (engineRef.current !== engine) return;
       setState({ ...newState });
       if (!isAuthenticated) {
         localStorage.setItem(STORAGE_KEYS.EDITOR_STATE, JSON.stringify(newState));
       }
     });
     const unsubscribeBlankReset = engine.onBlankReset(async () => {
-      if (!isAuthenticated) return;
+      if (!isAuthenticated || engineRef.current !== engine || sessionScope !== getBrowserCsrfToken()) return;
       const blankState = engine.getState();
       await persistSessionImmediately(blankState);
     });
 
     return () => {
       unsubscribeBlankReset();
+      if (engineRef.current === engine) engineRef.current = null;
     };
-  }, [isAuthenticated, markSessionPersisted, persistSessionImmediately]);
+  }, [account, isAuthenticated, sessionScope, clearAutoSaveTimer, persistSessionImmediately]);
 
   useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    let active = true;
+    const current = () => active && engineRef.current === engine && (!isAuthenticated || sessionScope === getBrowserCsrfToken());
+    const diary = {account, engine};
+    const original = getEditorStatePersistenceSignature(engine.getState());
+    const untouched = () => current() && !hasPendingInput(engine.getState())
+      && original === getEditorStatePersistenceSignature(engine.getState());
     const loadInitialState = async () => {
       setSelectedStateLoading(true);
       try {
@@ -426,9 +411,11 @@ export function useSessionLifecycle({
           try {
             const { listSessions, getSession, getPreferences } = await import('../api/voiceApi');
 
+            if (!current()) return;
             const sessions = await listSessions(userTimezoneRef.current);
+            if (!current()) return;
 
-            let sessionToLoad: LegacyEditorState | null = null;
+            let sessionToLoad: EditorState | null = null;
             let loadedSessionId: string | undefined = undefined;
             let loadedSessionLabels: SessionLabels = [];
             let startedFreshForToday = false;
@@ -437,6 +424,8 @@ export function useSessionLifecycle({
 
             if (currentSession) {
               const fullSession = await getSession(currentSessionId);
+              if (!current()) return;
+              if (fullSession.id !== currentSessionId) throw Error('Unexpected writing session');
               sessionToLoad = fullSession.editor_state;
               loadedSessionId = currentSessionId;
               loadedSessionLabels = fullSession.labels;
@@ -451,12 +440,14 @@ export function useSessionLifecycle({
 
               if (sessionDate === today) {
                 const fullSession = await getSession(mostRecent.id);
+                if (!current()) return;
+                if (fullSession.id !== mostRecent.id) throw Error('Unexpected writing session');
                 sessionToLoad = fullSession.editor_state;
                 loadedSessionId = mostRecent.id;
                 loadedSessionLabels = fullSession.labels;
               } else {
                 console.log(`📅 New day detected. Last session was from ${sessionDate}, today is ${today}. Starting fresh.`);
-                if (engineRef.current) {
+                if (untouched()) {
                   // @@@ New Day Reset - force blank state so the chooser saves to today
                   const blankState: EditorState = {
                     cells: [{ id: Math.random().toString(36).slice(2), type: 'text', content: '' }],
@@ -470,40 +461,46 @@ export function useSessionLifecycle({
                     createdAt: new Date().toISOString()
                   };
 
-                  engineRef.current.loadState(blankState);
+                  engine.loadState(blankState);
                   setState(blankState);
                   setLocalTexts(new Map());
                   setCurrentSessionLabels([]);
                   ensuredSessionForDayRef.current = today;
                   startedFreshForToday = true;
-                  // @@@ New Day Guard - hand the fresh state to the loader so nothing older overwrites it below
-                  sessionToLoad = blankState;
-                  loadedSessionId = blankState.id;
-
-                  await persistSessionImmediately(blankState);
-                } else {
-                  console.error('Engine not ready when starting fresh for new day');
+                  // Accept edits now. A later save of this draft must not race its initial empty write.
+                  setInitialDiary(diary);
+                  await persistNewDay(engine, blankState);
+                  if (!current()) return;
                 }
               }
             }
 
-            if (sessionToLoad && loadedSessionId) {
+            if (sessionToLoad && loadedSessionId && untouched()) {
               const normalizedState: EditorState = {
                 ...sessionToLoad,
-                id: sessionToLoad.id || sessionToLoad.currentEntryId || sessionToLoad.sessionId || loadedSessionId
+                // The authenticated record owns the ID even when an older snapshot embeds a different one.
+                id: loadedSessionId
               };
               engineRef.current?.loadState(normalizedState);
               markSessionPersisted(normalizedState);
               setState(engineRef.current?.getState() || normalizedState);
               setCurrentSessionLabels(loadedSessionLabels);
               setLocalTexts(collectTextCellContent(sessionToLoad));
-            } else if (!startedFreshForToday) {
+            } else if (!startedFreshForToday && untouched()) {
               setState(engineRef.current?.getState() || null);
               setCurrentSessionLabels([]);
             }
 
+            // An older diary can be the most recently updated entry. Today's mood determines
+            // whether that diary remains open, so don't publish a tentative editing target.
+            const createdAt = engine.getState().createdAt;
+            const zone = userTimezoneRef.current || browserTimezone;
+            if (createdAt && getLocalDayKey(createdAt, zone) === getTodayKeyInTimezone(zone)) {
+              setInitialDiary(diary);
+            }
             try {
               const prefs = await getPreferences();
+              if (!current()) return;
               if (prefs.voice_configs) {
                 setVoiceConfigs(prefs.voice_configs);
               }
@@ -534,6 +531,7 @@ export function useSessionLifecycle({
               console.log('No preferences found, using defaults');
             }
           } catch (error) {
+            if (!current()) return;
             console.error('Failed to load from database:', error);
             setState(engineRef.current?.getState() || null);
           }
@@ -572,17 +570,21 @@ export function useSessionLifecycle({
       } catch (error) {
         console.error('Failed to initialize session lifecycle:', error);
       } finally {
-        setSelectedStateLoading(false);
+        if (current()) {
+          setInitialDiary(diary);
+          setSelectedStateLoading(false);
+        }
       }
     };
 
-    loadInitialState();
-  }, [browserTimezone, isAuthenticated, markSessionPersisted, persistSessionImmediately, setStateConfig, setVoiceConfigs]);
+    void loadInitialState();
+    return () => {active = false;};
+  }, [account, browserTimezone, hasPendingInput, isAuthenticated, sessionScope, markSessionPersisted, persistNewDay, setStateConfig, setVoiceConfigs]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAuthenticated) return;
     if (!engineRef.current) return;
-    if (selectedState !== null) return;
+    if (selectedStateLoading || selectedState !== null) return;
     const todayKey = getTodayKeyInTimezone(userTimezone);
     if (!todayKey) return;
 
@@ -593,10 +595,12 @@ export function useSessionLifecycle({
 
     if (currentKey === todayKey) return;
     if (ensuredSessionForDayRef.current === todayKey) return;
+    if (hasPendingInput(currentState) || (lastPersistedSessionSignatureRef.current !== null
+      && getEditorStatePersistenceSignature(currentState) !== lastPersistedSessionSignatureRef.current)) return;
 
     ensuredSessionForDayRef.current = todayKey;
-    startDetachedBlankSession(true);
-  }, [isAuthenticated, selectedState, startDetachedBlankSession, userTimezone]);
+    void startDetachedBlankSession(true);
+  }, [hasPendingInput, isAuthenticated, selectedState, selectedStateLoading, startDetachedBlankSession, userTimezone]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -604,7 +608,12 @@ export function useSessionLifecycle({
       return;
     }
 
-    if (engineRef.current?.consumeLastLoadSource() === 'remote') {
+    if (!engineRef.current || state?.id !== engineRef.current.getState().id
+      || (selectedStateLoading && !state?.cells.some(cell => cell.type === 'widget' || (cell.type === 'text' && cell.content.trim())))) {
+      clearAutoSaveTimer();
+      return;
+    }
+    if (engineRef.current.consumeLastLoadSource() === 'remote') {
       const remoteState = state ?? engineRef.current?.getState();
       if (remoteState) {
         markSessionPersisted(remoteState);
@@ -677,7 +686,7 @@ export function useSessionLifecycle({
       }
     }, EDIT_SESSION_AUTO_SAVE_DEBOUNCE_MS);
     autoSaveTimerRef.current = autoSaveTimer;
-  }, [clearAutoSaveTimer, getFirstLineFromState, isAuthenticated, markSessionPersisted, saveSessionToDatabase, state]);
+  }, [clearAutoSaveTimer, getFirstLineFromState, isAuthenticated, markSessionPersisted, saveSessionToDatabase, selectedStateLoading, state]);
 
   useEffect(() => {
     return () => clearAutoSaveTimer();
@@ -689,6 +698,8 @@ export function useSessionLifecycle({
 
   return {
     engineRef,
+    diaryReady,
+    isPendingBlank,
     state,
     setState,
     localTexts,

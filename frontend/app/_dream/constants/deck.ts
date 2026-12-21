@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Keep Deck artwork independent from link and warning text.
 // [Sync] 2026-10-29: own original Deck color metadata for Web/native editor options; values and labels remain unchanged.
 // [Input] Deck management interaction contract.
 // [Output] Central UI policy values for Deck launch limits, list pagination, and original create defaults.
@@ -15,9 +16,9 @@ export const DEFAULT_DECK_CREATE_VISUAL = Object.freeze({
 });
 
 export const DECK_COLORS = {
-  'blue': { hex: 'var(--color-action-link)', label: 'Blue' },
+  'blue': { hex: 'var(--color-voice-blue)', label: 'Blue' },
   'purple': { hex: 'var(--color-voice-purple)', label: 'Purple' },
   'pink': { hex: 'var(--color-voice-pink)', label: 'Pink' },
   'green': { hex: 'var(--color-voice-green)', label: 'Green' },
-  'yellow': { hex: 'var(--color-state-warning)', label: 'Yellow' }
+  'yellow': { hex: 'var(--color-accent-ochre)', label: 'Yellow' }
 };

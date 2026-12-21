@@ -1,10 +1,12 @@
+// [Sync] 2026-12-19: Observe duplicate prevention inside the submitting document before navigation commits.
+// [Sync] 2026-12-18: Exercise production account layout, contrast and form keyboard access.
 // [Input] Original AuthProvider/AuthEntry and isolated public session/options DTOs.
 // [Sync] 2026-11-24: verify pressed and pending buttons, single submission and retained-form recovery in the iOS sheet.
 // [Output] Wide/narrow recovery, current-session restoration and original top-level form POST receipts.
 // [Pos] Provider-free browser regression; no real credentials, accounts, database or model requests.
 // [Sync] 2026-10-25: retry reloads the original page; credential errors retain the normal form interaction.
 // [Sync] 2026-11-02: qualify original login/register switching and host error delivery without creating accounts.
-import { expect, test, type ElementHandle, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createServer as createNetServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -25,7 +27,10 @@ const entry = `
   import { AuthProvider, useAuth } from '/app/_dream/contexts/AuthContext.tsx';
   import LoginForm from '/app/_dream/components/Auth/LoginForm.tsx';
   import RegisterForm from '/app/_dream/components/Auth/RegisterForm.tsx';
-  import '/app/_dream/styles/tokens.css';
+  import '/app/_dream/index.css';
+  import '/app/_dream/App.css';
+  import {initTheme} from '/app/_dream/utils/theme.ts';
+  initTheme();
   function Surface() {
     const auth = useAuth();
     const [mode,setMode]=useState('login');
@@ -53,8 +58,7 @@ test.beforeAll(async () => {
         if (request.url?.split('?')[0] !== '/auth-entry-recovery') return next();
         response.setHeader('Content-Type', 'text/html');
         response.end(await vite.transformIndexHtml('/auth-entry-recovery', `<html><head><link rel="icon" href="data:,"></head><body>
-          <style>*{box-sizing:border-box}body{margin:0}#root{min-height:100vh;padding:24px;display:flex;align-items:center;justify-content:center}</style>
-          <div id="root"></div><script type="module" src="/auth-entry-recovery.js"></script></body></html>`));
+          <div id="root" class="app-account-entry"></div><script type="module" src="/auth-entry-recovery.js"></script></body></html>`));
       }); },
       resolveId(id) { return id === '/auth-entry-recovery.js' ? '\0auth-entry-recovery.js' : null; },
       load(id) { return id === '\0auth-entry-recovery.js' ? entry : null; },
@@ -222,24 +226,37 @@ test.describe('iOS login sheet feedback', () => {
       });
       try {
         const box = (await submit.boundingBox())!;
-        // Keep a reference to the visible document while its top-level POST is waiting for a response.
-        const element = await submit.elementHandle() as ElementHandle<HTMLButtonElement>;
+        // Observe the original document from its submit event. A new evaluate call
+        // can wait for the same navigation whose response this fixture is holding.
+        let feedback: unknown;
+        await page.exposeFunction('recordPendingFeedback', (sample: unknown) => { feedback = sample; });
+        await submit.evaluate(node => {
+          const button = node as HTMLButtonElement;
+          const form = button.form!;
+          form.addEventListener('submit', () => {
+            requestAnimationFrame(() => {
+              const { x, y, width, height } = button.getBoundingClientRect();
+              let duplicatePrevented = false;
+              document.addEventListener('submit', event => {
+                duplicatePrevented = event.target === form && event.defaultPrevented;
+              }, { once: true });
+              form.requestSubmit();
+              void (window as unknown as Window & {recordPendingFeedback: (value: unknown) => Promise<void>}).recordPendingFeedback({
+                label: button.textContent,
+                announcement: document.querySelector('[role="status"]')?.textContent,
+                allDisabled: Array.from(document.querySelectorAll('button')).every(control => control.disabled),
+                box: { x, y, width, height },
+                duplicatePrevented,
+              });
+            });
+          }, { once: true });
+        });
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
         await expect(submit).toHaveCSS('opacity', '0.72');
         await page.mouse.up();
         const label = mode === 'login' ? 'Signing in…' : 'Creating account…';
-        const feedback = await element.evaluate(button => {
-          const { x, y, width, height } = button.getBoundingClientRect();
-          return {
-            label: button.textContent,
-            announcement: document.querySelector('[role="status"]')?.textContent,
-            allDisabled: Array.from(document.querySelectorAll('button')).every(control => control.disabled),
-            box: { x, y, width, height },
-          };
-        });
-        expect(feedback).toEqual({ label, announcement: label, allDisabled: true, box });
-        await element.evaluate(button => button.form!.requestSubmit());
+        await expect.poll(() => feedback).toEqual({ label, announcement: label, allDisabled: true, box, duplicatePrevented: true });
         await expect.poll(() => posts.length).toBe(1);
       } finally { release(); }
       await expect(page.getByRole('alert')).toBeVisible();
@@ -292,3 +309,73 @@ test('login diagnostics include the HTTP failure message even when WebKit stack 
   await expect(page.getByRole('alert')).toContainText('Login is temporarily unavailable.');
   await expect.poll(()=>page.evaluate(()=>(window as any).__accountErrors.some((value:any)=>value.authError?.source==='login'&&value.authError.error.includes('AUTH_OPTIONS_UNAVAILABLE (HTTP 503)')))).toBe(true);
 });
+
+for (const mode of ['light','dark','system'] as const) {
+  test('short account form retains keyboard reach and actual text contrast in '+mode, async ({page}, info) => {
+    await page.setViewportSize({width:320,height:360});
+    await page.emulateMedia({colorScheme:mode === 'dark' ? 'light' : 'dark'});
+    await page.addInitScript(value => localStorage.setItem('ink-theme', value), mode);
+    await page.route('**/auth/session', route => route.fulfill({status:401, json:{}}));
+    await page.route('**/auth/options', route => route.fulfill({json:actions}));
+    await page.goto(base+'?auth_error=credentials');
+    await expect(page.locator('html')).toHaveCSS('color-scheme',mode === 'light' ? 'light' : 'dark');
+    const card = page.locator('.account-entry-card');
+    const action = card.getByRole('button',{name:'Login',exact:true});
+    await expect(action).toBeEnabled();
+    await expect(card.getByRole('alert')).toBeVisible();
+    const measures = await card.evaluate(element => {
+      // Composite each solid foreground through its translucent ancestor surfaces.
+      // This sheet is opaque, so the banner outside it never enters these samples.
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      function rgb(css:string) {
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle=css;
+        ctx.fillRect(0,0,1,1);
+        return Array.from(ctx.getImageData(0,0,1,1).data);
+      }
+      function over(fg:number[],bg:number[]) {
+        return fg.slice(0,3).map((v,i) => (v*fg[3]+bg[i]*(255-fg[3]))/255);
+      }
+      function luminance(values:number[]) {
+        return values.reduce((sum,v,i) => {
+          const c = v/255;
+          return sum + [0.2126,0.7152,0.0722][i]*(c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+        },0);
+      }
+      const paper = rgb(getComputedStyle(element).backgroundColor);
+      if(paper[3]!==255) throw Error('Account paper needs a backdrop sample');
+      return ['h2','label','span','[role="alert"]','button[type="button"]','form button[type="submit"]'].flatMap(selector =>
+        Array.from(element.querySelectorAll<HTMLElement>(selector)).filter(el => el.textContent?.trim()).map(el => {
+          const layers:CSSStyleDeclaration[] = [];
+          for(let node:HTMLElement|null=el;node && node!==element;node=node.parentElement) layers.unshift(getComputedStyle(node));
+          const background=layers.reduce((bg,s) => over(rgb(s.backgroundColor),bg), paper.slice(0,3));
+          const fg=rgb(getComputedStyle(el).color);
+          fg[3]*=layers.reduce((opacity,s) => opacity*Number(s.opacity),1);
+          const a=luminance(over(fg,background)), b=luminance(background);
+          return {selector,foreground:fg,background,ratio:(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)};
+        }));
+    });
+    await info.attach('account-contrast-'+mode,{body:JSON.stringify(measures),contentType:'application/json'});
+    expect(measures.length).toBeGreaterThanOrEqual(7);
+    for(const result of measures) expect(result.ratio,JSON.stringify(result)).toBeGreaterThanOrEqual(4.5);
+    const register = card.getByRole('button',{name:'Register',exact:true});
+    await action.focus();
+    await page.keyboard.press('Tab');
+    await expect(register).toBeFocused();
+    await expect(register).toBeInViewport();
+    await expect(register).toHaveCSS('outline-style','solid');
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('heading',{name:'Create Account'})).toBeVisible();
+    const shell = page.locator('.app-account-entry');
+    expect(await shell.evaluate(el => el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight)).toBe(true);
+    await card.getByLabel('Email').fill('layout@example.test');
+    await page.setViewportSize({width:320,height:260});
+    await card.getByLabel('Password',{exact:false}).focus();
+    await page.keyboard.press('Tab');
+    const submit = card.getByRole('button',{name:'Register',exact:true});
+    await expect(submit).toBeFocused();
+    await expect(submit).toBeInViewport();
+    await expect(card.getByLabel('Email')).toHaveValue('layout@example.test');
+    await info.attach('short-account-'+mode,{body:await page.screenshot(),contentType:'image/png'});
+  });
+}

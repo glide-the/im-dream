@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Use semantic state colors, the existing soft shadow and visible keyboard focus in Workflow settings.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Input] Deck workflow query/mutation hooks and server-owned installation contracts.
 // [Output] Workflow purpose, Dream Story Workflow scope, catalog, lifecycle controls, and detail drawer.
@@ -56,21 +57,23 @@ function styles(): string {
     .plugin-admin-detail__tabs button.is-active { background: var(--color-bg-hover); color: var(--color-text-primary); box-shadow: inset 0 0 0 1px var(--color-border-paper); }
     .plugin-admin-list { display: grid; gap: 12px; }
     .plugin-admin-list-item { padding: 18px; border: 1px solid var(--color-border-paper); border-radius: 10px; background: var(--color-bg-surface); cursor: pointer; transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
-    .plugin-admin-list-item:hover, .plugin-admin-list-item:focus-visible, .plugin-admin-list-item--selected { outline: none; border-color: var(--color-text-muted); box-shadow: 0 8px 24px var(--color-shadow-light); transform: translateY(-1px); }
+    .plugin-admin-list-item:hover, .plugin-admin-list-item--selected { border-color: var(--color-text-muted); box-shadow: 0 8px 24px var(--color-shadow-soft); }
+    .plugin-admin-list-item:focus-visible, .plugin-admin :is(button, input, select):focus-visible,
+    .plugin-admin-detail :is(button, input, select):focus-visible, .plugin-admin-install :is(button, input, select):focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
     .plugin-admin-list-item__identity { min-width: 0; }
     .plugin-admin-list-item__title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .plugin-admin-list-item h3 { margin: 0; font-size: 16px; }
     .plugin-admin-list-item code, .plugin-admin-detail code { color: var(--color-text-muted); font-size: 11px; overflow-wrap: anywhere; }
     .plugin-admin-version, .plugin-admin-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; background: var(--color-bg-hover); color: var(--color-text-secondary); font-size: 11px; font-weight: 700; }
     .plugin-admin-status { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 5px 9px; font-size: 11px; font-weight: 700; white-space: nowrap; background: var(--color-bg-hover); color: var(--color-text-secondary); }
-    .plugin-admin-status--success, .plugin-admin-pill--success { background: color-mix(in srgb, #2e9d62 14%, var(--color-bg-surface)); color: #24784c; }
-    .plugin-admin-status--pending, .plugin-admin-pill--pending { background: color-mix(in srgb, #c28b24 16%, var(--color-bg-surface)); color: #8b641b; }
-    .plugin-admin-status--warning, .plugin-admin-pill--danger { background: color-mix(in srgb, #c44848 14%, var(--color-bg-surface)); color: #a03737; }
+    .plugin-admin-status--success, .plugin-admin-pill--success { background: color-mix(in srgb, var(--color-state-success) 14%, var(--color-bg-surface)); color: var(--color-state-success); }
+    .plugin-admin-status--pending, .plugin-admin-pill--pending { background: color-mix(in srgb, var(--color-state-warning) 16%, var(--color-bg-surface)); color: var(--color-state-warning); }
+    .plugin-admin-status--warning, .plugin-admin-pill--danger { background: color-mix(in srgb, var(--color-state-error) 14%, var(--color-bg-surface)); color: var(--color-state-error); }
     .plugin-admin-status--disabled { opacity: .72; }
     .plugin-admin-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; margin-top: 16px; font-size: 12px; color: var(--color-text-secondary); }
     .plugin-admin-facts span { min-width: 0; overflow-wrap: anywhere; }
     .plugin-admin-facts strong { display: block; margin-bottom: 3px; color: var(--color-text-muted); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
-    .plugin-admin-list-item__error { display: flex; gap: 8px; margin-top: 14px; padding: 9px 11px; border-radius: 7px; background: color-mix(in srgb, #c44848 10%, var(--color-bg-surface)); color: var(--color-text-secondary); font-size: 12px; }
+    .plugin-admin-list-item__error { display: flex; gap: 8px; margin-top: 14px; padding: 9px 11px; border-radius: 7px; background: color-mix(in srgb, var(--color-state-error) 10%, var(--color-bg-surface)); color: var(--color-text-secondary); font-size: 12px; }
     .plugin-admin-list-item__footer { align-items: center; margin-top: 16px; padding-top: 13px; border-top: 1px dashed var(--color-border-paper); }
     .plugin-admin-actions { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
     .plugin-admin-button { border: 1px solid var(--color-border-paper); border-radius: 7px; background: var(--color-bg-surface); color: var(--color-text-primary); padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -78,30 +81,30 @@ function styles(): string {
     .plugin-admin-button:disabled { cursor: not-allowed; opacity: .48; }
     .plugin-admin-button--primary { background: var(--color-text-primary); color: var(--color-text-on-action); border-color: var(--color-text-primary); }
     .plugin-admin-button--primary:hover:not(:disabled) { background: var(--color-text-secondary); }
-    .plugin-admin-button--danger { color: #a03737; }
+    .plugin-admin-button--danger { color: var(--color-state-error); }
     .plugin-admin-link-button { border: 0; background: transparent; color: var(--color-text-secondary); padding: 2px 0; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
     .plugin-admin-readonly, .plugin-admin-muted { color: var(--color-text-muted); font-size: 12px; }
     .plugin-admin-empty { padding: 32px 18px; border: 1px dashed var(--color-border-paper); border-radius: 10px; text-align: center; color: var(--color-text-secondary); }
     .plugin-admin-empty p { margin: 8px auto 14px; max-width: 520px; font-size: 13px; }
-    .plugin-admin-inline-warning { margin-bottom: 12px; padding: 9px 11px; border-radius: 7px; background: color-mix(in srgb, #c28b24 12%, var(--color-bg-surface)); color: var(--color-text-secondary); font-size: 12px; }
+    .plugin-admin-inline-warning { margin-bottom: 12px; padding: 9px 11px; border-radius: 7px; background: color-mix(in srgb, var(--color-state-warning) 12%, var(--color-bg-surface)); color: var(--color-text-secondary); font-size: 12px; }
     .plugin-admin-inline-warning button { border: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
-    .plugin-admin-inline-warning--error { background: color-mix(in srgb, #c44848 12%, var(--color-bg-surface)); }
+    .plugin-admin-inline-warning--error { background: color-mix(in srgb, var(--color-state-error) 12%, var(--color-bg-surface)); }
     .plugin-admin-operation { margin: 0 0 16px; padding: 14px; border: 1px solid var(--color-border-paper); border-radius: 9px; background: var(--color-bg-surface); }
     .plugin-admin-operation h4, .plugin-admin-section-heading h4, .plugin-admin-section-heading h3 { margin: 0; }
     .plugin-admin-progress { height: 6px; margin: 12px 0 6px; border-radius: 999px; overflow: hidden; background: var(--color-bg-hover); }
     .plugin-admin-progress span { display: block; height: 100%; border-radius: inherit; background: var(--color-text-primary); transition: width .25s ease; }
-    .plugin-admin-error { display: flex; gap: 10px; margin: 12px 0; padding: 12px; border: 1px solid color-mix(in srgb, #c44848 32%, var(--color-border-paper)); border-radius: 8px; background: color-mix(in srgb, #c44848 8%, var(--color-bg-surface)); font-size: 12px; }
-    .plugin-admin-error__icon { display: grid; place-items: center; flex: 0 0 22px; height: 22px; border-radius: 50%; background: #a03737; color: white; font-weight: 800; }
+    .plugin-admin-error { display: flex; gap: 10px; margin: 12px 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--color-state-error) 32%, var(--color-border-paper)); border-radius: 8px; background: color-mix(in srgb, var(--color-state-error) 8%, var(--color-bg-surface)); font-size: 12px; }
+    .plugin-admin-error__icon { display: grid; place-items: center; flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--color-state-error); color: var(--color-text-on-action); font-weight: 800; }
     .plugin-admin-error strong, .plugin-admin-error code { display: block; margin-bottom: 5px; }
     .plugin-admin-inline-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; margin: 8px 0; }
     .plugin-admin-inline-facts dt { color: var(--color-text-muted); }
     .plugin-admin-inline-facts dd { margin: 0; overflow-wrap: anywhere; }
-    .plugin-admin-detail-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; justify-content: flex-end; background: rgba(17, 20, 24, .34); }
-    .plugin-admin-detail { width: min(620px, 94vw); height: 100%; display: flex; flex-direction: column; background: var(--color-bg-app); box-shadow: -18px 0 50px rgba(0,0,0,.18); }
+    .plugin-admin-detail-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; justify-content: flex-end; background: var(--color-bg-overlay); }
+    .plugin-admin-detail { width: min(620px, 94vw); height: 100%; display: flex; flex-direction: column; background: var(--color-bg-app); box-shadow: -18px 0 50px var(--color-shadow-medium); }
     .plugin-admin-detail__header { display: flex; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; border-bottom: 1px solid var(--color-border-paper); }
     .plugin-admin-detail__header h2 { margin-bottom: 4px; font-size: 22px; }
-    .plugin-admin-icon-button { width: 34px; height: 34px; border: 1px solid var(--color-border-paper); border-radius: 50%; background: transparent; color: var(--color-text-primary); font-size: 24px; line-height: 1; cursor: pointer; }
-    .plugin-admin-detail__tabs { display: flex; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--color-border-paper); }
+    .plugin-admin-icon-button { flex: 0 0 44px; width: 44px; height: 44px; border: 1px solid var(--color-border-paper); border-radius: 50%; background: transparent; color: var(--color-text-primary); font-size: 24px; line-height: 1; cursor: pointer; }
+    .plugin-admin-detail__tabs { display: flex; overflow-x: auto; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--color-border-paper); }
     .plugin-admin-detail__body { flex: 1; overflow: auto; padding: 20px 24px 40px; }
     .plugin-admin-detail-section, .plugin-admin-capability-diff { padding: 16px 0; border-bottom: 1px solid var(--color-border-paper); }
     .plugin-admin-detail-section:first-child { padding-top: 0; }
@@ -123,8 +126,8 @@ function styles(): string {
     .plugin-admin-timeline strong, .plugin-admin-timeline p, .plugin-admin-timeline time { display: block; margin: 0 0 3px; font-size: 12px; }
     .plugin-admin-timeline p, .plugin-admin-timeline time { color: var(--color-text-muted); }
     .plugin-admin-table > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 9px 0; border-bottom: 1px dashed var(--color-border-paper); font-size: 11px; }
-    .plugin-admin-install-backdrop { position: fixed; inset: 0; z-index: 1001; display: grid; place-items: center; padding: 20px; background: rgba(17, 20, 24, .42); }
-    .plugin-admin-install { width: min(560px, 100%); max-height: 90vh; overflow: auto; padding: 22px; border-radius: 12px; background: var(--color-bg-app); box-shadow: 0 24px 70px rgba(0,0,0,.24); }
+    .plugin-admin-install-backdrop { position: fixed; inset: 0; z-index: 1001; display: grid; place-items: center; padding: 20px; background: var(--color-bg-overlay); }
+    .plugin-admin-install { width: min(560px, 100%); max-height: 90vh; overflow: auto; padding: 22px; border-radius: 12px; background: var(--color-bg-app); box-shadow: 0 24px 70px var(--color-shadow-medium); }
     .plugin-admin-install h3 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 21px; }
     .plugin-admin-field { display: grid; gap: 6px; margin-top: 14px; font-size: 12px; font-weight: 600; }
     .plugin-admin-field input, .plugin-admin-field select { width: 100%; border: 1px solid var(--color-border-paper); border-radius: 7px; background: var(--color-bg-surface); color: var(--color-text-primary); padding: 9px 10px; font: inherit; font-weight: 400; }

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Share the first saved question and launch-state checks across both conversation lists.
 // [Input] Authenticated browser session and the current Dream business Thread id.
 // [Output] Strict source/created task-session navigation and server-reported task status for Chat.
 // [Pos] Chat API adapter; creation, runtime state and SDK identifiers remain server-owned.
@@ -32,6 +33,21 @@ export interface TaskSessionSourceLink extends TaskSessionLink {
 export interface TaskSessionLinksSnapshot {
   source: TaskSessionSourceLink | null;
   created: TaskSessionLink[];
+}
+
+// A starting receipt alone does not confirm a running turn. Require a complete,
+// persisted first question before offering to reload an otherwise idle task.
+export function firstTaskReplyNotice(
+  threadId: string, source: TaskSessionLinksSnapshot['source'] | undefined,
+  messages: readonly {id: string; role: string}[], historicalIds: ReadonlySet<string> | undefined,
+) {
+  if (!source || source.thread_id !== threadId || source.source_thread_id === threadId
+    || messages.length !== 1 || messages[0].role !== 'user' || !historicalIds?.has(messages[0].id)) return null;
+  switch (source.launch_status) {
+    case 'failed': return 'chat.taskSessionNavigation.firstReplyFailed';
+    case 'pending': return 'chat.taskSessionNavigation.firstReplyPending';
+    case 'starting': return 'chat.taskSessionNavigation.firstReplyUnknown';
+  }
 }
 
 export type TaskSessionStatus = 'pending' | 'failed' | 'running' | 'idle' | 'completed' | 'state_unknown';

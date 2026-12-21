@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: isolate manual-run keys and late day reads, and distinguish device, account and schedule zones.
 // [Sync] 2026-10-07: actor metadata retains true dual day-hit flags for matching upstream timestamps; DTO consistency validation remains unchanged.
 // [Sync] 2026-10-07: public metadata DTOs prove actor A→B→A and logout reject late snapshot submissions; test-only auth projection preserves the real Calendar owner.
 // [Sync] 2026-10-06: update login/connection copy for selected-date Notion snapshot support.
@@ -6,6 +7,7 @@
 // [Pos] Provider-free technical contract; the normal App sign-in gate is covered separately by the Next journey.
 // [Sync] 2026-10-05: cover auth transitions that the App gate does not expose as a mounted Calendar.
 import { expect, test, type Page, type Route } from '@playwright/test';
+import {calendarTaskFixture, calendarTriggerFixture, openMore} from './fixtures/calendarHarness';
 // @ts-expect-error Playwright Node fixture imports are outside the browser tsconfig.
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error Playwright Node fixture imports are outside the browser tsconfig.
@@ -93,6 +95,73 @@ test.beforeEach(async ({ page }) => {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill({ json: route.request().url().includes('/sessions') ? { sessions: [] }
     : route.request().url().includes('/connectors') ? { connectors: [] } : { tasks: [], triggers: [] } }));
 });
+test('a stale day does not read old definitions and manual receipts stay with their account',async ({page}) => {
+  const task = calendarTaskFixture();
+  const dayReads: Route[] = [], runs: Route[] = [], keys: string[] = [];
+  let staleLookups = 0;
+  await page.route('**/api/claude-agent/scheduled-tasks/day?*',route => { dayReads.push(route); });
+  await page.route('**/api/claude-agent/scheduled-tasks/stale-definition',route => {
+    staleLookups++;
+    return route.fulfill({json:{task:null}});
+  });
+  await page.route(`**/api/claude-agent/scheduled-tasks/${task.id}/run`,route => {
+    keys.push(route.request().postDataJSON().manual_request_key);
+    runs.push(route);
+  });
+  await page.goto(`${base}?authenticated=true`);
+  await expect.poll(() => dayReads.length).toBe(1);
+  await auth(page,{authenticated:true,id:'20260930'});
+  await expect.poll(() => dayReads.length).toBe(2);
+  await dayReads[1].fulfill({json:{tasks:[{...task,title:'账户 B'}],triggers:[]}});
+  const card = page.locator('.calendar-popup__task');
+  await expect(card).toContainText('账户 B');
+  await dayReads[0].fulfill({json:{tasks:[],triggers:[{...calendarTriggerFixture(task,'succeeded'),task_id:'stale-definition'}]}});
+  const run = async () => {
+    await openMore(card);
+    await card.getByRole('menuitem',{name:'立即运行',exact:true}).click();
+  };
+  await run();
+  await expect.poll(() => runs.length).toBe(1);
+  expect(staleLookups).toBe(0);
+  await auth(page,{authenticated:true,id:'20260929'});
+  await expect.poll(() => dayReads.length).toBe(3);
+  await dayReads[2].fulfill({json:{tasks:[{...task,title:'账户 A'}],triggers:[]}});
+  await expect(card).toContainText('账户 A');
+  await run();
+  await expect.poll(() => runs.length).toBe(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBeTruthy();
+  expect(keys[0]).not.toBe(keys[1]);
+  await runs[0].fulfill({json:{trigger:calendarTriggerFixture(task,'failed')}});
+  await runs[1].fulfill({json:{trigger:calendarTriggerFixture(task,'succeeded')}});
+  await expect(card).toHaveClass(/calendar-popup__task--succeeded/);
+  await expect(page.locator('.calendar-popup__count-alert')).toHaveCount(0);
+  await expect(card).toContainText('账户 A');
+});
+
+test.describe('Calendar timestamps',() => {
+  test.use({timezoneId:'America/Los_Angeles'});
+  test('diary displays account time and task history displays the schedule zone',async ({page}) => {
+    const task = calendarTaskFixture();
+    task.rule.time_zone = 'Asia/Shanghai';
+    const trigger = calendarTriggerFixture(task,'succeeded');
+    await page.route('**/api/claude-agent/scheduled-tasks/day?*',route => route.fulfill({json:{tasks:[task],triggers:[trigger]}}));
+    await page.route(`**/api/claude-agent/scheduled-tasks/${task.id}/history?*`,route => route.fulfill({json:{triggers:[trigger]}}));
+    await page.route(/\/api\/sessions\?/,route => route.fulfill({json:{sessions:[{
+      id:'note-time',first_line:'测试记录',date_key:'2026-09-28',created_at:trigger.created_at,updated_at:trigger.created_at,
+    }]}}));
+    await page.goto(`${base}?authenticated=true`);
+    const card = page.locator('.calendar-popup__task');
+    await openMore(card);
+    await card.getByRole('menuitem',{name:/历史/}).click();
+    const history = page.getByRole('dialog',{name:/执行历史/});
+    await expect(history.locator('time')).toContainText('17:01');
+    await history.getByRole('button',{name:'关闭面板'}).click();
+    await page.getByRole('tab',{name:'日记',exact:true}).click();
+    await expect(page.getByRole('button',{name:'打开: 测试记录'})).toContainText('09:01');
+  });
+});
+
 test('unauthenticated mount defaults to diary and login retains the selected panel', async ({ page }) => {
   await page.goto(`${base}?authenticated=false`);
   const diary = page.getByRole('tab', { name: '日记', exact: true });

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Observe Calendar dismissal and confirm the open journal before issuing a delayed delete.
+// [Sync] 2026-12-18: protect the open journal on Settings return, delayed reads and diary refresh failures.
 // [Sync] 2026-10-07: freeze each metadata fixture response mode before async date evaluation; recovery journeys await actual complete verification and settled two-row UI before fault injection.
 // [Sync] 2026-10-07: explicit-refresh completion waits for its fourth verification and cleared error; retained old title/idle state cannot stand in for the new request completing.
 // [Sync] 2026-10-07: pause the installed test clock and advance each real 60-second probe cycle without replaying unrelated App animation/SSE timers; original recovery/cooldown assertions remain.
@@ -16,7 +18,7 @@
 // Project, Episode, canonical Artifact, Run-private .dream and after-turn Hook: out of scope.
 // Task/diary consumers and shared Chat navigation: preserved. Calendar presentation/metadata: changes.
 import { expect, test, type JSHandle, type Locator, type Page, type Route } from '@playwright/test';
-import { installFixtures, openCalendar, openMore, readCalendarVisualMetrics, readFloatingPaperSafety, expectFloatingPaperSafety, WEB_BASE } from './fixtures/calendarHarness';
+import { installWebCalendarFixtures as installFixtures, openCalendar, openMore, readCalendarVisualMetrics, readFloatingPaperSafety, expectFloatingPaperSafety, WEB_BASE } from './fixtures/calendarHarness';
 import { RESOURCE_CONNECTORS_CHANGED_EVENT } from '../app/_dream/api/resourceConnectorApi';
 import type { NotionTodayResponse } from '../app/_dream/api/notionTodayApi';
 
@@ -336,6 +338,101 @@ test('editor trap and history retain the existing owner and close menu on tab sw
   await page.keyboard.press('Escape'); await expect(card.getByRole('button', { name: /更多操作/ })).toBeFocused();
 });
 
+test('diary retry retains surviving rows and never restores a deleted row after a refresh failure', async ({page}) => {
+  await setup(page, {diaryCount: 2});
+  let unavailable = true;
+  const { dialog } = await openCalendar(page, {width: 390, height: 844}, {beforeOpen: async () => {
+    await page.route(/\/api\/sessions(?:\?|$)/, async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (unavailable) return route.fulfill({status: 503, json: {detail: 'unavailable'}});
+      // A delayed list can still contain the deleted entry.
+      await route.fulfill({json: {sessions: ['note_existing_qa','other'].map(id => ({
+        id, first_line: id, date_key: '2026-09-28', created_at: '2026-09-28T07:00:00Z', updated_at: '2026-09-28T07:00:00Z'
+      }))}});
+    });
+  }});
+  await dialog.getByRole('tab', {name: '日记', exact: true}).click();
+  const panel = dialog.getByRole('tabpanel');
+  const retry = panel.getByRole('button', {name:'重试', exact:true});
+  await expect(panel.getByRole('alert')).toContainText('日记列表读取失败。');
+  await expect(panel.locator('.calendar-popup__empty')).toHaveCount(0);
+  unavailable = false;
+  await retry.click();
+  await expect(panel.locator('.calendar-popup__diary-open')).toHaveCount(2);
+  unavailable = true;
+  page.once('dialog', confirmation => void confirmation.accept());
+  await panel.getByRole('button', {name:'删除: note_existing_qa'}).click();
+  await expect(retry).toBeVisible();
+  await expect(panel.getByRole('button', {name:'打开: note_existing_qa'})).toHaveCount(0);
+  await expect(panel.getByRole('button', {name:'打开: other'})).toBeVisible();
+  unavailable = false;
+  await retry.click();
+  await expect(panel.locator('.calendar-popup__card-count')).toHaveText('1 篇');
+  await expect(panel.getByRole('button', {name:'打开: other'})).toBeVisible();
+});
+
+test('a late journal response cannot replace a later selection or dismiss a different tab', async ({page}) => {
+  await setup(page, {diaryCount: 2});
+  const { dialog } = await openCalendar(page);
+  const held: Route[] = [];
+  await page.route('**/api/sessions/note_layout_qa_1', route => { held.push(route); });
+  const release = async () => {
+    await expect.poll(() => held.length).toBe(1);
+    await held.shift()!.fulfill({json: {id:'note_layout_qa_1',editor_state: {
+      id:'note_layout_qa_1', cells:[{id:'old',type:'text',content:'迟到的日记'}],commentors:[],tasks:[],
+      weightPath:[],overlappedPhrases:[],notFoundPhrases:[]
+    }}});
+  };
+  const diary = dialog.getByRole('tab', {name:'日记',exact:true});
+  const delayed = dialog.getByRole('button', {name:'打开: 普通日历笔记 1'});
+  await diary.click();
+  await delayed.click();
+  await expect(delayed).toHaveAttribute('aria-busy','true');
+  await dialog.getByRole('tab', {name:'定时任务',exact:true}).click();
+  await release();
+  await expect(dialog.getByPlaceholder('安排任务')).toBeVisible();
+  await diary.click();
+  await delayed.click();
+  await expect.poll(() => held.length).toBe(1);
+  await dialog.getByRole('button', {name:'打开: 普通日历笔记仍然可见'}).click();
+  await expect(dialog).toBeHidden();
+  await release();
+  await expect(page.locator('textarea.writing-prose').first()).toHaveValue('普通日历笔记仍然可见');
+});
+
+test('deleting the current journal still detaches it when Calendar closes before the response', async ({page}) => {
+  await setup(page);
+  const {dialog,calendarButton} = await openCalendar(page);
+  const diary = dialog.getByRole('tab', {name:'日记',exact:true});
+  await diary.click();
+  await dialog.getByRole('button',{name:'打开: 普通日历笔记仍然可见'}).click();
+  // The previous editor can already contain this text while the selection is pending.
+  await expect(dialog).toBeHidden();
+  const editor = page.locator('textarea.writing-prose').first();
+  await expect(editor).toHaveValue('普通日历笔记仍然可见');
+  await calendarButton.focus();
+  await calendarButton.press('Enter');
+  await expect(dialog).toBeVisible();
+  await diary.click();
+  await expect(dialog.getByText('当前笔记', { exact: true })).toBeVisible();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let deletes = 0;
+  await page.route('**/api/sessions/note_existing_qa',async route => {
+    if (route.request().method() === 'DELETE') { deletes++; await pending; }
+    await route.fallback();
+  });
+  page.once('dialog', confirmation => void confirmation.accept());
+  await dialog.getByRole('button',{name:'删除: 普通日历笔记仍然可见'}).click();
+  await expect.poll(() => deletes).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(editor).toHaveValue('普通日历笔记仍然可见');
+  release();
+  await expect(editor).toHaveValue('');
+  expect(deletes).toBe(1);
+});
+
 test('diary journey opens and returns with current marker and names the target in its original delete confirmation', async ({ page }) => {
   let deletions = 0;
   page.on('request', request => { if (request.method() === 'DELETE' && new URL(request.url()).pathname === '/api/sessions/note_existing_qa') deletions++; });
@@ -405,15 +502,21 @@ for (const state of ['unconnected', 'pending', 'expired', 'noCandidates', 'noTod
 
 test('connection settings navigation closes Calendar and returning reads the restored connection', async ({ page }) => {
   const fixture = await setup(page); fixture.connection('notion-a', 'authenticated', false);
-  const { dialog } = await openCalendar(page); await dialog.getByRole('tab', { name: 'Notion', exact: true }).click();
+  const { dialog, calendarButton } = await openCalendar(page);
+  await dialog.getByRole('tab', { name: '日记', exact: true }).click();
+  await dialog.getByRole('button', { name: '打开: 普通日历笔记仍然可见' }).click();
+  await expect(dialog).toBeHidden();
+  const editor = page.locator('textarea.writing-prose').first();
+  await expect(editor).toHaveValue('普通日历笔记仍然可见');
+  await calendarButton.press('Enter');
+  await dialog.getByRole('tab', { name: 'Notion', exact: true }).click();
   await dialog.getByRole('button', { name: '管理连接器' }).click();
   await expect(dialog).toBeHidden(); await expect(page).toHaveURL(/\/story-workspace\/settings\/resources$/);
   fixture.connection('notion-a');
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
-  await expect(page).toHaveURL(/\/story-workspace\/dream$/);
-  const writing = page.getByRole('button', { name: '写作', exact: true });
-  if (!await writing.isVisible()) { await page.getByRole('button', { name: '更多', exact: true }).focus(); await page.keyboard.press('Enter'); }
-  await writing.focus(); await page.keyboard.press('Enter'); await expect(page).toHaveURL(/\/story-workspace\/writing$/);
+  await expect(page).toHaveURL(/\/story-workspace\/writing$/);
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue('普通日历笔记仍然可见');
   await page.getByRole('button', { name: 'Calendar', exact: true }).focus(); await page.keyboard.press('Enter');
   await dialog.getByRole('tab', { name: 'Notion', exact: true }).click();
   await expect(dialog.getByText('今日创建的文档', { exact: true })).toBeVisible();
@@ -518,21 +621,25 @@ test('rapid date A to B to A restarts a cancelled read and rejects the first A r
 
 test('shell logout discards a held today response and returns to its original sign-in screen', async ({ page }) => {
   const fixture = await setup(page, { authEntryLifecycle: true }); fixture.state('hold');
-  let release!: () => void; const pending = new Promise<void>((resolve) => { release = resolve; });
-  await page.route('**/auth/logout', async (route) => { await pending; await route.fulfill({ json: { success: true } }); });
-  await page.route('**/auth/options', async (route) => { await route.fulfill({ json: {
+  const options = (route: Route) => route.fulfill({ json: {
     password_action: 'https://admin.example.test/auth/dream/password',
     google_action: 'https://admin.example.test/auth/dream/google',
-  } }); });
-  await page.clock.setFixedTime(new Date('2026-09-28T12:00:00Z'));
-  await page.goto(`${WEB_BASE}/story-workspace/writing`);
-  await page.getByRole('button', { name: '打开用户菜单' }).focus(); await page.keyboard.press('Enter');
-  await page.getByRole('menuitem', { name: 'Logout' }).focus(); await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: '打开用户菜单' }).focus(); await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: 'Calendar', exact: true }).focus(); await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: '日历', exact: true });
+  } });
+  await page.route('**/auth/options', options);
+  const {dialog} = await openCalendar(page);
   await dialog.getByRole('tab', { name: 'Notion', exact: true }).click(); await expect.poll(() => fixture.held.length).toBe(1);
-  release(); await expect(dialog).toBeHidden();
+  // The Web session owner blocks fresh requests during logout. The other tab revokes the shared session.
+  const other = await page.context().newPage();
+  try {
+    await installFixtures(other, {authEntryLifecycle:true});
+    await other.route('**/auth/logout', route => route.fulfill({json:{success:true}}));
+    await other.route('**/auth/options', options);
+    await other.goto(`${WEB_BASE}/story-workspace/chat`);
+    await other.getByRole('button', {name:'打开用户菜单'}).press('Enter');
+    await other.getByRole('menuitem', {name:'退出登录',exact:true}).press('Enter');
+    await expect(other.getByRole('button',{name:'Login',exact:true})).toBeVisible();
+    await expect(dialog).toBeHidden();
+  } finally { await other.close(); }
   await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeEnabled();
   await fixture.held[0].route.fulfill({ json: todayResponse(undefined, '登出后的旧文档') }).catch(() => undefined);

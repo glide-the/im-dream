@@ -1,3 +1,6 @@
+<!-- [Sync] 2026-12-20: 首篇日记、首次编辑与等待中跳转按当前账户和编辑器提交顺序处理。 -->
+<!-- [Sync] 2026-12-20: Web 分栏按笔记、对话和当次打开动作核对发送快照，补齐保存期间换篇及恢复路径。 -->
+<!-- [Sync] 2026-12-18: 限定写作进入、心情保存与工具回读的有效范围，保留输入法合成。 -->
 <!-- [Sync] 2026-11-28: 同步原生日记认证的宿主握手、保存请求和登录失效路径。 -->
 <!-- [Sync] 2026-11-01: 移动应用PRD迁至docs/prd/mobile-app/mobile-app.md，更新现行引用，保留历史回执。 -->
 <!-- [Input] 原App写作画布、StateChooser/StateCube、WritingView.native、会话生命周期与已通过设计。 -->
@@ -289,7 +292,7 @@ sequenceDiagram
 4. 原生文档加载失败显示原Retry，点击执行WebView重载。此操作可能影响尚未保存的编辑内容，应优先处理已有对话中的读取失败；记录读取和模型发送均未形成回执时，不连续重发。
 5. 401经原`onSessionExpired → refreshSession → SessionGate`恢复；Web局部文档沿原`AuthProvider`。账户退出或切换释放原业务实例。恢复后重新选择原记录及其卡片，跨账户草稿恢复保持关闭。
 6. 没有对话卡片、卡片已折叠或卡片缺少threadId时，Chat按钮不渲染；移动端已有threadId的展开卡片直接显示原按钮，首次触摸执行原onOpenChat。读取失败使用原读取反馈；缺少关联入口的产品扩展单列需求。历史503回执只支持其记录时段和接口的失败判断。
-7. Web继续原`editor_state`与`ensureSessionPersistedForAgent`。端侧Writing侧会话每次普通或MCP App用户消息提交前，通过原state/event通信请求当前目标Session快照，等待原保存完成，调用原`buildClaudeChatRequest`投影为editor_state。原队列入口继续其既有协议。
+7. Web 写作分栏在提交前按卡片来源调用 `ensureSessionPersistedForAgent(expectedSessionId)`，仅传递本次核对过的 `editor_state`。端侧Writing侧会话每次普通或MCP App用户消息提交前，通过原state/event通信请求当前目标Session快照，等待原保存完成，调用原`buildClaudeChatRequest`投影为editor_state。原队列入口继续其既有协议。
 8. 保存失败、笔记变化、文档替换、超时或取消均拒绝本次提交，原`useComposerDraft`恢复输入，不创建新Thread、不提交Agent POST。页面显示“当前笔记暂时无法用于对话”及输入保留反馈。用户返回写作核对原记录后可再次发送；原重新读取只读取历史和配置。
 9. 普通主Chat、任务侧会话及Calendar打开的任务Thread保持原上下文规则。Writing侧会话内部选择其他Thread或新建Chat后不携带原笔记快照；账户切换继续释放原Business。
 
@@ -320,6 +323,102 @@ sequenceDiagram
 
 该通信仅传递当前用户明确发送所需的原EditorState；正文不写入诊断日志或全局缓存。原保存HTTP、认证、权限、Thread关系、builder及SSE保持原所有者。关闭侧会话释放组件内草稿；主Chat实例、已保存正文与服务端任务继续原生命周期。
 
+#### 网页写作分栏的发送与换篇
+
+- **问题与取舍**。从 A 打开卡片后切到 B，原面板在准备发送时读取当前编辑器，直接发送及等待 A 保存后发送均可能附带 B。仅在点击前检查无法处理等待中的切换。自动关闭会清掉原稿。保留原面板，在发送前和保存返回后核对来源，按请求传递已保存快照。
+- **绑定**。`App.handleOpenWritingChatThread` 记录卡片的 Session 和 Thread，每次重新打开生成新的绑定。日历仅切换当前笔记。桌面分栏和窄屏覆盖页共用 `ChatView`、`ChatPanel` 与原发送入口。用户在分栏改选其他 Thread 或新建时没有原笔记上下文。端侧继续使用原文档协议。
+- **保存和提交**。原卡片目标的普通与 MCP App 用户消息共用 `sendCoordinatedChatUserMessage`。先核对当前账户、笔记及编辑器，复制本次内容，经原持久化入口保存，复核笔记、签名及面板绑定。只把通过核对的副本交给当次 `buildClaudeChatRequest`。缺少目标、原记录保存失败、内容或绑定变化、分栏卸载时拒绝派发。仍打开的输入区沿用草稿恢复与 `chat.writingContextUnavailable`，原队列协议、普通 Chat、停止和历史读取保持原规则。
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant C as ChatPanel
+  participant A as App
+  participant L as useSessionLifecycle
+  participant H as ClaudeAgentChatTransport
+  U->>A: 从 A 的卡片打开原对话
+  A->>C: 经 ChatView 传递当次笔记准备操作
+  U->>C: 输入并发送
+  C->>A: 核对绑定和记录 A
+  opt 当前记录匹配且可以保存
+    A->>L: 保存并等待 A
+    L-->>A: 保存成功或失败
+  end
+  alt 保存成功且笔记、内容和面板仍匹配
+    A-->>C: 返回本次快照
+    C->>H: 仅提交一次带 A 的消息
+    H-->>C: 增量与最终回复
+    C-->>U: 展示回复
+  else 已换篇、保存失败或原面板失效
+    A-->>C: 拒绝准备或丢弃迟到结果
+    C-->>U: 仍打开时保留输入并显示原提示
+    U->>A: 返回原笔记核对内容
+    U->>C: 再次主动发送并重新准备
+  end
+```
+
+验收覆盖 A 切 B、保存期间切换、保存失败、重新选择同一 Thread 的卡片、关闭待处理面板和回到 A。检查拒发期间的请求数为零、原稿及 B 正文完整，重试仅产生一次包含 A 的请求与回复。单独核对普通对话与端侧写作。
+
+#### 关联卡片的名称、操作与焦点
+
+首次测量中，320 与 390 宽度下的长名称均与绝对定位的 Chat 入口重合。320 宽度的名称占约 320 像素，按钮从约 141 像素开始。单独增加右内边距仍会限制大字换行。保留单个卡片，在文流中让标题和操作组按可用宽度换行。标题用原生按钮和 `aria-expanded`，缩略内容保留省略号，长名称可断行。打开、删除及折叠分开，触控目标保留 44 像素，图标沿原视觉大小。
+
+`ChatWidgetUI` 将实际打开按钮和 Thread 交给 `App`。窄屏 `WritingWorkspaceSplitPane` 打开时，覆盖下方的画布标为 `inert`，焦点移到关闭入口。关闭后恢复原画布，来源按钮仍连接且属于当前记录时焦点回到按钮。桌面两个区域独立可操作。仅程序跳转、换篇或原卡片移除时沿用当前页焦点。新选卡片清理旧准备提示，账户切换关闭分栏。原生文档沿用宿主已有侧会话返回。
+
+验收以 320、390、1440 宽度分别核对长名称、独立操作范围、键盘折叠和展开、打开及关闭、原笔记和焦点。窄屏再核对触控入口，确认不会触发删除、额外发送、创建对话或滚动页面到非预期位置。
+
+#### 卡片内直接发送
+
+卡片原先在保存前清空输入并修改消息数组。保存异常会留下锁定的卡片。将保存放到提交之前，复用分栏的快照校验，保留卡片原有流式回复和折叠状态。新建对话期间可编辑及折叠，发送暂时停用。成功时只向原卡合入 threadId，保留卡片标识、输入、消息和折叠状态。创建失败时可主动发送重试，保存失败时重用已创建的对话。内联发送按账户、笔记、卡片、对话和当次请求核对归属。Web 和原生写作文档采用同一入口。等待状态禁用再次发送。输入法组合期间的回车交给输入法处理。
+
+```mermaid
+sequenceDiagram
+    actor U as 写作者
+    participant C as ChatWidgetUI
+    participant A as App
+    participant V as chatWithVoiceSSE
+    U->>C: 确认提问
+    C->>A: 卡片和正文
+    A->>A: 核对所属笔记与卡片，按需建立关联
+    A->>A: savedWritingSnapshot 保存并核对
+    A->>V: 原对话、提问和已确认快照
+    V-->>A: 增量和完成回执
+    A-->>C: 归属有效时更新原卡记录
+    C-->>U: 展示回复，释放输入
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 写作者
+    participant C as ChatWidgetUI
+    participant A as App
+    U->>C: 提问
+    C->>A: 请求保存并发送
+    alt 准备失败
+        A-->>C: 未提交，保留输入
+        U->>C: 修改或重试
+        C->>A: 重新核对和保存
+    else 准备时换篇或卡片已移除
+        A->>A: 终止本次提交
+    else 发出后未收到完成回执
+        A-->>C: 保留原文，提示核对对话
+        U->>C: 打开原对话查看记录
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> 编辑
+    编辑 --> 准备: 确认发送
+    准备 --> 编辑: 保存失败
+    准备 --> 等待回复: 保存成功且归属一致
+    等待回复 --> 编辑: 收到完成回执
+    等待回复 --> 待核对: 结果未知
+    待核对 --> 编辑: 用户核对后编辑
+    准备 --> [*]: 原卡失效
+    等待回复 --> [*]: 原卡失效，后续回执与新卡隔离
+```
+
 ### 关联对话正常业务时序
 
 ```mermaid
@@ -345,13 +444,17 @@ sequenceDiagram
   Life-->>App: 原id、cells、标签与心情
   Calendar-->>User: 关闭日历，显示A
   User->>App: A内ChatWidgetUI的Chat入口
-  Note over User,App: 移动展开卡片的已有入口直接可点；桌面沿原hover
+  Note over User,App: 移动展开卡片的已有入口直接可点；桌面悬停或键盘聚焦时显示
   App->>App: handleOpenWritingChatThread(card.threadId)
   alt Web
     App->>Web: requestedThreadId与递增nonce
     Web->>Hydrate: 准确Thread的messages与status
     Hydrate-->>Web: 原历史及运行状态
-    Web-->>User: 原写作Chat面板
+    Web-->>User: 桌面分栏或窄屏覆盖，窄屏聚焦关闭
+    opt 用户关闭网页分栏
+      User->>App: 关闭分栏
+      App-->>User: 恢复画布及仍在当前记录的原按钮焦点
+    end
   else Native
     App->>Doc: writingDocument.onOpenThread
     Doc->>View: open-thread(documentId, threadId)
@@ -462,7 +565,7 @@ stateDiagram-v2
   ReadingThread --> SessionRecovery: HTTP401
   SessionRecovery --> Writing: 原会话恢复后重新选择
   ThreadVisible --> ThreadUnknown: 流中断后读取待核对
-  ThreadVisible --> PreparingNote: Writing侧会话发送
+  ThreadVisible --> PreparingNote: 写作分栏或端侧关联对话发送
   PreparingNote --> ThreadVisible: 保存与身份匹配后向原Thread提交
   PreparingNote --> ContextFailed: 保存失败或笔记变化或超时
   ContextFailed --> PreparingNote: 用户核对原笔记后再次发送
@@ -477,3 +580,84 @@ stateDiagram-v2
 ```
 
 图中状态用于描述页面反馈，生产代码沿原state与epoch执行。当前改动、回退及技术回执归[修复记录](../../exec/writing-linked-chat-fix-20261101.md)；初次诊断中的条件化后续项按原历史状态保留。图示不提高设备与真实模型验收状态。
+
+## 写作页的并发操作
+
+初始空稿若可输入，回填今日记录时可能替换刚输入的内容。仅等字体稳定无法保证记录身份，冻结每次切换会妨碍用户继续修改原稿。桌面、窄屏与内嵌写作仅在首次读取期间保留导航、稿纸和读取提示，待本次身份与编辑器确定记录后挂载正文、新建与工具。桌面在稿纸顶部显示读取进度。确定为今日创建的记录可在心情偏好读取期间编辑。创建时间缺失或属于其他日期时，先结合心情偏好确定当前稿。跨日创建新稿时立即开放编辑，同一篇的后续保存等待首次创建结束后再写入。后续跨篇交互按原规则保护编辑。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant A as App
+    participant L as useSessionLifecycle
+    participant V as voiceApi
+    U->>A: 打开写作
+    A->>L: 初始化当前账户的编辑器
+    L->>V: listSessions
+    opt 今日已有记录
+        L->>V: getSession
+        V-->>L: 返回记录与正文
+        opt 记录创建日期缺失或不在今天
+            L->>V: getPreferences
+            V-->>L: 返回心情与时区
+        end
+    end
+    L-->>A: 核对身份并设置当前记录或当日新稿
+    A-->>U: 开放正文与写作工具
+    U->>A: 编辑并保存
+    A->>L: 保存本篇内容
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant A as App
+    participant L as useSessionLifecycle
+    U->>A: 首读期间请求定位
+    A->>A: 保留定位请求和返回入口
+    alt 切换账户
+        L-->>A: 忽略前一编辑器的结果
+        A-->>U: 显示新账户的读取状态
+    else 首读失败
+        L-->>A: 沿用独立新稿
+        U->>A: 重新加载页面或重开应用
+    else 当前记录就绪
+        L-->>A: 结束初始化
+        A->>A: 核对目标并执行仍有效的定位
+        A-->>U: 到达目标，失败时保留当前稿
+    end
+    opt 打开旧稿后选择今日心情
+        A->>L: 核对原稿并保存未提交编辑
+        alt 保存成功且原稿未变
+            L-->>A: 返回原编号
+            A->>L: 创建当日新稿并应用所选心情
+        else 保存失败或输入变化
+            A-->>U: 保留原稿并提示，允许重新选择
+        end
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> 等待首篇
+    等待首篇 --> 可编辑: 当前记录已确认或独立新稿就绪
+    可编辑 --> 核对旧稿: 跨日选择心情
+    核对旧稿 --> 可编辑: 保存成功后进入今日新稿
+    核对旧稿 --> 可编辑: 保存失败或内容变化时留在原稿
+    可编辑 --> 等待跳转: 选择另一篇
+    等待跳转 --> 可编辑: 目标就绪或继续修改原稿
+    可编辑 --> 等待首篇: 切换账户
+    等待跳转 --> 等待首篇: 切换账户
+```
+
+跨篇定位遇到正在创建且未修改的空稿时，复用已发出的创建请求，允许直接读取目标记录。账户、编辑器、编号、内容及输入法状态在读取前后均须匹配。已编辑稿仍需先保存，迟到的创建结果不得切回旧稿、标记新记录已保存或改写其心情。
+
+验收覆盖延迟读取期间无可写占位正文和提交，读取完成后按原编号编辑、保存、重开，字体替换时保留长文和选区。内嵌写作另核对初始定位、迟到读取和合成输入。
+
+**背景与问题**　工具、外部链接与日历均可指定日记。读取期间用户可能已打开另一篇、继续输入或选择心情。中文输入法的候选文字在确认前仍留在输入框中。
+
+**目标与边界**　保留原日记编号、输入和原保存入口。使用原日记读取、保存、心情偏好和写作事件接口。沿用原生日记与网页的授权方式。分栏、窄屏标题栏和安全区布局保持原职责。
+
+**概念与规则**　首次读取时以已核对的日记记录编号作为保存目标。跨篇跳转须等待初始化完成，保持同一账户和原稿，切换或再次选择使旧请求失效。仅比较正文无法识别输入法候选，故合成中暂缓正文替换和焦点移动，提示从原入口重试。工具事件与超时回读使用同一判断，用户继续编辑时保留当前内容。日期已变化时，选心情沿用新建当日日记的步骤，在新建返回后核对当前账户、日记与最后一次选择。已换篇时保留新日记的心情。
+
+[正常与异常时序、写作目标状态图](ui-guidelines-interaction.md#焦点与异步切换)与本稿的写作关联对话流程共同适用。桌面、窄屏和内嵌写作分别核对输入法选字期间到达的读取、同篇工具回读、跨日选择后换篇、保存失败和重新打开。

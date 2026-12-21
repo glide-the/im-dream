@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Show the task reply state and reload in the scroll area without changing the composer.
+// [Sync] 2026-12-18: Report message clipboard failure next to the original native action.
 // [Sync] 2026-11-14: retain complete message part order; extract final text only for a validated historical projection.
 // [Sync] 2026-11-08: pass each message surface color to formula-containing text documents.
 // [Sync] 2026-11-03: measure viewport-bound user previews and coalesce bottom movement after native layout; expansion retains reading intent.
@@ -30,7 +32,7 @@ import {formatChatDuration} from './chatDuration';
 import {isCompactionCompletionText,readContextCompactions} from '../../lib/context-compaction';
 import {IconArrowDown,IconCheck,IconChevronRight,IconCopy} from './Icons';
 import {TaskSessionSourceMarker} from './TaskSessionNavigation.native';
-import type {TaskSessionLinksSnapshot} from './taskSessionLinks';
+import {firstTaskReplyNotice, type TaskSessionLinksSnapshot} from './taskSessionLinks';
 const emptyIds:ReadonlySet<string>=new Set();
 // Presentation allocation from message-reading PRD; original text and submission have no length limit here.
 const userMessageLayout={fontSize:14.72,lineHeight:25.024,paddingVertical:14.4,actionHeight:44,previewViewportFraction:0.5};
@@ -39,11 +41,12 @@ export interface NativeChatMessageListProps {
   messages:UIMessage[];threadId:string;isLoading:boolean;initialLoading?:boolean;origin?:string;
   historicalMessageIds?:ReadonlySet<string>;historyHasMore?:boolean;historyLoading?:boolean;historyError?:boolean;onLoadOlder?:()=>void;
   transport?:typeof fetch;renderOtherPart?:(part:Part,message:UIMessage,index:number,presentation?:'tool-only'|'app-only')=>ReactNode;
+  onReloadTaskHistory?:()=>void;
   sourceThread?:TaskSessionLinksSnapshot['source'];onNavigateThread?:(id:string)=>void;
   onOpenLink?:(url:string)=>void;onOpenWorkspace?:(uri:string)=>void;workspaceAvailability?:WorkspaceAvailability;workspaceResources?:WorkspaceResources;onAddImageMaterial?:(file:NativePickedFile)=>Promise<boolean>;
 }
 function MessageText({text,user,showActions,origin,onOpenLink,onOpenWorkspace,workspaceSessionId,workspaceAvailability,workspaceResources,onAddImageMaterial,leadingAction,viewportHeight,onExpand}:{text:string;user:boolean;showActions:boolean;origin?:string;workspaceSessionId?:string;workspaceAvailability?:WorkspaceAvailability;workspaceResources?:WorkspaceResources;onAddImageMaterial?:(file:NativePickedFile)=>Promise<boolean>;onOpenLink?:(url:string)=>void;onOpenWorkspace?:(uri:string)=>void;leadingAction?:ReactNode;viewportHeight:number;onExpand:()=>void}){
-  const {t}=useTranslation(),{copied,copy}=useCopy(),colors=useInkColors();
+  const {t}=useTranslation(),{copied,copy,failed}=useCopy(),colors=useInkColors();
   const [expanded,setExpanded]=useState(false),[naturalHeight,setNaturalHeight]=useState(0);
   const previewHeight=Math.max(userMessageLayout.lineHeight,viewportHeight*userMessageLayout.previewViewportFraction-userMessageLayout.paddingVertical*2-userMessageLayout.actionHeight);
   const collapsible=user&&viewportHeight>0&&naturalHeight>previewHeight+userMessageLayout.actionHeight;
@@ -59,9 +62,10 @@ function MessageText({text,user,showActions,origin,onOpenLink,onOpenWorkspace,wo
         <InkLabel style={{fontSize:13.6,color:colors['color-action-link']}}>{t(expanded?'chat.message.collapse':'chat.message.expand')}</InkLabel>
       </Pressable>:null}
     </View>
-    {user||showActions?<Pressable accessibilityRole="button" accessibilityLabel={copied?'Copied!':'Copy'} onPress={()=>copy(text)} style={styles.copy}>
+    {user||showActions?<Pressable accessibilityRole="button" accessibilityLabel={t(copied?'chat.copyComplete':'chat.copyAction')} accessibilityLiveRegion="polite" onPress={()=>copy(text)} style={styles.copy}>
       {copied?<IconCheck width={15.2} height={15.2} color={colors['color-state-success']}/>:<IconCopy width={15.2} height={15.2} color={colors['color-text-muted']}/>}
     </Pressable>:null}
+    {(user||showActions)&&failed?<InkLabel accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{color:colors['color-state-error']}}>{t('chat.copyFailed')}</InkLabel>:null}
   </View>;
 }
 function Reasoning({text,streaming,forceExpanded}:{text:string;streaming:boolean;forceExpanded:boolean}){
@@ -117,6 +121,9 @@ function MessageRow({message:persisted,index,count,props,detail,load,sourceIndex
 export default function ChatMessageList(props:NativeChatMessageListProps){
   const {t}=useTranslation(),colors=useInkColors();
   const sourceIndex=props.sourceThread&&!props.historyHasMore?props.messages.findIndex(message=>message.role==='user'&&message.parts.some(part=>part.type==='text'&&Boolean(part.text))):-1;
+  const replyNotice = !props.isLoading && !props.initialLoading && !props.historyLoading && !props.historyError
+    && !props.historyHasMore && sourceIndex === 0
+    ? firstTaskReplyNotice(props.threadId, props.sourceThread, props.messages, props.historicalMessageIds) : null;
   const process=useHistoricalChatProcess(props.threadId,props.messages,props.historicalMessageIds??emptyIds,props.transport??clientFetch);
   const scroll=useRef<ScrollView>(null),nearBottom=useRef(true),dragging=useRef(false),followingLayout=useRef(false),geometry=useRef({content:0,offset:0,viewport:0});
   const [showJump,setShowJump]=useState(false),[viewportHeight,setViewportHeight]=useState(0);
@@ -151,6 +158,14 @@ export default function ChatMessageList(props:NativeChatMessageListProps){
       </View>
       {sourceIndex<0?<TaskSessionSourceMarker source={props.sourceThread??null} onNavigateThread={props.onNavigateThread}/>:null}
       {props.messages.map((message,index)=><MessageRow key={`${props.threadId}:${messageMergeKey(message)}`} message={message} index={index} count={props.messages.length} props={{...props,historicalMessageIds:props.historicalMessageIds??emptyIds}} detail={process.details[`${props.threadId}:${message.id}`]} load={()=>void process.load(message)} sourceIndex={sourceIndex} viewportHeight={viewportHeight} onExpand={readExpanded}/>)}
+      {replyNotice && props.onReloadTaskHistory ? (
+        <View style={styles.historyHeader}>
+          <InkLabel accessibilityLiveRegion="polite" style={{color:colors['color-text-primary']}}>{t(replyNotice)}</InkLabel>
+          <Pressable accessibilityRole="button" onPress={props.onReloadTaskHistory} style={styles.retry}>
+            <InkLabel style={{color:colors['color-text-primary'],textDecorationLine:'underline'}}>{t('chat.taskSessionNavigation.retry')}</InkLabel>
+          </Pressable>
+        </View>
+      ) : null}
     </ScrollView>
     {showJump?<Pressable accessibilityRole="button" accessibilityLabel={t('chat.panel.scrollToBottom')} onPress={()=>jump(true)} style={[styles.jump,{borderColor:colors['color-border-paper'],backgroundColor:colors['color-bg-surface-solid']}]}><IconArrowDown width={18} height={18} color={colors['color-text-primary']}/></Pressable>:null}
   </View>;

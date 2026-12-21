@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: keep diary retry and unavailable model messages inside the current paper. */
 /* [Sync] 2026-11-25: style the journal confirmation actions beside the selected Notion article. */
 /* [Input] CalendarPopup semantic classes, shared theme tokens, and shared Modal surface. */
 /* [Output] Fixed month paper beside one naturally sized floating workspace, minimal inner rows and retained viewport-contained dialogs. */
@@ -656,11 +657,16 @@
 .calendar-popup__undo-row .calendar-popup__alert { grid-column: 1 / -1; }
 
 .calendar-popup__diary {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 0.85rem;
 }
+
+.calendar-popup__diary > .calendar-popup__alert,
+.calendar-popup__diary-open > small { grid-column: 1 / -1; }
+.calendar-popup__alert > span { min-width: 0; overflow-wrap: anywhere; }
 
 .calendar-popup__diary--current {
   background: var(--color-bg-active);

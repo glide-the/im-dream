@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: require task identity isolation, explicit empty next runs, rule zone and close focus.
 // [Input] Production PlanButton, scheduled marker/detail components and owner-scoped API fixtures.
 // [Output] Local-Chrome activity/navigation, failure, refresh, race and responsive regression evidence.
 // [Pos] Provider-free isolated scheduled activity browser contract; no normal services or model calls.
@@ -65,7 +66,8 @@ test('scheduled-only source and execution activity shares detail navigation, ret
           import '/app/_dream/styles/tokens.css';
           import '/app/_dream/index.css';
           void i18n.changeLanguage('zh');
-          const marker = ${JSON.stringify({ id: task.id, title: task.title, rule: task.rule, nextRunAt: null, status: 'active', revision: 1 })};
+          const marker = ${JSON.stringify({ id: task.id, title: task.title, rule: task.rule, nextRunAt: '2026-12-20T00:00:00Z', status: 'active', revision: 1 })};
+          const second = {...marker, id:'550e8400-e29b-41d4-a716-446655440002',title:'第二个任务'};
           window.openedScheduledIds = [];
           function Harness() {
             const [threadId, setThreadId] = React.useState('source');
@@ -80,7 +82,7 @@ test('scheduled-only source and execution activity shares detail navigation, ret
                 threadId, scheduledRefreshKey: revision, subagentSidebarOpen: false,
                 onToggleSubagents: () => {}, onNavigateThread: () => {}, onOpenScheduledTask: openTask,
               })),
-              React.createElement('div', { id: 'creating-message' }, React.createElement(ScheduledTaskMarkerList, { tasks: [marker], onOpen: openTask })),
+              React.createElement('div', { id: 'creating-message' }, React.createElement(ScheduledTaskMarkerList, { tasks: [marker,second], onOpen: openTask })),
               detail ? React.createElement(ScheduledTaskDetailSidebar, { taskId: detail.id, snapshot: detail,
                 onClose: () => setDetail(null), onOpenThread: (id) => { setDetail(null); setThreadId(id); } }) : null);
           }
@@ -134,10 +136,41 @@ test('scheduled-only source and execution activity shares detail navigation, ret
     await expect(popover).toBeHidden();
     await expect(detail).toContainText(task.title);
     await expect(detail).toContainText('创建任务的会话');
+    await expect(detail.getByRole('button',{name:'关闭定时任务详情'})).toBeFocused();
+    await expect(detail.locator('dd').last()).toHaveText('—');
     await page.getByRole('button', { name: '关闭定时任务详情' }).click();
     await page.locator('#creating-message').getByRole('button', { name: `打开定时任务：${task.title}` }).click();
     await expect(detail).toContainText(task.title);
     expect(await page.evaluate(() => (window as unknown as { openedScheduledIds: string[] }).openedScheduledIds)).toEqual([task.id, task.id]);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    let releaseFirst!: () => void;
+    const heldRead = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let pending = false;
+    await page.route(`**/api/claude-agent/scheduled-tasks/${task.id}`, async route => {
+      pending = true;
+      await heldRead;
+      await route.fulfill({json:{task:{...task,title:'迟到的第一个任务'}}});
+    }, {times:1});
+    const secondId = '550e8400-e29b-41d4-a716-446655440002';
+    await page.route(`**/api/claude-agent/scheduled-tasks/${secondId}`, route => route.fulfill({json:{task:{
+      ...task, id:secondId,title:'第二个任务当前配置',status:'active',next_run_at:'2026-12-19T16:05:00Z'
+    }}}));
+    let historyReads = 0;
+    await page.route(`**/api/claude-agent/scheduled-tasks/${secondId}/history?*`, route =>
+      route.fulfill({json:{triggers:++historyReads === 1 ? [trigger] : []}}));
+    await page.locator('#creating-message').getByRole('button',{name:`打开定时任务：${task.title}`}).click();
+    await expect.poll(() => pending).toBe(true);
+    await page.locator('#creating-message').getByRole('button',{name:'打开定时任务：第二个任务'}).click();
+    await expect(detail.getByRole('alert')).toBeVisible();
+    await expect(detail.locator('.scheduled-task-detail__conversations')).toHaveCount(0);
+    await detail.getByRole('button',{name:'重试'}).click();
+    await expect(detail).toContainText('第二个任务当前配置');
+    releaseFirst();
+    await expect(detail.locator('dd').last()).toHaveText(/2026.12.20.*00:05.*Asia\/Shanghai/);
+    await expect(detail).not.toContainText('迟到的第一个任务');
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
     await page.getByRole('button', { name: '切换 execution', exact: true }).click();
     await expect(activity).toBeVisible();
     await activity.click();

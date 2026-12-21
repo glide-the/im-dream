@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Share the original reply refresh geometry with the native icon projection.
 // [Input] Shared chat/dashboard icon requests and inline style props.
 // [Output] SVG icon components used by chat, dashboard, file, and settings UI.
 // [Pos] chat-icons component node in frontend/app/_dream/components/chat
@@ -41,6 +42,11 @@ export const IconSparkles = createIcon('0 0 24 24', <>
   <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z" />
   <path d="M19 14l.8 2.3L22 17l-2.2.7L19 20l-.8-2.3L16 17l2.2-.7L19 14z" />
   <path d="M4 14l.8 2.3L7 17l-2.2.7L4 20l-.8-2.3L1 17l2.2-.7L4 14z" />
+</>);
+export const IconRefresh = createIcon('0 0 24 24', <>
+  <polyline points="23 4 23 10 17 10" />
+  <polyline points="1 20 1 14 7 14" />
+  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
 </>);
 export const IconSearch = createIcon('0 0 24 24', <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>);
 export const IconBell = createIcon('0 0 24 24', <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>);

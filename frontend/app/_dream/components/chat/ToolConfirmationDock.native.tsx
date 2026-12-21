@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Expose the same checked values to native and ARIA consumers throughout submission and retry.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Original resolved pending tool kind and canonical confirmation callback.
 // [Output] Native approve/reject, reject-only, network detail and question-answer controls in the composer slot.
@@ -48,12 +49,12 @@ export default function ToolConfirmationDock({confirmation,onConfirm}:{confirmat
           {question.options?.length?question.options.map((option,index)=>{
             const optionValue=questionOptionValue(option),label=typeof option==='string'?option:option.label;
             const checked=question.multiSelect?normalizeMultiSelectAnswer(value).includes(optionValue):value===optionValue;
-            return <Pressable key={`${optionValue}-${index}`} accessibilityRole={question.multiSelect?'checkbox':'radio'} accessibilityLabel={label} accessibilityState={{checked,disabled:pending}} disabled={pending}
+            return <Pressable key={`${optionValue}-${index}`} accessibilityRole={question.multiSelect?'checkbox':'radio'} accessibilityLabel={label} accessibilityState={{checked,disabled:pending}} aria-checked={checked} disabled={pending}
               onPress={()=>change(question.multiSelect?(checked?normalizeMultiSelectAnswer(value).filter(item=>item!==optionValue):[...normalizeMultiSelectAnswer(value),optionValue]):optionValue)} style={[styles.option,{borderColor:colors['color-border-paper'],backgroundColor:checked?colors['color-bg-hover']:colors['color-bg-app']}]}>
               <InkLabel style={{fontSize:13.12,color:colors['color-text-primary']}}>{`${checked?'✓ ':''}${label}`}</InkLabel>
               {typeof option!=='string' && 'description' in option && option.description?<InkLabel style={{fontSize:11.2,color:colors['color-text-muted']}}>{option.description}</InkLabel>:null}
             </Pressable>;
-          }):question.type==='checkbox'?<Pressable accessibilityRole="checkbox" accessibilityLabel={question.question} accessibilityState={{checked:value===true,disabled:pending}} disabled={pending} onPress={()=>change(value!==true)} style={styles.option}><InkLabel style={{color:colors['color-text-primary']}}>{`${value===true?'✓ ':''}${t('chat.askUser.yes')}`}</InkLabel></Pressable>
+          }):question.type==='checkbox'?<Pressable accessibilityRole="checkbox" accessibilityLabel={question.question} accessibilityState={{checked:value===true,disabled:pending}} aria-checked={value===true} disabled={pending} onPress={()=>change(value!==true)} style={styles.option}><InkLabel style={{color:colors['color-text-primary']}}>{`${value===true?'✓ ':''}${t('chat.askUser.yes')}`}</InkLabel></Pressable>
           :<TextInput accessibilityLabel={question.question} value={String(value ?? '')} editable={!pending} placeholder={question.placeholder} placeholderTextColor={colors['color-text-muted']} multiline={question.type==='textarea'} keyboardType={question.type==='number'?'numeric':'default'}
             onChangeText={text=>change(question.type==='number' && text!==''?Number(text):text)} style={[styles.field,{color:colors['color-text-primary'],backgroundColor:colors['color-bg-app'],borderColor:colors['color-border-paper']}]} />}
         </View>;

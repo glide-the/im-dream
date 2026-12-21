@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: Keep create completion with its originating account, surface and persistent trigger.
+// [Sync] 2026-12-18: Restore the launcher's search, filter, scroll and initiating control after preview without persisting navigation state.
 // [Sync] 2026-10-29: use shared original related-conversation pagination; endpoints and Web orchestration remain.
 // [Sync] 2026-11-19: show the saved catalog before the shared background default repair.
 // [Input] Existing Deck/Agent CRUD APIs, PDF-led home, original create defaults, and pre-refactor maintenance editor.
@@ -36,7 +38,8 @@ import {
   useStoryWorkspaceDreamLaunch,
 } from '../hooks/story-workspace/useStoryWorkspaceDreamLaunch';
 import DeckEditorModal from './DeckEditorModal';
-import { DeckLaunchPanel, DeckPreviewPanel, DeckSettingsPanel } from './deck/DeckManagerPanels';
+import { isSystemDeckDisplay } from './deck/deckPresentation';
+import { DeckLaunchPanel, DeckPreviewPanel, DeckSettingsPanel, type DeckLaunchPosition } from './deck/DeckManagerPanels';
 import {isReactNativeHost} from '../platform/mobileHost';
 
 interface Props {
@@ -66,6 +69,7 @@ export default function DeckManager({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [busyDeckId, setBusyDeckId] = useState<string | null>(null);
+  const [launchPosition, setLaunchPosition] = useState<DeckLaunchPosition>();
   const [previewDeckId, setPreviewDeckId] = useState<string | null>(null);
   const [previewLaunchError, setPreviewLaunchError] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
@@ -79,7 +83,7 @@ export default function DeckManager({
   const loadDecks = useCallback(async (
     options: { initial?: boolean; preserveScroll?: boolean; isCurrent?: () => boolean } = {},
   ) => {
-    const isCurrent = options.isCurrent ?? (() => true);
+    const isCurrent = options.isCurrent ?? (() => requestScope === getBrowserCsrfToken());
     const savedScrollTop = options.preserveScroll && scrollContainerRef.current
       ? scrollContainerRef.current.scrollTop
       : 0;
@@ -94,7 +98,7 @@ export default function DeckManager({
 
       if (options.preserveScroll && scrollContainerRef.current) {
         requestAnimationFrame(() => {
-          scrollContainerRef.current?.scrollTo({ top: savedScrollTop });
+          if (isCurrent()) scrollContainerRef.current?.scrollTo({ top: savedScrollTop });
         });
       }
     } catch (loadError) {
@@ -106,7 +110,7 @@ export default function DeckManager({
     } finally {
       if (options.initial && isCurrent()) setLoading(false);
     }
-  }, [t]);
+  }, [requestScope, t]);
 
   useEffect(() => {
     let mounted = true;
@@ -149,12 +153,14 @@ export default function DeckManager({
   }, [decks]);
 
   async function refreshAfterMutation() {
+    if (requestScope !== getBrowserCsrfToken()) return;
     await loadDecks({ preserveScroll: true });
-    onUpdate?.();
+    if (requestScope === getBrowserCsrfToken()) onUpdate?.();
   }
 
   async function handleCreateDeck() {
-    if (creatingDeck) return;
+    if (creatingDeck || requestScope !== getBrowserCsrfToken()) return;
+    const trigger = scrollContainerRef.current?.querySelector<HTMLButtonElement>('.deck-manager-create-action');
     setCreatingDeck(true);
     setOperationError(null);
     try {
@@ -164,8 +170,11 @@ export default function DeckManager({
         ...DEFAULT_DECK_CREATE_VISUAL,
       });
       await refreshAfterMutation();
-      setActiveDeckId(created.deck_id);
+      if (!trigger?.isConnected || requestScope !== getBrowserCsrfToken()) return;
+      trigger.focus({ preventScroll: true });
+      if (document.activeElement === trigger) setActiveDeckId(created.deck_id);
     } catch (createError) {
+      if (requestScope !== getBrowserCsrfToken()) return;
       setOperationError(getErrorMessage(createError, t('deck.messages.createFailed')));
     } finally {
       setCreatingDeck(false);
@@ -342,12 +351,10 @@ export default function DeckManager({
   const activeDeck = decks.find((deck) => deck.id === activeDeckId) ?? null;
   const previewDeck = decks.find((deck) => deck.id === previewDeckId) ?? null;
 
-  const openDeckPreview = (deckId: string) => {
+  const openDeckPreview = (deckId: string, position: DeckLaunchPosition) => {
+    setLaunchPosition(position);
     setPreviewLaunchError(null);
     setPreviewDeckId(deckId);
-    requestAnimationFrame(() => {
-      scrollContainerRef.current?.scrollTo({ top: 0 });
-    });
   };
 
   const tryDeckFromPreview = async (deckId: string, voice: Voice, input?: string) => {
@@ -393,6 +400,7 @@ export default function DeckManager({
             />
           ) : surface === 'launcher' ? (
             <DeckLaunchPanel
+              position={launchPosition}
               creatingDeck={creatingDeck}
               decks={decks}
               onCreateDeck={() => void handleCreateDeck()}
@@ -428,7 +436,7 @@ export default function DeckManager({
         <DeckEditorModal
           creatingVoiceId={creatingVoice}
           deck={activeDeck}
-          isSystem={Boolean(activeDeck.is_system)}
+          isSystem={isSystemDeckDisplay(activeDeck)}
           onAddVoice={handleAddVoice}
           onChatWithDeck={onChatWithDeck}
           onClose={() => setActiveDeckId(null)}

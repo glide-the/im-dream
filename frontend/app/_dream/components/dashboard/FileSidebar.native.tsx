@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Back follows the workspace breadcrumb before dismissing the file panel.
 // [Sync] 2026-10-29: follow the persisted native appearance and original explicit/system token palettes.
 // [Input] Original Workspace file tree/API, selected Thread, platform file selection/batch upload/export and AppState.
 // [Output] Original file sidebar operations with one list scroller, current directory, upload queue and explicit failure recovery.
@@ -12,6 +13,7 @@ import {readWorkspaceFileTree,deleteWorkspaceFile,flattenVisible,formatFileSize,
 import {clientFetch} from '../../../../src/platform/transport';
 import {createNativeFileUploadAdapter,pickNativeFiles,type NativePickedFile} from '../../../../src/platform/fileUpload.native';
 import {workspaceResources,type WorkspaceAvailability,type WorkspaceResources} from '../../../../src/platform/workspaceFiles.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {IconChevronRight,IconDownload,IconFile,IconFolder,IconPlus,IconTrash,IconX} from '../chat/Icons';
@@ -84,7 +86,12 @@ export default function FileSidebar({sessionId,open,availability,onClose,onSessi
  const visible=flattenVisible(state.tree,currentPath),breadcrumbs=['workspace',...currentPath.split('/').filter(Boolean)];
  const button=(label:string,action:()=>void,content:ReactNode,disabled=false)=><Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action} style={styles.icon}>{content}</Pressable>;
  const color=colors['color-text-muted'];
- return <SafeAreaView accessibilityLabel="Workspace files" accessibilityViewIsModal style={[styles.fill,{backgroundColor:colors['color-bg-app']}]} onAccessibilityEscape={onClose}>
+ const back=()=>{
+   if(enabled && currentPath) setDirectory({identity,path:currentPath.split('/').slice(0,-1).join('/')});
+   else onClose();
+ };
+ return <NativeBackView route={foreground?`files:${identity}:${currentPath}`:null} onBack={back}>
+ <SafeAreaView accessibilityLabel="Workspace files" accessibilityViewIsModal style={[styles.fill,{backgroundColor:colors['color-bg-app']}]} onAccessibilityEscape={back}>
   <View style={[styles.header,{borderColor:colors['color-border-paper']}]}><IconFolder width={17.6} height={17.6} color={colors['color-action-link']}/><InkLabel style={[text,{fontWeight:'600',flex:1}]}>Files</InkLabel>
    {button('Refresh files',()=>reload(value=>value+1),state.loading?<ActivityIndicator/>:<InkLabel style={{color}}>↻</InkLabel>,!enabled)}
    {button('Upload files',()=>void choose(false),<IconPlus width={16} height={16} color={color}/>,!enabled||uploading)}
@@ -106,6 +113,7 @@ export default function FileSidebar({sessionId,open,availability,onClose,onSessi
    </View>)}
    {queue.identity===identity?queue.items.map(item=><View key={item.id} style={styles.queue}><InkLabel style={text}>{item.relativePath}</InkLabel><InkLabel style={{color}}>{`${formatFileSize(item.size)} · ${item.status}`}</InkLabel></View>):null}
   </ScrollView>
- </SafeAreaView>;
+ </SafeAreaView>
+ </NativeBackView>;
 }
 const styles=StyleSheet.create({fill:{flex:1,minHeight:0},header:{flexDirection:'row',alignItems:'center',paddingHorizontal:12,borderBottomWidth:1,gap:4},icon:{minWidth:36,minHeight:44,justifyContent:'center',alignItems:'center'},body:{padding:12,gap:8},row:{flexDirection:'row',alignItems:'center',gap:7.2,paddingHorizontal:8,paddingVertical:4,borderRadius:10},breadcrumb:{flexDirection:'row',flexWrap:'wrap',alignItems:'center'},crumb:{minHeight:44,justifyContent:'center',paddingHorizontal:4},queue:{paddingVertical:8,gap:4}});

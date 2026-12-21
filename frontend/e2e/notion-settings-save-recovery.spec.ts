@@ -1,3 +1,7 @@
+// [Sync] 2026-12-20: Exercise summary retry, focus refresh and actor changes before opening Notion details.
+// [Sync] 2026-12-19: Pre-scan the virtual Notion views in a worker-local cache to keep module URLs valid.
+// [Sync] 2026-12-18: Use Web Bearer in Next and retain the isolated Cookie contract in the standalone owner.
+// [Sync] 2026-12-18: Assert focus and scroll at both Notion return levels without changing saved resources or starting sync.
 // [Sync] 2026-10-13: verify due/blocked/recovered scheduled status through read-only polling while retaining policy drafts.
 // [Input] Public Settings entry, real connector/session DTOs and server-confirmed selection/sync errors.
 // Business scope: connector status changes; saved policy/resource drafts remain intact.
@@ -12,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 // @ts-expect-error Playwright's Node modules are outside the browser tsconfig.
 import { createServer as createNetServer } from 'node:net';
 import { createServer } from 'vite';
-import { CSRF, installFixtures, WEB_BASE } from './fixtures/calendarHarness';
+import { CSRF, installWebCalendarFixtures, WEB_BASE } from './fixtures/calendarHarness';
 
 test.use({ channel: 'chrome', locale: 'zh-CN', viewport: { width: 1180, height: 820 } });
 test.setTimeout(60_000);
@@ -41,7 +45,7 @@ const catalog = { schema_version: 5, package_revision: 'settings-recovery-1',
   skills: [], operations: [] };
 
 async function fixture(page: Page, standalone = false) {
-  const base = standalone ? null : await installFixtures(page, { notionSettingsLifecycle: true });
+  const base = standalone ? null : await installWebCalendarFixtures(page, { notionSettingsLifecycle: true });
   const errors: string[] = [];
   if (standalone) {
     page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -67,7 +71,18 @@ async function fixture(page: Page, standalone = false) {
   let actor = '20260929';
   await page.route('**/auth/session', (route) => route.fulfill({ json: { user: {
     id: actor, email: 'settings-recovery@example.test', display_name: 'Settings QA', avatar_url: null,
-    role: 'user', created_at: '2026-09-01T00:00:00Z' }, csrf_token: CSRF } }));
+    role: 'user', created_at: '2026-09-01T00:00:00Z' }, ...(standalone ? {csrf_token:CSRF} : {}) } }));
+  async function expectAuthenticatedWrite(request: ReturnType<Route['request']>) {
+    const headers = await request.allHeaders();
+    if (standalone) {
+      expect(headers['x-ink-csrf']).toBe(CSRF);
+      expect(headers.authorization).toBeUndefined();
+    } else {
+      expect(headers.authorization).toBe('Bearer fixture-calendar-access');
+      expect(headers['x-ink-csrf']).toBeUndefined();
+      expect(headers.cookie).toBeUndefined();
+    }
+  }
   if (standalone) {
     await page.route('**/api/claude-mcp/capability', route => route.fulfill({ json: { enabled: false } }));
     await page.route('**/api/claude-mcp/servers', route => route.fulfill({ json: { servers: [] } }));
@@ -93,7 +108,7 @@ async function fixture(page: Page, standalone = false) {
     ] } }); return; }
     if (path.endsWith('/pages')) { await route.fulfill({ json: { pages: [] } }); return; }
     if (path.endsWith('/resources/select') && request.method() === 'POST') {
-      expect(request.headers()['x-ink-csrf']).toBe(CSRF);
+      await expectAuthenticatedWrite(request);
       saves += 1; const body = request.postDataJSON() as Record<string, unknown>; saveBodies.push(body);
       if (saveFailure?.marker === true || !saveFailure) {
         const ids = (body.selected_databases as Array<string | { database_id: string }>).map((entry) => typeof entry === 'string' ? entry : entry.database_id);
@@ -103,7 +118,7 @@ async function fixture(page: Page, standalone = false) {
       return;
     }
     if (path.endsWith('/sync') && request.method() === 'POST') {
-      expect(request.headers()['x-ink-csrf']).toBe(CSRF); syncs += 1;
+      await expectAuthenticatedWrite(request); syncs += 1;
       if (syncFailure) await fail(route, syncFailure);
       else { current = { ...current, last_synced_at: '2026-09-28T12:05:00Z', current_snapshot_version: 'settings-snapshot-2' }; await route.fulfill({ json: { connector: current } }); }
       return;
@@ -147,6 +162,34 @@ async function pauseClock(page: Page) {
   await page.clock.install({ time: new Date('2026-09-28T12:00:00Z') });
   await page.clock.pauseAt(new Date('2026-09-28T12:00:01Z'));
 }
+
+for (const width of [390, 1280]) test('Resources restores Notion list and management focus at ' + width + 'px', async ({page}) => {
+  const f = await fixture(page);
+  await page.setViewportSize({width, height: 480});
+  await page.goto(`${WEB_BASE}/story-workspace/settings/resources`);
+  const trigger = page.locator('button[data-connector-trigger="notion"]');
+  await trigger.focus();
+  await trigger.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const main = page.locator('[data-story-workspace-region="main"]');
+  const directoryTop = await main.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Notion CLI', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '重新连接 Notion', exact: true })).toBeEnabled();
+  const manage = page.getByRole('button', {name: /管理资源范围/});
+  await manage.focus();
+  await manage.evaluate(node => node.scrollIntoView({block:'center'}));
+  const overviewTop = await main.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading',{name:'资源范围',exact:true})).toBeFocused();
+  await page.getByRole('button', {name:'Notion',exact:true}).click();
+  await expect(manage).toBeFocused();
+  await expect.poll(()=>main.evaluate(node=>node.scrollTop)).toBe(overviewTop);
+  await page.getByRole('button', {name:'资源链接',exact:true}).click();
+  await expect(trigger).toBeFocused();
+  await expect.poll(()=>main.evaluate(node=>node.scrollTop)).toBe(directoryTop);
+  expect(f.saves()).toBe(0);
+  expect(f.syncs()).toBe(0);
+});
 
 test('Settings saved selection then busy sync completes the whole public recovery journey', async ({ page }) => {
   const f = await fixture(page); await openSettings(page); await resources(page); await selectAdditional(page); await pauseClock(page);
@@ -266,7 +309,7 @@ function Host() {
 }
 createRoot(document.querySelector('#root')).render(React.createElement(Host));
 `;
-test.beforeAll(async () => {
+test.beforeAll(async ({}, testInfo) => {
   const port = await new Promise<number>((resolve, reject) => {
     const probe = createNetServer(); probe.once('error', reject); probe.listen(0, '127.0.0.1', () => {
       const address = probe.address(); if (!address || typeof address === 'string') { probe.close(); reject(new Error('Missing Settings fixture port')); return; }
@@ -274,6 +317,16 @@ test.beforeAll(async () => {
     });
   });
   server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, logLevel: 'silent',
+    // The owner projection is a virtual entry and shares its server across tests.
+    cacheDir: `${testInfo.project.outputDir}/notion-settings-vite-${testInfo.workerIndex}`,
+    optimizeDeps: {
+      entries: [
+        'app/_dream/components/dashboard/ConnectorNotionDetailPage.tsx',
+        'app/_dream/components/dashboard/ConnectorSettingsSection.tsx',
+        'app/_dream/i18n.ts',
+      ],
+      include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'zod'],
+    },
     server: { host: '127.0.0.1', port, strictPort: true }, plugins: [{ name: 'settings-resource-owner-projection', enforce: 'pre',
       configureServer(vite) { vite.middlewares.use(async (request, response, next) => {
         if (request.url?.split('?')[0] !== '/settings-resource-owner') return next();
@@ -286,6 +339,77 @@ test.beforeAll(async () => {
   await server.listen(); standaloneBase = `http://127.0.0.1:${port}/settings-resource-owner`;
 });
 test.afterAll(async () => { await server?.close(); });
+
+test('Notion summary distinguishes a failed initial read, stale sources and a confirmed empty list', async ({ page }, info) => {
+  const f = await fixture(page, true);
+  f.holdRead();
+  await page.goto(`${standaloneBase}?summary=1`);
+  const row = page.locator('button[data-connector-trigger="notion"]');
+  const alert = page.getByRole('alert').filter({ hasText: /Notion|上次/ });
+  const retry = page.getByRole('button', { name: /重试/ });
+  await expect.poll(() => f.held.length).toBe(1);
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText(/未连接|暂无交互|0\s*个来源/);
+  await f.held[0].fulfill({ status: 503, json: { detail: 'Service Unavailable' } });
+  await expect(alert).toContainText('未能读取 Notion 连接状态');
+  await expect(page.getByText('Service Unavailable')).toHaveCount(0);
+  await expect(row).toBeEnabled();
+  await expect(row).toContainText('状态未知');
+  await expect(row).not.toContainText(/未连接|暂无交互|0\s*个来源/);
+  await info.attach('web-first-read', {body: await page.screenshot(), contentType: 'image/png'});
+  await retry.click();
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  await expect(alert).toHaveCount(0);
+
+  f.failRead();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(alert).toContainText('上次');
+  await info.attach('web-refresh', {body: await page.screenshot(), contentType: 'image/png'});
+  await expect(row).toContainText('已连接');
+  await expect(row).toContainText(/1\s*个来源/);
+  f.holdRead();
+  await retry.click();
+  await expect.poll(() => f.held.length).toBe(2);
+  await expect(row).toContainText(/1\s*个来源/);
+  await f.held[1].fulfill({ json: { connectors: [] } });
+  await expect(row).toContainText('未连接');
+  await expect(row).toContainText(/0\s*个来源/);
+  await expect(row).not.toContainText(/状态未知|上次/);
+  await expect(alert).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(row).toBeEnabled();
+  expect(f.calls.every(call => call.startsWith('GET '))).toBe(true);
+});
+
+test('Notion summary clears the prior account before a new owner read fails and retries', async ({ page }) => {
+  const f = await fixture(page, true);
+  await page.goto(`${standaloneBase}?summary=1`);
+  const row = page.locator('button[data-connector-trigger="notion"]');
+  await expect(row).toContainText(/1\s*个来源/);
+  f.holdRead();
+  f.actor('20260930');
+  f.identity('settings-notion-b', ['db-old', 'db-new']);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('settings-fixture-actor', { detail: '20260930' })));
+  await expect.poll(() => f.held.length).toBe(1);
+  await expect(row).not.toContainText(/已连接|未连接|最近交互|个来源/);
+  await f.held[0].fulfill({ status: 503, json: { detail: 'Service Unavailable' } });
+  await expect(row).toContainText('状态未知');
+  await expect(row).not.toContainText(/最近交互|个来源/);
+  const alert = page.getByRole('alert').filter({ hasText: /Notion/ });
+  await expect(alert).toContainText('未能读取 Notion 连接状态');
+  await expect(alert).not.toContainText('上次');
+  await page.getByRole('button', { name: /重试/ }).click();
+  await expect(row).toContainText(/2\s*个来源/);
+  await expect(alert).toHaveCount(0);
+  await row.click();
+  await page.getByRole('button', { name: /管理已挂载来源/ }).click();
+  await expect(page.getByText('新增范围', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Notion', exact: true }).click();
+  await page.getByRole('button', { name: '资源链接', exact: true }).click();
+  await expect(row).toContainText(/2\s*个来源/);
+  expect(f.calls.every(call => call.startsWith('GET '))).toBe(true);
+});
 
 test('missing server due observation reports connected with unavailable sync status', async ({ page }) => {
   const f = await fixture(page, true);

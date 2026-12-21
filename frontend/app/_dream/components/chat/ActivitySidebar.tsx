@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: preserve the scroll viewport, identify destructive actions and show failed deletes in place.
 // [Input] Chat-owned activity rows, independent read states, history groups and original navigation/delete callbacks.
 // [Output] Theme-adaptive 20rem sidebar or accessible full-width mobile drawer with one list scroller and display menu.
 // [Pos] Chat activity presentation; no task control, notification persistence or Agent transport ownership.
@@ -30,6 +31,7 @@ interface Props {
   groups: Array<{ label: string; threads: ChatHistoryThread[] }>;
   activeThreadId: string | null;
   deletingThreadId: string | null;
+  deleteFailedId?: string | null;
   historyLoading: boolean;
   historyLoadingMore: boolean;
   historyError: boolean;
@@ -123,7 +125,10 @@ export default function ActivitySidebar(props: Props) {
         setMenu(null); menuButtonRef.current?.focus();
       }
     };
-    const hide = () => setMenu(null);
+    const hide = () => {
+      setMenu(null);
+      if (menuRef.current?.contains(document.activeElement)) menuButtonRef.current?.focus({preventScroll: true});
+    };
     const visibility = () => { if (document.visibilityState === 'hidden') setMenu(null); };
     document.addEventListener('pointerdown', handleOutside);
     window.addEventListener('resize', hide);
@@ -147,8 +152,11 @@ export default function ActivitySidebar(props: Props) {
   const selectedSources = (['scheduled', 'chat', 'dream'] as const).filter((source) => props.filters[source] && (!isReactNativeHost() || source !== 'dream'));
   const title = (value: string | null) => value || t('chat.history.fallbackTitle');
   const time = (at: number) => Number.isFinite(at) ? new Intl.DateTimeFormat(getDateLocale(i18n.language), { hour: '2-digit', minute: '2-digit' }).format(at) : '';
-  const deleteButton = (id: string) => <button type="button" className="activity-sidebar__delete" aria-label={t('chat.history.deleteThread')} title={t('chat.history.deleteThread')}
-    disabled={props.deletingThreadId === id} onClick={(event) => props.onDeleteThread(event, id)}><IconX /></button>;
+  const deleteButton = (id: string, name: string) => <>
+    <button type="button" className="activity-sidebar__delete" aria-label={t('chat.history.deleteThread') + ' · ' + name} title={t('chat.history.deleteThread')}
+      disabled={props.deletingThreadId === id} onClick={event => props.onDeleteThread(event, id)}><IconX aria-hidden="true"/></button>
+    {props.deleteFailedId === id ? <span className="activity-sidebar__feedback activity-sidebar__feedback--error" role="alert">{t('chat.history.deleteFailed')}</span> : null}
+  </>;
 
   return <aside id="chat-activity-sidebar" ref={panelRef} className={`activity-sidebar${props.isMobile ? ' activity-sidebar--mobile' : ''}`}
     role={props.isMobile ? 'dialog' : undefined} aria-modal={props.isMobile ? true : undefined} aria-labelledby="chat-activity-title" inert={props.searchOpen ? true : undefined}>
@@ -173,7 +181,7 @@ export default function ActivitySidebar(props: Props) {
             aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={() => {
               if (menu) { closeMenu(); return; }
               const rect = menuButtonRef.current!.getBoundingClientRect();
-              setMenu({ top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 208)), right: Math.max(8, window.innerWidth - rect.right), scrollTop: bodyRef.current?.scrollTop ?? 0 });
+              setMenu({ top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 208)), right: Math.max(8, Math.min(window.innerWidth - rect.right, window.innerWidth - 13 * parseFloat(getComputedStyle(document.documentElement).fontSize) - 8)), scrollTop: bodyRef.current?.scrollTop ?? 0 });
             }}><IconMoreHorizontal /></button>
         </div>
         {props.filters.priority ? <>
@@ -187,7 +195,7 @@ export default function ActivitySidebar(props: Props) {
                 <span className="activity-sidebar__title">{title(row.title)}</span><span className="activity-sidebar__metadata">{t(`chat.activity.source.${row.source}`)}{row.source === 'scheduled' ? ` · ${t('chat.activity.today')}` : ''}
                   {row.state ? ` · ${row.stale ? `${t('chat.activity.lastState')}：` : ''}${t(row.state === 'running' ? 'chat.activity.taskRunning' : `chat.activity.state.${row.state}`)}` : ''}{time(row.activityAt) ? ` · ${time(row.activityAt)}` : ''}</span>
               </button>}
-            {row.source === 'chat' ? deleteButton(row.id) : null}
+            {row.source === 'chat' ? deleteButton(row.id, title(row.title)) : null}
           </div>)}
           {selectedSources.map((source) => {
             const state = props.sources[source];
@@ -207,7 +215,7 @@ export default function ActivitySidebar(props: Props) {
       {props.groups.map((group) => <section key={group.label} aria-label={group.label}><h3 className="activity-sidebar__date-heading">{group.label}</h3>
         {group.threads.map((thread) => <div className="activity-sidebar__row" data-activity-key={`history:${thread.id}`} key={thread.id}>
           <button type="button" className="activity-sidebar__row-main" aria-current={thread.id === props.activeThreadId ? 'page' : undefined} onClick={() => props.onSelectThread(thread.id)} title={title(thread.title)}><span className="activity-sidebar__title">{title(thread.title)}</span></button>
-          {deleteButton(thread.id)}
+          {deleteButton(thread.id, title(thread.title))}
         </div>)}
       </section>)}
       {props.historyLoadingMore ? <p className="activity-sidebar__feedback" role="status">{t('chat.activity.historyLoading')}</p> : null}
@@ -215,7 +223,7 @@ export default function ActivitySidebar(props: Props) {
       {!props.historyLoading && !props.historyError && !props.historyLoadingMore && !props.historyMoreError && props.groups.length > 0 && !props.hasMoreHistory ? <p className="activity-sidebar__feedback activity-sidebar__end">{t('chat.history.allShown')}</p> : null}
       {props.hasMoreHistory && !props.historyLoadingMore && !props.historyMoreError ? <button type="button" className="activity-sidebar__load-more" onClick={props.onHistoryMore}>{t('chat.activity.moreHistory')}</button> : null}
     </div>
-    {menu ? <div ref={menuRef} role="menu" aria-label={t('chat.activity.display')} className="activity-sidebar__menu" style={{ top: menu.top, right: menu.right }} onKeyDown={(event) => {
+    {menu ? <div ref={menuRef} role="menu" aria-label={t('chat.activity.display')} className="activity-sidebar__menu" style={{ top: menu.top, right: menu.right, maxHeight: 'calc(100dvh - ' + (menu.top + 8) + 'px)' }} onKeyDown={(event) => {
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault(); const items = focusableWithin(event.currentTarget); const index = items.indexOf(document.activeElement as HTMLElement);
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;

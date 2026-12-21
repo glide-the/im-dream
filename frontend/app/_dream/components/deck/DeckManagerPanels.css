@@ -1,3 +1,5 @@
+/* [Sync] 2026-12-18: Keep related conversations and dismissal controls accessible in the browser modal at short heights. */
+/* [Sync] 2026-12-18: Present one launcher title with aligned actions and purpose. */
 /* [Input] Ink & Memory theme tokens, Deck设计需求.pdf pages 1-2, and Deck home/detail markup. */
 /* [Output] Published-clean Deck home plus Work rows, menus, related-Chat previews, switches, and dialogs. */
 /* [Pos] Deck management presentation in frontend/app/_dream/components/deck. */
@@ -79,6 +81,25 @@
   min-height: 3.5rem;
   padding-top: 0.35rem;
 }
+
+.deck-manager-home--launcher .deck-manager-home__topbar {
+  padding-top: clamp(.75rem, 3vw, 1.75rem);
+  gap: .5rem 1rem;
+  flex-wrap: wrap;
+}
+.deck-manager-home--launcher .deck-manager-home__topbar h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+.deck-manager-home--launcher .deck-manager-home__top-actions { margin-inline-start: auto; }
+.deck-manager-home--launcher .deck-manager-home__header { padding: .25rem 0 .875rem; }
+.deck-manager-home--launcher .deck-manager-home__header p { margin: 0; line-height: 1.6; }
+.deck-manager-home--launcher .deck-manager-search--launcher { margin-top: 0; }
 
 .deck-manager-home__section-label {
   background: color-mix(in srgb, var(--color-bg-hover) 76%, transparent);
@@ -839,21 +860,34 @@ button.deck-manager-preview__example:disabled {
   outline-offset: 2px;
 }
 
-.deck-manager-dialog-backdrop { align-items: center; background: var(--color-bg-overlay); display: flex; inset: 0; justify-content: center; padding: 1rem; position: fixed; z-index: 9999; }
+.deck-manager-related-dialog::backdrop { background: var(--color-bg-overlay); }
 .deck-manager-dialog { background: var(--color-bg-surface-solid); border: 1px solid color-mix(in srgb, var(--color-border-paper) 58%, transparent); border-radius: 0.9rem; box-shadow: 0 4px 12px var(--color-shadow-medium); color: var(--color-text-primary); max-width: 25rem; padding: 1.5rem; width: 100%; }
 .deck-manager-dialog h2 { font-size: 1.1rem; margin: 0; }
 .deck-manager-dialog__actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
 .deck-manager-dialog__actions button { border-radius: 999px; cursor: pointer; font: inherit; font-size: 0.78rem; font-weight: 650; min-height: 44px; padding: 0.62rem 0.95rem; }
 .deck-manager-dialog__actions .deck-manager-primary-action { background: var(--color-text-primary); border: 1px solid var(--color-text-primary); color: var(--color-bg-app); }
-.deck-manager-related-dialog { box-sizing: border-box; max-height: min(42rem, calc(100vh - 2rem)); max-width: 38rem; overflow: hidden; padding: 0; }
+.deck-manager-related-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  max-height: min(42rem, calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  width: calc(100% - 2rem);
+  max-width: 38rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.deck-manager-related-dialog button { min-height: 44px; min-width: 0; overflow-wrap: anywhere; }
+.deck-manager-related-dialog button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.deck-manager-related-dialog .deck-manager-details-dialog__close { flex-shrink: 0; }
 .deck-manager-related-dialog__header { align-items: flex-start; border-bottom: 1px solid color-mix(in srgb, var(--color-border-paper) 45%, transparent); display: flex; gap: 1rem; justify-content: space-between; padding: 1.15rem 1.25rem 0.95rem; }
 .deck-manager-related-dialog__header > div { display: grid; gap: 0.24rem; min-width: 0; }
 .deck-manager-related-dialog__eyebrow { color: var(--color-text-muted); font-size: 0.7rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-manager-related-dialog__description { color: var(--color-text-secondary); font-size: 0.78rem; line-height: 1.5; margin: 0; padding: 0.85rem 1.25rem 0.35rem; }
-.deck-manager-related-dialog__body { max-height: min(24rem, calc(100vh - 18rem)); min-height: 8rem; overflow-y: auto; padding: 0.55rem 0.85rem 0.85rem; }
+.deck-manager-related-dialog__body { max-height: min(24rem, calc(100dvh - 18rem)); min-height: 8rem; overflow-y: auto; padding: 0.55rem 0.85rem 0.85rem; }
 .deck-manager-related-dialog__loading { align-items: center; color: var(--color-text-muted); display: flex; font-size: 0.78rem; gap: 0.6rem; justify-content: center; min-height: 8rem; }
 .deck-manager-related-dialog__error { align-items: center; background: color-mix(in srgb, var(--color-state-error) 8%, transparent); border-radius: 0.7rem; color: var(--color-state-error); display: flex; font-size: 0.76rem; gap: 0.7rem; justify-content: space-between; margin: 0.35rem; padding: 0.75rem; }
-.deck-manager-related-dialog__error button { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; font-weight: 700; min-height: 36px; }
+.deck-manager-related-dialog__error button { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; font-weight: 700; min-width: 44px; }
 .deck-manager-related-dialog__empty { align-items: center; color: var(--color-text-muted); display: flex; flex-direction: column; font-size: 0.76rem; gap: 0.45rem; justify-content: center; min-height: 8rem; text-align: center; }
 .deck-manager-related-dialog__empty svg { font-size: 1.25rem; }
 .deck-manager-related-dialog__empty strong { color: var(--color-text-primary); font-size: 0.84rem; }
@@ -922,7 +956,8 @@ button.deck-manager-preview__example:disabled {
   .deck-manager-dialog__actions button { width: 100%; }
   .deck-manager-related-dialog__footer { align-items: stretch; flex-direction: column; }
   .deck-manager-related-dialog__footer p { max-width: none; }
-  .deck-manager-related-dialog__footer > div { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .deck-manager-related-dialog__footer > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .deck-manager-related-dialog .deck-manager-related-list__delete { min-width: 44px; justify-content: center; }
   .deck-manager-related-list__delete span { display: none; }
   .deck-manager-preview { max-width: none; }
   .deck-manager-preview__title-row { display: grid; }
@@ -939,6 +974,10 @@ button.deck-manager-preview__example:disabled {
   }
   .deck-manager-preview__example { grid-template-columns: auto minmax(0, auto) minmax(0, 1fr) auto; }
   .deck-manager-preview__info div { grid-template-columns: 6rem minmax(0, 1fr); }
+}
+
+@media (max-height: 32rem) {
+  .deck-manager-related-dialog__body { max-height: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

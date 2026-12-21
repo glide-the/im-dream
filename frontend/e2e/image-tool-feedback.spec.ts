@@ -1,12 +1,43 @@
+// [Sync] 2026-12-19: Measure the explicit approval badge, key hints and acknowledged success against the rendered dock in each appearance.
 // [Input] Production image tool rows and pending-confirmation resolver, with isolated stream parts.
 // [Output] Visible Chrome checks for error recovery text, interrupted history and native execution ownership.
 // [Pos] Provider-free component verification; no model, database or completed image fixture.
 // [Sync] 2026-10-11: verify review fixes through actual rendered components and the shared confirmation resolver.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
 test.use({ channel: 'chrome' });
+
+async function expectDockContrast(dock: Locator, label: string) {
+  const target = dock.getByText(label, { exact: true });
+  await expect(target).toBeVisible();
+  const ratio = await target.evaluate(element => {
+    const layers: string[] = [];
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.opacity !== '1' || style.backgroundImage !== 'none' || style.filter !== 'none') {
+        throw new Error('Unexpected opacity or effect on ' + element.textContent);
+      }
+      layers.unshift(style.backgroundColor);
+      if (node.getAttribute('role') === 'alertdialog') break;
+    }
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const paint = (color: string) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+    const luminance = () => {
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      if (a !== 255) throw new Error('Expected opaque confirmation paper');
+      const linear = (v: number) => v <= 10 ? v / 255 / 12.92 : ((v / 255 + .055) / 1.055) ** 2.4;
+      return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
+    };
+    layers.forEach(paint);
+    const background = luminance();
+    paint(getComputedStyle(element).color);
+    const foreground = luminance();
+    return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+  });
+  expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+}
 
 test('image failures retain actionable feedback and native execution never asks for local approval', async ({ page }) => {
   const errors: string[] = [];
@@ -47,6 +78,11 @@ test('image failures retain actionable feedback and native execution never asks 
         toolName:explicit.toolName,input:explicit.input},threadId:'owned-feedback-thread',onSettled:()=>{}})));
   `;
   const server = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
+    cacheDir: test.info().outputPath('vite-cache'),
+    optimizeDeps: {
+      entries: ['app/_dream/components/chat/ToolMessagePart.tsx', 'app/_dream/components/chat/ToolConfirmationDock.tsx', 'app/_dream/i18n.ts'],
+      include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'react-i18next', 'i18next', 'ai'],
+    },
     logLevel: 'silent', server: { host: '127.0.0.1', port: 0, strictPort: true }, plugins: [{
       name: 'owned-image-feedback',
       configureServer(vite) { vite.middlewares.use(async (req, res, next) => {
@@ -74,6 +110,26 @@ test('image failures retain actionable feedback and native execution never asks 
     await expect(page.getByRole('alertdialog')).not.toHaveAccessibleName(/mcp__image_gen/);
     expect(await page.evaluate(() => (window as unknown as { confirmationChecks: unknown }).confirmationChecks))
       .toEqual({ nativeManual: null, nativePending: null, explicitManual: 'confirm', ordinaryManual: 'confirm' });
+    const dock = page.getByRole('alertdialog');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const checkThemes = async (labels: string[]) => {
+      for (const theme of ['light', 'dark', 'system']) {
+        await page.evaluate(value => {
+          if (value === 'system') document.documentElement.removeAttribute('data-theme');
+          else document.documentElement.setAttribute('data-theme', value);
+        }, theme);
+        for (const label of labels) await expectDockContrast(dock, label);
+      }
+    };
+    await checkThemes(['待授权', 'ESC', '⌘⏎']);
+    const approvals: unknown[] = [];
+    await page.route('**/api/claude-agent/tool-confirm', async route => {
+      approvals.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true, approved: true } });
+    });
+    await page.keyboard.press('Control+Enter');
+    await checkThemes(['已同意']);
+    expect(approvals).toEqual([{ thread_id: 'owned-feedback-thread', tool_call_id: 'tool-owned', approved: true }]);
     expect(errors).toEqual([]);
   } finally { await server.close(); }
 });

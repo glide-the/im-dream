@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Scope the saved Writing snapshot to its submission, rejecting stale panel or note changes.
+// [Sync] 2026-12-19: Reconcile idle task history through the existing turn checks without replacing its composer.
 // [Sync] 2026-11-27: 其他端仍在执行时保留草稿，释放后自动恢复历史与发送。
 // [Sync] 2026-11-26: surface unreconciled earlier sends and remove rejected optimistic rows.
 // [Sync] 2026-11-26: reconcile the current Thread's navigation summaries with input dispatch receipts.
@@ -28,7 +30,7 @@
 // [Sync] 2026-11-19: start passive task-link and input observations after history restoration.
 // [Sync] 2026-11-19: share the composer configuration GET and reread independently after a model save.
 // [Sync] 2026-10-14: forward Reflections preview tags to the existing Analysis page.
-import { browserRequestHeaders } from '../../lib/browserSession';
+import { browserRequestHeaders, getBrowserCsrfToken } from '../../lib/browserSession';
 import { readWebSystemConfig } from '../../api/systemConfigApi';
 // [Sync] 2026-10-28: share the existing outgoing DTO builder; retain pending-data ownership and public transport.
 import {readThreadTools} from '../../hooks/useChatToolSelection';
@@ -108,7 +110,7 @@ import { fetchTaskSessionLinks, type TaskSessionLinksSnapshot } from './taskSess
 // [Sync] 2026-09-07: keep live turn identities in a ref so metadata replay cannot
 //                    recreate the recovery callback and abort an active reconnect stream.
 // [Sync] 2026-09-29: pair a compact full-Thread turn index with the paged message scroller and left navigation rail.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChat } from '@ai-sdk/react';
 import {
@@ -225,6 +227,8 @@ interface ChatPanelProps {
   historyLoadingContent?: ReactNode;
   /** Incremented by ChatView when /status reports lifecycle=running — triggers SSE reconnect. */
   reconnectStreamNonce?: number;
+  /** Task sidebars observe remote updates while their local composer is idle. */
+  idleHistoryRefreshMs?: number;
   /** Exact historical tool calls proven absent from the runtime confirmation store. */
   initialSettledToolCallIds?: ReadonlySet<string>;
   /** Exact historical tool calls still owned by the active runtime turn. */
@@ -257,6 +261,8 @@ interface ChatPanelProps {
   /** Current EditorState snapshot forwarded to the backend agent runner via editor_state request field. */
   editorState?: Record<string, unknown> | null;
   ensureEditorSessionPersisted?: () => Promise<void>;
+  prepareWritingContext?: () => Promise<Record<string, unknown>>;
+  writingRequest?: number;
   /** Called after an editor write tool is confirmed so the Writing view can reload from the database. */
   onEditorWriteConfirmed?: (toolCallId: string) => void;
   /** Optional task focus action for hosts that keep message-level subagent navigation. */
@@ -278,6 +284,7 @@ interface ChatPanelProps {
 }
 
 export interface ChatPanelRecoverySnapshot {
+  onApplied?: () => void;
   messages: UIMessage[];
   settledToolCallIds: ReadonlySet<string>;
   runtimePendingToolCallIds: ReadonlySet<string>;
@@ -313,6 +320,7 @@ export default function ChatPanel({
   isLoading = false,
   historyLoadingContent,
   reconnectStreamNonce = 0,
+  idleHistoryRefreshMs,
   initialSettledToolCallIds = EMPTY_TOOL_CALL_IDS,
   initialRuntimePendingToolCallIds = EMPTY_TOOL_CALL_IDS,
   initialRuntimeRunning = false,
@@ -332,6 +340,8 @@ export default function ChatPanel({
   onConversationSettled,
   editorState,
   ensureEditorSessionPersisted,
+  prepareWritingContext,
+  writingRequest,
   onEditorWriteConfirmed,
   onOpenSubagentTask,
   onOpenTaskThread,
@@ -364,6 +374,12 @@ export default function ChatPanel({
   const [threadInputs, setThreadInputs] = useState<ThreadInputEntry[]>([]);
   const queueCardEntries = threadInputs.filter(isThreadInputQueueCard);
   const [inputOwnerLocal, setInputOwnerLocal] = useState(false);
+  const [failedWritingRequest, setFailedWritingRequest] = useState<number>();
+  const writingSource = useRef({prepareWritingContext, writingRequest});
+  useLayoutEffect(() => {
+    writingSource.current = {prepareWritingContext, writingRequest};
+    return () => { writingSource.current = {prepareWritingContext: undefined, writingRequest: undefined}; };
+  }, [prepareWritingContext, writingRequest]);
   const [threadInputError, setThreadInputError] = useState<string | null>(null);
   const [remoteRunning, setRemoteRunning] = useState(false);
   const [queueCheckPending, setQueueCheckPending] = useState(false);
@@ -559,10 +575,20 @@ export default function ChatPanel({
         if (!lastMessage) {
           return { body: body ?? {} };
         }
+        // Read the current Deck and Agent when dispatching. Only the note belongs to this specific send.
         const requestContext = requestContextRef.current;
-
-        const pending=getPendingData();
-        const requestBody:ChatApiSchemaRequestBody=buildClaudeChatRequest({id,message:lastMessage,context:{...requestContext,tools:pending?.tools??readThreadTools(threadId)},attachments:pending?.rawAttachments,toolChoice:pending?.toolChoice});
+        const snapshot = body?.editor_state as Record<string, unknown> | undefined;
+        const pending = getPendingData();
+        const requestBody: ChatApiSchemaRequestBody = buildClaudeChatRequest({
+          id,
+          message: lastMessage,
+          context: {...requestContext,
+            editorState: snapshot ?? requestContext.editorState,
+            tools: pending?.tools ?? readThreadTools(threadId),
+          },
+          attachments: pending?.rawAttachments,
+          toolChoice: pending?.toolChoice,
+        });
 
         setTimeout(() => {
           pendingDataRef.current = null;
@@ -599,11 +625,23 @@ export default function ChatPanel({
     if (historyPending) throw new Error('CHAT_HISTORY_PENDING');
     if (remoteRunning) throw new Error('CHAT_CONTINUATION_BUSY');
     if (claudeThreadStopPending(threadId)) throw new Error('CHAT_STOP_PENDING');
+    let snapshot: Record<string, unknown> | undefined;
+    const prepareNote = async () => {
+      if (!prepareWritingContext) return;
+      try {
+        snapshot = await prepareWritingContext();
+        if (writingSource.current.prepareWritingContext !== prepareWritingContext) throw new Error('Writing panel changed');
+        setFailedWritingRequest(undefined);
+      } catch (failure) {
+        if (writingSource.current.writingRequest === writingRequest) setFailedWritingRequest(writingRequest);
+        throw failure;
+      }
+    };
     await sendCoordinatedChatUserMessage(message, options, {
       onConversationStart,
       setToolChoice: setCurrentToolChoice,
       setPendingData: (value) => { pendingDataRef.current = {...value,tools:value.tools??readThreadTools(threadId)}; },
-      ensureEditorSessionPersisted: editorState ? ensureEditorSessionPersisted : undefined,
+      ensureEditorSessionPersisted: prepareWritingContext ? prepareNote : editorState ? ensureEditorSessionPersisted : undefined,
       incrementTurnGeneration: () => { turnGenerationRef.current += 1; },
       dispatch: async (outgoing) => {
         const identity = JSON.stringify([threadId, outgoing.parts, options.rawAttachments, options.toolChoice, options.tools??readThreadTools(threadId)]);
@@ -611,7 +649,7 @@ export default function ChatPanel({
         continuationMessageIds.current.set(identity, id);
         continuationErrorRef.current = null;
         const hadMessage = messagesRef.current.some((item) => item.id === id);
-        await sendMessage({ ...outgoing, id });
+        await sendMessage({ ...outgoing, id }, snapshot ? {body: {editor_state: snapshot}} : undefined);
         const failure = continuationErrorRef.current as Error | null;
         if (failure) {
           if (['CHAT_CONTINUATION_BUSY', 'CHAT_INPUT_RECONCILIATION_REQUIRED'].includes(readClaudeAgentErrorCode(failure) ?? '')
@@ -626,7 +664,7 @@ export default function ChatPanel({
         continuationMessageIds.current.delete(identity);
       },
     });
-  }, [editorState, ensureEditorSessionPersisted, historyPending, onConversationStart, remoteRunning, sendMessage, setMessages, threadId, threadInputs]);
+  }, [editorState, ensureEditorSessionPersisted, prepareWritingContext, writingRequest, historyPending, onConversationStart, remoteRunning, sendMessage, setMessages, threadId, threadInputs]);
 
   // Share/export — expose the live message snapshot to the chat-export registry so
   // ChatView's share dialog can render the current conversation as a long image
@@ -777,16 +815,24 @@ export default function ChatPanel({
     });
   }, [claimQueuedPrompt, historyPending, queuedAttachments, queuedPrompt, queuedPromptNonce, queuedToolChoice, queuedTools, sendUserMessage, submissionStopPending, threadId]);
 
-  const recoverAuthoritativeHistory = useCallback(async (refreshInputs = true): Promise<ChatPanelRecoverySnapshot | undefined> => {
+  const historyReads = useRef(0);
+  const historyRequest = useRef(0);
+  const recoverAuthoritativeHistory = useCallback(async (
+    refreshInputs = true,
+    idleRead?: { isCurrent: () => boolean; onAccepted: (snapshot: ChatPanelRecoverySnapshot) => void },
+  ): Promise<ChatPanelRecoverySnapshot | undefined> => {
+    if (idleRead && historyReads.current) return undefined;
+    const request = ++historyRequest.current;
     const requestedAt: ChatHistoryRecoveryCheckpoint = {
       threadId,
       reconnectNonce: lastReconnectNonceRef.current,
       turnGeneration: turnGenerationRef.current,
     };
-    const recovery = onReconnectCompleteRef.current?.();
-    if (recovery === undefined) return undefined;
+    historyReads.current += 1;
     try {
-      const snapshot = await Promise.resolve(recovery);
+      const snapshot = await onReconnectCompleteRef.current?.();
+      if (!chatPanelMountedRef.current) return undefined;
+      if (idleRead && (request !== historyRequest.current || !idleRead.isCurrent())) return undefined;
       const current: ChatHistoryRecoveryCheckpoint = {
         threadId,
         reconnectNonce: lastReconnectNonceRef.current,
@@ -797,6 +843,8 @@ export default function ChatPanel({
       if (!shouldApplyChatHistoryRecoverySnapshot(requestedAt, current, recoveredMessages)) {
         return undefined;
       }
+      // Applying the page can synchronously invalidate the old idle observer.
+      idleRead?.onAccepted(snapshot);
       setSettledToolCallIds((settled) => {
         const next = new Set(settled);
         snapshot.settledToolCallIds.forEach((toolCallId) => next.add(toolCallId));
@@ -824,11 +872,14 @@ export default function ChatPanel({
       setHistoryPage((currentPage) => recovered.overlapsLoadedWindow
         ? { ...currentPage, latestMessageId: recoveredPage.latestMessageId }
         : recoveredPage);
+      snapshot.onApplied?.();
       if (refreshInputs && document.visibilityState === 'visible') refreshThreadInputsInBackground();
       if (!snapshot.running) onConversationSettledRef.current?.();
       return snapshot;
     } catch {
       return undefined;
+    } finally {
+      historyReads.current -= 1;
     }
   }, [refreshThreadInputsInBackground, threadId]);
 
@@ -1148,6 +1199,29 @@ export default function ChatPanel({
     return () => { taskSessionLinksRequestRef.current += 1; };
   }, [active, historyPending, refreshTaskSessionLinks]);
 
+  const observeIdleHistory = idleHistoryRefreshMs !== undefined && active && status === 'ready'
+    && !chatLoading && !remoteRunning && !isReloadingAfterError && !isLoadingOlderHistory
+    && runtimePendingToolCallIds.size === 0;
+  useEffect(() => {
+    if (!observeIdleHistory || idleHistoryRefreshMs === undefined) return;
+    let current = true;
+    const visible = () => current && document.visibilityState === 'visible';
+    const timer = window.setInterval(() => {
+      if (!visible()) return;
+      // Explicit recovery takes priority. Idle reads never poll the input queue.
+      void recoverAuthoritativeHistory(false, {
+        isCurrent: visible,
+        onAccepted: snapshot => {
+          if (snapshot.running) setReconnectRetryNonce(value => value + 1);
+          else if (snapshot.historyPage && snapshot.historyPage.latestMessageId !== historyPage.latestMessageId) {
+            void refreshTaskSessionLinks(true);
+          }
+        },
+      });
+    }, idleHistoryRefreshMs);
+    return () => { current = false; window.clearInterval(timer); };
+  }, [observeIdleHistory, idleHistoryRefreshMs, recoverAuthoritativeHistory, historyPage.latestMessageId, refreshTaskSessionLinks, threadId]);
+
   const previousTaskSessionBusyRef = useRef(agentBusy);
   useEffect(() => {
     const wasBusy = previousTaskSessionBusyRef.current;
@@ -1236,15 +1310,18 @@ export default function ChatPanel({
   }, [deckId, editDraftRecovery, effectiveToolChoice, inputFailureText, refreshThreadInputsInBackground, threadId, voiceId]);
 
   const openQueuedInputInSideChat = useCallback(async (entry: ThreadInputEntry) => {
+    const scope = getBrowserCsrfToken();
     try {
       const task = await moveThreadInputToSideTask(threadId, entry);
-      setThreadInputError(task.error_code ? t('chat.inputQueue.sideChatLaunchFailed') : null);
+      if (!chatPanelMountedRef.current || scope !== getBrowserCsrfToken()) return;
+      setThreadInputError(task.launch_status === 'failed' ? t('chat.inputQueue.sideChatLaunchFailed')
+        : task.error_code ? t('chat.taskSessionNavigation.firstReplyUnknown') : null);
       onOpenTaskThread?.(task.thread_id);
     } catch (error) {
       setThreadInputError(inputFailureText(error));
       throw error;
     } finally {
-      refreshThreadInputsInBackground();
+      if (chatPanelMountedRef.current && scope === getBrowserCsrfToken()) refreshThreadInputsInBackground();
     }
   }, [inputFailureText, onOpenTaskThread, refreshThreadInputsInBackground, t, threadId]);
 
@@ -1636,6 +1713,11 @@ export default function ChatPanel({
           {t('chat.continuation.preparing')}
         </div> : null}
         {remoteRunning && <div role="status">{t('chat.continuation.busy')}</div>}
+        {failedWritingRequest !== undefined && failedWritingRequest === writingRequest && prepareWritingContext ? (
+          <div role="alert" style={{padding: '0.45rem 0.75rem', color: 'var(--color-state-danger)', fontSize: '0.875rem'}}>
+            {t('chat.writingContextUnavailable')}
+          </div>
+        ) : null}
         {threadInputError ? (
           <div role="alert" className="chat-input-queue-error" style={{
             boxSizing: 'border-box', width: '100%', display: 'flex', alignItems: 'center',

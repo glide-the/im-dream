@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Measure the localized accessible copy action on the Chinese task reply.
 // [Input] Production task-session navigation components, local Chrome and persisted business-link fixtures.
 // [Output] Verify source action anchoring, compact created-task rows inside the assistant reply, navigation and responsive bounds.
 // [Pos] Isolated browser presentation test for Chat task-session navigation.
@@ -99,7 +100,9 @@ test('task-session navigation matches the source marker and created-task list in
     await expect(assistant.getByRole('region', { name: '此对话创建的任务' })).toHaveCount(1);
     const listBox = await list.boundingBox();
     const assistantBox = await assistant.boundingBox();
-    const actionBox = await assistant.getByTitle('Copy').boundingBox();
+    const copy = assistant.getByRole('button', { name: '复制', exact: true });
+    await expect(copy).toHaveAttribute('title', '复制');
+    const actionBox = await copy.boundingBox();
     expect(listBox).not.toBeNull();
     expect(assistantBox).not.toBeNull();
     expect(actionBox).not.toBeNull();

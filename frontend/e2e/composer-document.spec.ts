@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Exercise native state delivery and keyboard capture in the same task, including composition and disabled transitions.
 // [Sync] 2026-10-29: cover a nonempty Agent example in the first native ready-state message.
 // [Input] Production Next editor-only document and the original MarkdownInputEditor.
 // [Output] Technical evidence for rich Markdown, edit acknowledgements, IME/keyboard, theme and document reload.
@@ -11,7 +12,10 @@ const diagnostics=new WeakMap<Page,string[]>();
 const test=baseTest.extend<{initialDraft:string}>({initialDraft:['',{option:true}]});
 test.use({channel:'chrome',actionTimeout:10_000});
 type Event={type:string;documentId:string;eventCount?:number;value?:string;height?:number};
-declare global {interface Window {__composerFixture:{events:Event[];state:ComposerDocumentState};}}
+declare global {interface Window {
+  __composerFixture:{events:Event[];state:ComposerDocumentState};
+  ReactNativeWebView?:{postMessage:(message:string)=>void};
+}}
 async function sendState(page:Page,patch:Partial<ComposerDocumentState>) {
   await page.evaluate(patch=>{
     const fixture=window.__composerFixture;
@@ -97,6 +101,110 @@ test('active Skill-menu keys only report selection intent and preserve the origi
   await sendState(page,{skillMenuOpen:false,eventCount:await editCount(page)});
   await editor.press('Enter');
   await expect.poll(()=>page.evaluate(()=>window.__composerFixture.events.filter(event=>event.type==='submit').length)).toBe(1);
+});
+// Dispatch the bridge delivery and key without yielding to a React render. Check
+// cancellation at the target before Tiptap handles its own Shift+Enter shortcut.
+async function immediateKeys(page:Page,patch:Partial<ComposerDocumentState>,keys:{key:string;shiftKey?:boolean}[]){
+  return page.getByRole('textbox',{name:'Document draft'}).evaluate((element,{patch,keys})=>{
+    const {events,state}=window.__composerFixture;
+    const next={...state,revision:state.revision+1,...patch};
+    window.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(next)}));
+    return keys.map(init=>{
+      const from=events.length;
+      const key=new KeyboardEvent('keydown',{...init,bubbles:true,cancelable:true});
+      let prevented:boolean|null=null;
+      element.addEventListener('keydown',()=>{prevented=key.defaultPrevented;},{capture:true,once:true});
+      element.dispatchEvent(key);
+      return {prevented,events:events.slice(from)};
+    });
+  },{patch,keys});
+}
+test('the next key uses the accepted menu state before another render',async({page})=>{
+  const editor=page.getByRole('textbox',{name:'Document draft'});
+  await sendState(page,{value:'/compact',skillMenuOpen:true});
+  await expect(editor).toHaveText('/compact');
+  const [enter]=await immediateKeys(page,{skillMenuOpen:false},[{key:'Enter'}]);
+  const events=enter.events.map(event=>event.type);
+  expect(events).toEqual(['submit']);
+  expect(enter.prevented).toBe(true);
+  await expect(editor).toHaveText('/compact');
+});
+test('immediate menu opening accepts only current-document strictly newer revisions',async({page})=>{
+  const editor=page.getByRole('textbox',{name:'Document draft'});
+  await sendState(page,{value:'/compact',skillMenuOpen:false,revision:4});
+  await expect(editor).toHaveText('/compact');
+  const documentId=await page.evaluate(()=>window.__composerFixture.state.documentId);
+  for(const patch of [
+    {skillMenuOpen:true,revision:5},
+    {skillMenuOpen:false,revision:4},
+    {skillMenuOpen:false,revision:5},
+    {skillMenuOpen:false,revision:8,documentId:'old-document'},
+  ]){
+    const [enter]=await immediateKeys(page,patch,[{key:'Enter'}]);
+    expect(enter).toEqual({prevented:true,events:[{type:'keydown',key:'Enter',documentId}]});
+  }
+  const [closed]=await immediateKeys(page,{skillMenuOpen:false,revision:6},[{key:'Enter'}]);
+  expect(closed).toEqual({prevented:true,events:[{type:'submit',documentId}]});
+  await expect(editor).toHaveText('/compact');
+});
+test('immediate Shift+Enter after menu closure reaches the original editor and inserts a hard break',async({page})=>{
+  const editor=page.getByRole('textbox',{name:'Document draft'});
+  await sendState(page,{value:'/compact',skillMenuOpen:true});
+  await expect(editor).toHaveText('/compact');
+  await editor.press('End');
+  const [shiftEnter]=await immediateKeys(page,{skillMenuOpen:false},[{key:'Enter',shiftKey:true}]);
+  expect(shiftEnter.prevented).toBe(false);
+  expect(shiftEnter.events.filter(event=>event.type==='keydown'||event.type==='submit')).toEqual([]);
+  await page.keyboard.type('Next line');
+  await expect(editor.locator('p')).toHaveCount(1);
+  await expect(editor.locator('p br')).toHaveCount(1);
+  await expect(editor).toContainText('Next line');
+  const events=await page.evaluate(()=>window.__composerFixture.events);
+  expect(events.filter(event=>event.type==='keydown'||event.type==='submit')).toEqual([]);
+  expect(events.filter(event=>event.type==='change').at(-1)?.value).toMatch(/\/compact.*\nNext line/);
+});
+test('immediate disable blocks both Enter variants without inserting a paragraph or trapping Tab',async({page})=>{
+  const editor=page.getByRole('textbox',{name:'Document draft'});
+  await sendState(page,{value:'Owned draft',skillMenuOpen:false});
+  await expect(editor).toHaveText('Owned draft');
+  await editor.press('End');
+  const original=await editor.innerHTML();
+  const count=await editCount(page);
+  const result=await immediateKeys(page,{disabled:true,skillMenuOpen:true},[
+    {key:'Enter'},{key:'Enter',shiftKey:true},{key:'Tab'},
+  ]);
+  expect(result).toEqual([{prevented:true,events:[]},{prevented:true,events:[]},{prevented:false,events:[]}]);
+  await expect(editor).toHaveAttribute('contenteditable','false');
+  expect(await editor.innerHTML()).toBe(original);
+  expect(await editCount(page)).toBe(count);
+});
+test('IME defers menu changes and the first key after composition uses the newest valid revision',async({page})=>{
+  const editor=page.getByRole('textbox',{name:'Document draft'});
+  await sendState(page,{value:'/compact',skillMenuOpen:true,revision:3});
+  await expect(editor).toHaveText('/compact');
+  const result=await editor.evaluate(element=>{
+    const {events,state}=window.__composerFixture;
+    const key=()=>{
+      const from=events.length;
+      const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+      let prevented:boolean|null=null;
+      element.addEventListener('keydown',()=>{prevented=enter.defaultPrevented;},{capture:true,once:true});
+      element.dispatchEvent(enter);
+      return {prevented,events:events.slice(from).map(event=>event.type)};
+    };
+    element.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中'}));
+    for(const patch of [
+      {revision:4,disabled:true},{revision:6,skillMenuOpen:false},
+      {revision:5,skillMenuOpen:true},{revision:7,documentId:'old-document',skillMenuOpen:true},
+    ])window.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({...state,...patch})}));
+    const during=key();
+    element.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中'}));
+    return {during,after:key()};
+  });
+  expect(result.during).toEqual({prevented:false,events:[]});
+  expect(result.after).toEqual({prevented:true,events:['submit']});
+  await expect(editor).toHaveAttribute('contenteditable','true');
+  await expect(editor).toHaveText('/compact');
 });
 test('document identity, state revision, disabled feedback and theme survive local document changes',async({page})=>{
   const editor=page.getByRole('textbox',{name:'Document draft'});

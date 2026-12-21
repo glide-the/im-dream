@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: Consume new Writing return requests only on the mounted narrow sidebar.
+// [Sync] 2026-12-18: Localize logout on both layouts and report device preference errors at the active trigger.
 // [Sync] 2026-11-13: resource routes select Settings; remove the standalone resource navigation entry.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Sync] 2026-11-01: let the Writing page reuse the existing narrow More menu and report its open state.
@@ -16,7 +18,7 @@
 //                    accessible More disclosure below Chat, Dream, and Decks.
 // [Sync] 2026-09-18: render the same navigation as a thumb-reachable bottom bar and More sheet on mobile.
 import { BRAND_NAME } from '../../../constants/brand';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {Text} from 'react-native';
 import type { IconType } from 'react-icons';
@@ -42,6 +44,7 @@ import {IconClock, IconEdit, IconChevronRight} from '../../chat/Icons';
 import MoreNavigationContent, {type MoreLabelProps, type MoreNavigationItem} from './MoreNavigationContent';
 import {MORE_NAVIGATION_ITEMS} from './moreNavigation';
 
+const narrowNavigationQuery = '(max-width: 767px)';
 const moreColors = {
   'color-bg-app': 'var(--color-bg-app)', 'color-bg-paper': 'var(--color-bg-paper)',
   'color-bg-hover': 'var(--color-bg-hover)', 'color-border-paper': 'var(--color-border-paper)',
@@ -88,9 +91,18 @@ export function StoryWorkspaceSidebar({
   const { t } = useTranslation();
   const [isDark, setIsDark] = useState(() => getTheme() === 'dark');
   const [themeMode, setThemeMode] = useState(getThemeMode);
+  const [themeError, setThemeError] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileMoreOpen,setMobileMoreOpen]=useState(false);
-  useEffect(()=>{if(mobileMoreNonce){setShowUserMenu(false);setMobileMoreOpen(true);}},[mobileMoreNonce]);
+  const lastMoreRequest = useRef(mobileMoreNonce);
+  useEffect(() => {
+    if (lastMoreRequest.current === mobileMoreNonce) return;
+    lastMoreRequest.current = mobileMoreNonce;
+    // Mobile browsers in landscape still expose the Writing header above 767px.
+    if (!mobileMoreNonce) return;
+    setShowUserMenu(false);
+    setMobileMoreOpen(true);
+  }, [mobileMoreNonce]);
   useEffect(()=>{onMobileMoreOpenChange?.(mobileMoreOpen);},[mobileMoreOpen,onMobileMoreOpenChange]);
   const [showMoreNavigation, setShowMoreNavigation] = useState(() => (
     currentPath === storyWorkspaceMainNavPaths.writing
@@ -104,6 +116,7 @@ export function StoryWorkspaceSidebar({
     return onThemeChange((resolved, mode) => {
       setIsDark(resolved === 'dark');
       setThemeMode(mode);
+      setThemeError(false);
     });
   }, []);
 
@@ -137,7 +150,7 @@ export function StoryWorkspaceSidebar({
   }, [currentPath]);
 
   useEffect(()=>{
-    const media=window.matchMedia('(max-width: 767px)');
+    const media=window.matchMedia(narrowNavigationQuery);
     const closeWhenWide=()=>{if(!media.matches)setMobileMoreOpen(false);};
     const closeAfterHistoryNavigation=()=>setMobileMoreOpen(false);
     media.addEventListener('change',closeWhenWide);
@@ -146,7 +159,12 @@ export function StoryWorkspaceSidebar({
   },[]);
 
   const handleToggleTheme = () => {
-    toggleTheme();
+    try {
+      toggleTheme();
+      setThemeError(false);
+    } catch {
+      setThemeError(true);
+    }
   };
 
   const handleNavigate = (path: string) => {
@@ -620,6 +638,11 @@ export function StoryWorkspaceSidebar({
             : <FaMoon aria-hidden="true" className="story-workspace-sidebar__icon" />}
           <span className="story-workspace-sidebar__theme-label">{themeToggleLabel}</span>
         </button>
+        {themeError && (
+          <p role="alert" style={{ margin: 0, fontSize: 12, overflowWrap: 'anywhere', color: 'var(--color-state-error)' }}>
+            {t('settings.workspace.preferences.localSaveFailed')}
+          </p>
+        )}
         <button
           aria-current={currentPath.startsWith('/story-workspace/settings') ? 'page' : undefined}
           className="story-workspace-sidebar__settings-button"
@@ -670,7 +693,7 @@ export function StoryWorkspaceSidebar({
                   role="menuitem"
                   type="button"
                 >
-                  Logout
+                  {t('morePage.logout')}
                 </button>
                 {authError && <p role="alert" style={{ color: 'var(--color-state-danger)', padding: '0 12px' }}>{authError}</p>}
               </div>
@@ -680,13 +703,13 @@ export function StoryWorkspaceSidebar({
       </footer>
       <Modal open={mobileMoreOpen} title={t('nav.more')} closeLabel={t('chat.history.close')} onClose={()=>setMobileMoreOpen(false)} surfaceClassName="story-workspace-narrow-more-page">
         <nav id="story-workspace-narrow-more-items" aria-label={t('nav.more')} className="story-workspace-narrow-more-page__items">
-          <MoreNavigationContent colors={moreColors} Label={MoreWebLabel} renderIcon={(id,color)=><MoreWebIcon id={id} color={color}/>} chevron={<IconChevronRight style={{width:18,height:18,color:'var(--color-text-muted)'}}/>} appearance={t(`settings.workspace.theme.options.${themeMode}`)+(themeMode==='system'?` · ${t(`settings.workspace.theme.options.${isDark?'dark':'light'}`)}`:'')} nextAppearance={t(`settings.workspace.theme.options.${isDark?'light':'dark'}`)} onToggleTheme={handleToggleTheme} onNavigate={destination=>{
+          <MoreNavigationContent colors={moreColors} Label={MoreWebLabel} renderIcon={(id,color)=><MoreWebIcon id={id} color={color}/>} chevron={<IconChevronRight style={{width:18,height:18,color:'var(--color-text-muted)'}}/>} appearance={t(`settings.workspace.theme.options.${themeMode}`)+(themeMode==='system'?` · ${t(`settings.workspace.theme.options.${isDark?'dark':'light'}`)}`:'')} nextAppearance={t(`settings.workspace.theme.options.${isDark?'light':'dark'}`)} onToggleTheme={toggleTheme} onNavigate={destination=>{
             const item=MORE_NAVIGATION_ITEMS.find(item=>item.id===destination);
             if(item && 'path' in item)handleNavigate(item.path);
           }}/>
         </nav>
         <div className="story-workspace-narrow-more-page__account">
-          <span>{displayName}</span><button type="button" onClick={()=>void logout()}>Logout</button>
+          <span>{displayName}</span><button type="button" onClick={()=>void logout()}>{t('morePage.logout')}</button>
           {authError?<p role="alert">{authError}</p>:null}
         </div>
       </Modal>

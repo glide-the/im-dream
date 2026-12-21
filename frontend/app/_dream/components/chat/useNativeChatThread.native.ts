@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Report an unconfirmed launch separately from an explicit task failure.
 // [Sync] 2026-12-18: accept a matched failed dispatch with a user-only history tail after iOS process loss.
 // [Sync] 2026-11-27: share one input snapshot for iOS submission receipts and cross-device queue ownership.
 // [Sync] 2026-11-27: 限制远端占用期间的发送，退出后自动恢复。
@@ -452,7 +453,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   }
   async function sideTask(entry:ThreadInputEntry) {
     const id=inputThread(entry),version=epoch.current;
-    try{const task=await moveThreadInputToSideTask(id,entry,transport);if(active(id,version))update({queueError:task.error_code?'chat.inputQueue.sideChatLaunchFailed':null});return task;}
+    try{const task=await moveThreadInputToSideTask(id,entry,transport);if(active(id,version))update({queueError:task.launch_status==='failed'?'chat.inputQueue.sideChatLaunchFailed':task.error_code?'chat.taskSessionNavigation.firstReplyUnknown':null});return task;}
     catch(error){if(active(id,version))update({queueError:inputFailureKey(error)});throw error;}
     finally{if(active(id,version))refreshQueueInBackground(id);}
   }

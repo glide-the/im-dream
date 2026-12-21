@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Observe native host selection at delivery and verify all Terminal rows independently from Write.
+// [Sync] 2026-12-18: Cover dark terminal foregrounds under light appearance and retry the original native Write copy.
 // [Sync] 2026-10-31: hold disposal acknowledgement and prove navigation cannot remove the prior document early.
 // [Input] Production native message/tool/file components, real shared helpers and explicit WebView/file/AppState boundaries.
 // [Output] Tool content/copy, stable MCP document slots, callback identity, storage leases and canonical process-prefetch evidence.
@@ -9,14 +11,31 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const platform=String.raw`
 import React,{useEffect} from 'react';import {View,Text} from 'react-native-web';export * from 'react-native-web';
 export const AppState={currentState:'active',listeners:new Set(),addEventListener(_,fn){this.listeners.add(fn);return{remove:()=>this.listeners.delete(fn)}}};
-export const NativeModules={InkRuntime:{copyText:async text=>window.__nativeTools.copies.push(text),
+export const NativeModules={InkRuntime:{copyText:async text=>{if(window.__nativeTools.denied)throw new Error('Denied');window.__nativeTools.copies.push(text);},
  async readWorkspaceFile(options){const f=window.__nativeTools;f.reads.push(options);const file={id:'file-'+(++f.fileSerial),uri:'file:///private/file-'+f.fileSerial,name:'attachment.png',type:'image/png',size:8};return f.hold?new Promise(resolve=>f.pending.push(()=>resolve(file))):file;},cancelWorkspaceFile:id=>window.__nativeTools.cancels.push(id),releaseFiles:ids=>window.__nativeTools.released.push(...ids),exportFile:async id=>{window.__nativeTools.exports.push(id);return{completed:true}}}};
 export function Image({source,onLoad,onError,accessibilityLabel}){useEffect(()=>window.__nativeTools.imageFailure?onError?.():onLoad?.({nativeEvent:{source:{width:100,height:80}}}),[source?.uri]);return <View role="img" accessibilityLabel={accessibilityLabel}><Text>{'Private image: '+source?.uri}</Text></View>;}
 `;
 const webview=String.raw`
 import React,{forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';import {View,Text,TextInput} from 'react-native';
 export const WebView=forwardRef(function WebView(props,ref){const [state,setState]=useState(null),[draft,setDraft]=useState('');const latest=useRef(props);latest.current=props;const doc=useRef('leaf-'+(++window.__nativeTools.serial));
- useImperativeHandle(ref,()=>({reload(){latest.current.onLoadStart?.();latest.current.onMessage?.({nativeEvent:{url:props.source.uri,data:JSON.stringify({type:'ready',documentId:doc.current})}})},injectJavaScript(code){new Function('window','MessageEvent',code)({dispatchEvent(event){const message=JSON.parse(event.data);if(message.type==='state')setState(message);else if(message.type==='dispose'){window.__nativeTools.disposals.push(message);const acknowledge=()=>latest.current.onMessage({nativeEvent:{url:props.source.uri,data:JSON.stringify({type:'disposed',documentId:doc.current,threadId:message.threadId,toolCallId:message.toolCallId,requestId:message.requestId})}});if(window.__nativeTools.holdDisposals)window.__nativeTools.pendingDisposals.push(acknowledge);else acknowledge();}else window.__nativeTools.acks.push(message);}},MessageEvent);}}),[]);
+ const host=useRef(null);
+ if(!host.current)host.current={
+   get top(){return this;},
+   get location(){return {href:latest.current.source.uri};},
+   dispatchEvent(event){
+     const message=JSON.parse(event.data);
+     if(message.type==='state'){
+       const marker=Object.getOwnPropertyDescriptor(this,'__INK_NATIVE_HOST__');
+       window.__nativeTools.hostAtDelivery={framework:marker?.value?.framework,writable:marker?.writable,frozen:Object.isFrozen(marker?.value)};
+       setState(message);
+     }else if(message.type==='dispose'){
+       window.__nativeTools.disposals.push(message);
+       const acknowledge=()=>latest.current.onMessage({nativeEvent:{url:latest.current.source.uri,data:JSON.stringify({type:'disposed',documentId:doc.current,threadId:message.threadId,toolCallId:message.toolCallId,requestId:message.requestId})}});
+       if(window.__nativeTools.holdDisposals)window.__nativeTools.pendingDisposals.push(acknowledge);else acknowledge();
+     }else window.__nativeTools.acks.push(message);
+   },
+ };
+ useImperativeHandle(ref,()=>({reload(){latest.current.onLoadStart?.();latest.current.onMessage?.({nativeEvent:{url:props.source.uri,data:JSON.stringify({type:'ready',documentId:doc.current})}})},injectJavaScript(code){new Function('window','MessageEvent',code)(host.current,MessageEvent);}}),[]);
  useEffect(()=>{window.__nativeTools.mounts++;latest.current.onMessage?.({nativeEvent:{url:props.source.uri,data:JSON.stringify({type:'ready',documentId:doc.current})}});return()=>{window.__nativeTools.unmounts++;};},[]);
  useEffect(()=>{if(state)window.__nativeTools.docs[state.toolCallId]={id:doc.current,state,emit(value,url=props.source.uri){latest.current.onMessage?.({nativeEvent:{url,data:JSON.stringify({...value,documentId:doc.current,threadId:state.threadId,toolCallId:state.toolCallId})}})}};},[state]);
  return <View style={props.style}>{state?<><Text>{'DOM document '+state.toolCallId}</Text><TextInput accessibilityLabel={'DOM draft '+state.toolCallId} value={draft} onChangeText={setDraft}/></>:null}</View>;
@@ -53,6 +72,7 @@ test('original tool output, Write preview and Copy are visible without exposing 
   await page.getByRole('button',{name:'Copy',exact:true}).first().click();expect(await page.evaluate(()=>(window as any).__nativeTools.copies[0])).toBe('$ printf original\noriginal\nExit code: 0');
 });
 test('a completed live App document retains its draft and identity after canonical ID recovery and process collapse',async({page})=>{
+  await expect.poll(()=>page.evaluate(()=>(window as any).__nativeTools.hostAtDelivery)).toEqual({framework:'react-native',writable:false,frozen:true});
   const draft=page.getByRole('textbox',{name:'DOM draft tool-form'});await expect(draft).toBeVisible();await draft.fill('Keep App form');const before=await page.evaluate(()=>(window as any).__nativeTools.docs['tool-form'].id);
   await page.getByRole('button',{name:'Hydrate history'}).click();await expect(draft).toHaveValue('Keep App form');await expect(page.getByText('Full file preview',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:/Expand/}).click();await expect(page.getByText('Full file preview',{exact:true})).toBeVisible();await page.getByRole('button',{name:/Collapse/}).click();await page.getByRole('button',{name:'Clone current DTO'}).click();
@@ -92,4 +112,30 @@ test('Native navigation waits for its matched document close acknowledgement',as
   await expect(page.getByText('Other reply.',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Release document close',exact:true}).click();await expect(page.getByText('Other reply.',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>(window as any).__nativeTools.unmounts)).toBe(1);
+});
+
+test('native terminal and Write cards keep independent copy feedback on the code surface', async ({page}) => {
+  await page.emulateMedia({colorScheme:'light'});
+  const terminals=page.getByText('‹ Terminal',{exact:true});
+  await expect(terminals).toHaveCount(3);
+  for(const terminal of await terminals.all())await expect(terminal).toHaveCSS('color','rgb(243, 238, 230)');
+  await expect(page.getByText('‹ Write',{exact:true})).toHaveCSS('color','rgb(243, 238, 230)');
+  await expect(page.getByText('Exit code: 0',{exact:true})).toHaveCSS('color','rgb(123, 207, 143)');
+  const headers=page.locator('div:has(> button[aria-label])');
+  const write=headers.filter({has:page.getByText('‹ Write',{exact:true})});
+  const others=headers.filter({has:terminals}).getByRole('button',{name:'Copy',exact:true});
+  const copy=write.getByRole('button',{name:'Copy',exact:true});
+  await expect(others).toHaveCount(3);
+  await page.evaluate(()=>{(window as any).__nativeTools.denied=true;});
+  await copy.click();
+  const error=page.getByText('Could not copy. Please try again.',{exact:true});
+  await expect(error).toHaveCSS('color','rgb(255, 138, 127)');
+  await expect(others).toHaveCount(3);
+  expect(await page.evaluate(()=>(window as any).__nativeTools.copies)).toEqual([]);
+  await page.evaluate(()=>{(window as any).__nativeTools.denied=false;});
+  await copy.click();
+  await expect(error).toHaveCount(0);
+  await expect(write.getByRole('button',{name:'Copied!',exact:true})).toBeVisible();
+  await expect(others).toHaveCount(3);
+  expect(await page.evaluate(()=>(window as any).__nativeTools.copies)).toEqual(['$ write notes/story.md\n\nFull file preview\n\nSaved']);
 });

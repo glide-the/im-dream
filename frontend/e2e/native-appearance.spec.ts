@@ -1,3 +1,4 @@
+// [Sync] 2026-12-18: Hold one synthetic PUT to cover ordering, explicit retry and session changes.
 // [Sync] 2026-10-30: keep exact accessible navigation names while qualifying native icon guidance and local theme status.
 // [Sync] 2026-10-29: use a physical platform alias during Vite dependency optimization; native Flow sources remain outside the browser harness.
 // [Input] Production native theme store, iOS preference adapter, More and General settings renderers.
@@ -19,7 +20,10 @@ import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';import i18n
 initTheme();initInterfaceLanguage();
 await loadBrowserSession(async()=>Response.json({user:{id:'1',email:'fixture@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'a'.repeat(43)}));
 const f=window.__appearanceFixture;
-async function transport(input,init={}){f.calls.push({path:String(input),method:init.method??'GET',body:JSON.parse(init.body||'null'),headers:Object.fromEntries(new Headers(init.headers))});if(f.networkFailure)throw Error('fixture disconnected');return Response.json({}, {status:f.status});}
+f.switchAccount=()=>loadBrowserSession(async()=>Response.json({user:{id:'2',email:'other@example.invalid',display_name:null,avatar_url:null,role:'user',created_at:null},csrf_token:'b'.repeat(43)}));
+async function transport(input,init={}){f.calls.push({path:String(input),method:init.method??'GET',body:JSON.parse(init.body||'null'),headers:Object.fromEntries(new Headers(init.headers))});const status=f.status;
+if(f.holdNext){f.holdNext=false;await new Promise(resolve=>{f.release=resolve;});}
+if(f.networkFailure)throw Error('fixture disconnected');return Response.json({}, {status});}
 function Harness(){const [page,setPage]=useState('more'),[draft,setDraft]=useState('Unsent Chat draft');const colors=useInkColors(),theme=useNativeThemeMode();
 return <div style={{height:'100dvh',display:'flex',flexDirection:'column',background:colors['color-bg-app']}}>
 <output aria-label="Theme snapshot">{JSON.stringify({theme,background:colors['color-bg-app'],language:i18n.language})}</output>
@@ -66,6 +70,34 @@ test('General retains the exact theme PUT and CSRF; an uncertain save keeps the 
  const calls=(await facts(page)).calls;expect(calls).toHaveLength(1);expect(calls[0]).toMatchObject({path:'/api/system-config',method:'PUT',body:{theme:'dark'}});expect(calls[0].headers['x-ink-csrf']).toHaveLength(43);expect(calls[0].headers.authorization).toBeUndefined();
  await page.getByRole('button',{name:'Back',exact:true}).click();await expect(page.getByRole('button',{name:'Theme',exact:true})).toBeVisible();await general(page);await expect(page.getByRole('radio',{name:'Dark',exact:true})).toBeChecked();expect((await facts(page)).calls).toHaveLength(1);
  await page.evaluate(()=>(window as any).__appearanceFixture.status=200);await page.getByRole('radio',{name:'Light',exact:true}).click();await expect(page.getByRole('alert')).toHaveCount(0);expect((await facts(page)).calls.map((c:any)=>c.body)).toEqual([{theme:'dark'},{theme:'light'}]);
+});
+test('General serializes rapid changes and retries the latest failed value only on request',async({page})=>{
+ await open(page);await general(page);
+ await page.evaluate(()=>Object.assign((window as any).__appearanceFixture,{holdNext:true,status:503}));
+ await page.getByRole('radio',{name:'Dark',exact:true}).click();
+ await page.getByRole('radio',{name:'Light',exact:true}).click();
+ await expect(page.getByRole('radio',{name:'Light',exact:true})).toBeChecked();
+ expect((await facts(page)).calls.map((call:any)=>call.body)).toEqual([{theme:'dark'}]);
+ await page.evaluate(()=>{(window as any).__appearanceFixture.release();});
+ await expect(page.getByRole('alert')).toHaveText('Appearance is applied on this device. The account save could not be confirmed.');
+ expect((await facts(page)).calls.map((call:any)=>call.body)).toEqual([{theme:'dark'},{theme:'light'}]);
+ await page.evaluate(()=>{(window as any).__appearanceFixture.status=200;});
+ await page.getByRole('button',{name:'Retry',exact:true}).click();
+ await expect(page.getByRole('alert')).toHaveCount(0);
+ expect((await facts(page)).calls.map((call:any)=>call.body)).toEqual([{theme:'dark'},{theme:'light'},{theme:'light'}]);
+ await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Unsent Chat draft');
+});
+test('General discards a queued change when the session owner changes',async({page})=>{
+ await open(page);await general(page);
+ await page.evaluate(()=>{(window as any).__appearanceFixture.holdNext=true;});
+ await page.getByRole('radio',{name:'Dark',exact:true}).click();
+ await page.getByRole('radio',{name:'Light',exact:true}).click();
+ await page.evaluate(async()=>{const f=(window as any).__appearanceFixture;await f.switchAccount();f.release();});
+ await page.getByRole('radio',{name:'System',exact:true}).click();
+ await expect.poll(async()=>(await facts(page)).calls.map((call:any)=>call.body)).toEqual([{theme:'dark'},{theme:'system'}]);
+ const calls=(await facts(page)).calls;
+ expect(calls[0].headers['x-ink-csrf']).not.toBe(calls[1].headers['x-ink-csrf']);
+ await expect(page.getByRole('alert')).toHaveCount(0);
 });
 test('General 401 and network failure use existing session refresh without changing the local preference or draft',async({page})=>{
  await open(page);await general(page);await page.evaluate(()=>(window as any).__appearanceFixture.status=401);await page.getByRole('radio',{name:'Dark',exact:true}).click();await expect(page.getByRole('alert')).toBeVisible();expect((await facts(page)).expirations).toBe(1);await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Unsent Chat draft');

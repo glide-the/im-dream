@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: 区分登录窗口与默认 WebKit 存储的检查范围。 -->
 <!-- [Input] 当前iOS宿主、现有XCTest UI runner、Xcode命令帮助及Apple/WebKit官方资料。 -->
 <!-- [Output] iPhone设备检查、安装启动、进程附加、网页检查与XCUITest采证操作手册。 -->
 <!-- [Pos] Apple开发调试工具独立手册；测试任务归frontend/e2e/ios/tasks。 -->
@@ -14,7 +15,7 @@
 | 当前代码事实 | 证据 | 对操作的影响 |
 | --- | --- | --- |
 | 主界面使用React Native | [InkMemoryApp.swift](../../frontend/ios/InkMemory/InkMemoryApp.swift#L48) | 原生元素使用XCUITest查询；网页检查仅作用于Web内容 |
-| WKWebView设置`.default()`数据存储，`isInspectable`位于`#if DEBUG` | [MobileHostViewController.swift](../../frontend/ios/InkMemory/MobileHostViewController.swift#L81) | Release包可能无Safari检查目标，当前文档保留该编译边界 |
+| 每个 iOS 登录弹窗使用独立的 `.nonPersistent()` 存储，其他 MobileHostViewController 使用 `.default()`。`isInspectable` 位于 `#if DEBUG` | [MobileHostViewController.swift](../../frontend/ios/InkMemory/MobileHostViewController.swift) | 检查当前登录窗口的请求。Release 包可能无 Safari 检查目标 |
 | Python通过CPython C API初始化，Node由`node_start`在App线程内启动 | [DreamPython.m](../../frontend/ios/InkMemory/DreamPython.m#L94)、[DreamNode.m](../../frontend/ios/InkMemory/DreamNode.m#L26) | LLDB附加设备上的App PID；线程和符号用于定位嵌入式运行库 |
 | 账号回调与MCP回调分别配置 | [Info.plist](../../frontend/ios/InkMemory/Info.plist#L35)、[InkAccountLogin.swift](../../frontend/ios/InkMemory/InkAccountLogin.swift#L17) | 使用实际安装制品核对URI和scheme，维持现有Client、PKCE及权限 |
 | 独立runner生成脚本默认Simulator、iOS18.0、关闭签名 | [prepare-ui-runner.rb](../../frontend/e2e/ios/prepare-ui-runner.rb#L24) | 真机执行需要对应SDK、有效签名及设备信任；生成完成仅代表工程准备完成 |

@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-18: Keep short-screen account actions reachable without fading text. */
 /* [Input] iOS account form touch, disabled and submission states.
  * [Output] Press feedback, inline progress and a VoiceOver status message.
  * [Pos] Styles for the existing login sheet.
@@ -7,7 +8,7 @@
 }
 
 .ios-account-form button:disabled:not([aria-busy="true"]) {
-  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .ios-account-form button[aria-busy="true"]::before {
@@ -46,4 +47,13 @@
   .ios-account-form button[aria-busy="true"]::before {
     animation: none;
   }
+}
+
+.account-entry-card { flex: none; min-width: 0; box-sizing: border-box; overflow-wrap: anywhere; }
+.account-entry-card button { min-height: 28px; white-space: normal; }
+.account-entry-card button[type="submit"] { min-height: 44px; flex-wrap: wrap; }
+.account-entry-card button:disabled:not([aria-busy="true"]) { border-style: dashed; }
+.account-entry-card :is(input, button):focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
 }

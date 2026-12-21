@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: Keep legacy clipboard support for missing APIs and report denied receipt copies locally.
+// [Sync] 2026-12-18: use appearance tokens and distinguish failed metadata reads from an empty plugin list.
 // [Sync] 2026-10-29: share original receipt/configured-plugin read lifecycle; Web DOM, labels and Agent selection stay unchanged.
 // [Sync] 2026-11-19: read plugin details when the popover opens, with a legacy receipt probe after restoration.
 // [Input] getThreadPluginLoadReceipt API plus the hydrated Deck bound to the thread.
@@ -9,8 +11,10 @@
 //                    of the conversation's Deck identity.
 // [Sync] 2026-08-17: let an active Chat thread select another enabled Agent from its frozen Deck.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopy } from '../../hooks/useCopy';
+import CopyFeedback from './CopyFeedback';
 import {
   shortDigest,
 } from '../../api/claudePluginAdminApi';
@@ -38,58 +42,59 @@ const sectionLabelStyle: React.CSSProperties = {
   textTransform: 'uppercase',
 };
 
+async function writeDigest(value: string) {
+  if (typeof navigator.clipboard?.writeText === 'function') {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  // Keep the existing compatibility path for browsers missing the Clipboard API.
+  const previous = document.activeElement;
+  const textarea = document.createElement('textarea');
+  textarea.value = value;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    if (!document.execCommand('copy')) throw new Error('COPY_UNAVAILABLE');
+  } finally {
+    textarea.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+  }
+}
+
 function CopyDigestButton({ value }: { value: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      // Clipboard API unavailable (insecure context) — fall back to a hidden textarea.
-      const textarea = document.createElement('textarea');
-      textarea.value = value;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        document.execCommand('copy');
-      } catch {
-        return;
-      } finally {
-        document.body.removeChild(textarea);
-      }
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  };
+  const { copied, failed, copy } = useCopy(1500, writeDigest);
 
   return (
-    <button
-      type="button"
-      aria-label={t('chat.deck.metadataCopyDigest')}
-      title={copied ? t('chat.deck.metadataCopied') : t('chat.deck.metadataCopyDigest')}
-      onClick={() => void handleCopy()}
-      style={{
-        display: 'inline-flex',
-        flex: '0 0 auto',
-        alignItems: 'center',
-        padding: '1px 6px',
-        borderRadius: 5,
-        border: '1px solid var(--color-border-paper)',
-        background: copied
-          ? 'color-mix(in srgb, #2e9d62 14%, var(--color-bg-surface))'
-          : 'var(--color-bg-surface)',
-        color: copied ? '#24784c' : 'var(--color-text-secondary)',
-        cursor: 'pointer',
-        font: 'inherit',
-        fontSize: 10,
-        fontWeight: 600,
-      }}
-    >
-      {copied ? `✓ ${t('chat.deck.metadataCopied')}` : t('chat.deck.metadataCopyDigest')}
-    </button>
+    <div style={{ maxWidth: '60%' }}>
+      <button
+        type="button"
+        aria-label={t('chat.deck.metadataCopyDigest')}
+        title={copied ? t('chat.deck.metadataCopied') : t('chat.deck.metadataCopyDigest')}
+        onClick={() => void copy(value)}
+        style={{
+          display: 'inline-flex',
+          minHeight: 44,
+          alignItems: 'center',
+          padding: '1px 6px',
+          borderRadius: 5,
+          border: '1px solid var(--color-border-paper)',
+          background: copied
+            ? 'color-mix(in srgb, var(--color-state-success) 14%, var(--color-bg-surface))'
+            : 'var(--color-bg-surface)',
+          color: copied ? 'var(--color-state-success)' : 'var(--color-text-secondary)',
+          cursor: 'pointer',
+          font: 'inherit',
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        {copied ? `✓ ${t('chat.deck.metadataCopied')}` : t('chat.deck.metadataCopyDigest')}
+      </button>
+      <CopyFeedback copied={copied} failed={failed} />
+    </div>
   );
 }
 
@@ -105,12 +110,29 @@ export default function PluginReceiptBadge({
   const { t, i18n } = useTranslation();
   const language = (i18n.language || 'en').split('-')[0];
   const [open, setOpen] = useState(false);
-  const {receipt, configuredPlugins} = usePluginReceiptBadgeData({
+  const {receipt, configuredPlugins, readFailed, retry} = usePluginReceiptBadgeData({
     threadId, deck, enabled: active && (open || (!deck && threadId !== null)),
     observePacking: open || observePacking,
   });
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current, panel = panelRef.current;
+    if (!open || !trigger || !panel) return;
+    const place = () => {
+      const {right, bottom} = trigger.getBoundingClientRect();
+      panel.style.left = Math.max(12, Math.min(right, window.innerWidth - 12) - panel.offsetWidth) + 'px';
+      panel.style.top = Math.max(12, Math.min(bottom + 6, window.innerHeight - panel.offsetHeight - 12)) + 'px';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    observer.observe(trigger);
+    window.addEventListener('resize', place);
+    return () => {observer.disconnect(); window.removeEventListener('resize', place);};
+  }, [open]);
   useEffect(() => { setOpen(false); }, [threadId]);
   useEffect(() => { if (!active) setOpen(false); }, [active]);
 
@@ -123,7 +145,10 @@ export default function PluginReceiptBadge({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus({preventScroll: true});
+      }
     };
     document.addEventListener('mousedown', handleMouseDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -150,8 +175,9 @@ export default function PluginReceiptBadge({
   if (!deck && !hasReceiptPlugins) return null;
 
   return (
-    <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex' }}>
+    <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex', minWidth: 44 }}>
       <button
+        ref={triggerRef}
         type="button"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -165,9 +191,10 @@ export default function PluginReceiptBadge({
           gap: '0.35rem',
           padding: '0 0.6rem',
           borderRadius: '0.55rem',
-          border: '1px solid #9b7ff555',
-          background: open ? '#9b7ff52e' : '#9b7ff518',
-          color: '#7a63d8',
+          minWidth: 0,
+          border: '1px solid var(--color-border-paper)',
+          background: open ? 'var(--color-bg-active)' : 'var(--color-bg-surface)',
+          color: 'var(--color-action-primary)',
           font: 'inherit',
           fontSize: '0.78rem',
           fontWeight: 600,
@@ -192,14 +219,15 @@ export default function PluginReceiptBadge({
 
       {open ? (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label={t('chat.deck.metadataTitle')}
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            right: 0,
-            width: 300,
-            maxHeight: 380,
+            position: 'fixed',
+            boxSizing: 'border-box',
+            width: 'min(300px, calc(100vw - 24px))',
+            maxHeight: 'min(380px, calc(100dvh - 24px))',
+            overflowWrap: 'anywhere',
             overflowY: 'auto',
             overscrollBehavior: 'contain',
             padding: '12px 14px',
@@ -280,14 +308,15 @@ export default function PluginReceiptBadge({
                           gap: 4,
                           padding: '2px 8px',
                           borderRadius: 999,
-                          border: `1px solid ${isCurrent ? agentColor : `${agentColor}55`}`,
-                          background: isCurrent ? `${agentColor}2e` : `${agentColor}14`,
-                          boxShadow: isCurrent ? `0 0 0 1px ${agentColor}55` : 'none',
+                          border: `1px solid ${isCurrent ? agentColor : `color-mix(in srgb, ${agentColor} 33%, transparent)`}`,
+                          background: `color-mix(in srgb, ${agentColor} ${isCurrent ? 18 : 8}%, transparent)`,
+                          boxShadow: isCurrent ? `0 0 0 1px color-mix(in srgb, ${agentColor} 33%, transparent)` : 'none',
                           color: isCurrent ? 'var(--color-text-primary)' : 'var(--color-text-body)',
                           fontSize: 11,
                           fontWeight: isCurrent ? 700 : 400,
                           fontFamily: 'inherit',
-                          whiteSpace: 'nowrap',
+                          maxWidth: '100%',
+                          overflowWrap: 'anywhere',
                           cursor: canSelect ? 'pointer' : 'default',
                           opacity: 1,
                         }}
@@ -299,8 +328,8 @@ export default function PluginReceiptBadge({
                             marginLeft: 2,
                             padding: '0 5px',
                             borderRadius: 999,
-                            background: agentColor,
-                            color: 'var(--color-text-on-action, #fff)',
+                            background: 'var(--color-action-primary)',
+                            color: 'var(--color-text-on-action)',
                             fontSize: 9,
                             fontWeight: 700,
                             letterSpacing: '.04em',
@@ -323,9 +352,15 @@ export default function PluginReceiptBadge({
           <section>
             <span style={sectionLabelStyle}>
               {t('chat.deck.metadataPlugins')}（
-              {hasReceiptPlugins ? plugins.length : (configuredPlugins?.length ?? 0)}
+              {hasReceiptPlugins ? plugins.length : readFailed ? '—' : (configuredPlugins?.length ?? '…')}
               ）
             </span>
+            {readFailed ? (
+              <div role="alert" style={{ color: 'var(--color-state-error)' }}>
+                {t('chat.deck.metadataLoadFailed')}{' '}
+                <button type="button" onClick={retry} style={{ color: 'inherit', background: 'transparent', font: 'inherit', border: 'none', textDecoration: 'underline', minHeight: 44, cursor: 'pointer' }}>{t('chat.activity.retry')}</button>
+              </div>
+            ) : null}
             {hasReceiptPlugins ? (
               <div style={{ display: 'grid', gap: 7 }}>
                 {plugins.map((plugin) => (
@@ -354,7 +389,7 @@ export default function PluginReceiptBadge({
                   </div>
                 ))}
               </div>
-            ) : configuredPlugins === null ? (
+            ) : readFailed && !configuredPlugins?.length ? null : configuredPlugins === null ? (
               <span style={{ color: 'var(--color-text-muted)' }}>
                 {t('chat.deck.metadataPacking')}
               </span>
@@ -382,9 +417,9 @@ export default function PluginReceiptBadge({
                     </div>
                   </div>
                 ))}
-                <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                {!readFailed ? <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
                   {t('chat.deck.metadataPacking')}
-                </span>
+                </span> : null}
               </div>
             )}
           </section>

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Use the shared refresh icon at the original retry size.
+// [Sync] 2026-12-18: Announce clipboard results and keep the existing action available after failure.
 // [Sync] 2026-11-13: share the original message presentation with public and image read-only surfaces.
 // [Sync] 2026-10-10: bind image operation/model ownership and preserve real call identity through original authorization, files and history.
 // [Input] Assistant text message part from the chat message stream/history and optional post-reply content.
@@ -17,9 +19,10 @@ import '../../styles/markdown.css';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { UIMessage } from 'ai';
 import type { UseChatHelpers } from '@ai-sdk/react';
-import { useCopy } from '../../hooks/useCopy';
+import CopyFeedback from './CopyFeedback';
+import { useCopy, useMessageTranslation } from '../../hooks/useCopy';
 import type { ChatMetadata } from '../../lib/chat-schema';
-import { IconCheck, IconCopy, IconLoader, IconTrash } from './Icons';
+import { IconCheck, IconCopy, IconLoader, IconRefresh, IconTrash } from './Icons';
 import ChatMarkdown from './ChatMarkdown';
 import type { ChatUserMessage } from './chatUserMessageIngress';
 
@@ -39,16 +42,6 @@ interface AssistMessagePartProps {
   workspaceSessionId?: string;
   afterContent?: ReactNode;
   onAddImageMaterial?: (file: File) => void;
-}
-
-function IconRefresh() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ width: '0.95rem', height: '0.95rem' }}>
-      <polyline points="23 4 23 10 17 10" />
-      <polyline points="1 20 1 14 7 14" />
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-    </svg>
-  );
 }
 
 function IconEllipsis() {
@@ -78,7 +71,9 @@ export const AssistMessagePart = memo(function AssistMessagePart({
   publicView = false,
   mediaComponents,
 }: AssistMessagePartProps) {
-  const { copied, copy } = useCopy();
+  const t = useMessageTranslation(publicView);
+  const copyLabel = t('chat.copyAction');
+  const { copied, failed, copy } = useCopy();
   const [isRetrying, setIsRetrying] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const metadata = message.metadata as ChatMetadata | undefined;
@@ -139,8 +134,8 @@ export const AssistMessagePart = memo(function AssistMessagePart({
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', opacity: isError ? 0.6 : 1, minHeight: isLast && isStreamLoading ? '2rem' : undefined }}>
-      <div style={{ color: 'var(--color-text-primary)', fontSize: '0.95rem', lineHeight: 1.75 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minHeight: isLast && isStreamLoading ? '2rem' : undefined }}>
+      <div style={{ color: isError ? 'var(--color-text-secondary)' : 'var(--color-text-primary)', fontSize: '0.95rem', lineHeight: 1.75 }}>
         <div className="prose prose-chat">
           <ChatMarkdown text={part.text} workspaceSessionId={workspaceSessionId} onAddImageMaterial={onAddImageMaterial} publicView={publicView} mediaComponents={mediaComponents} />
         </div>
@@ -150,12 +145,12 @@ export const AssistMessagePart = memo(function AssistMessagePart({
 
       {showActions ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-          <ActionButton title="Copy" onClick={() => copy(part.text)}>
+          <ActionButton title={copyLabel} onClick={() => copy(part.text)}>
             {copied ? <IconCheck style={{ width: '0.95rem', height: '0.95rem' }} /> : <IconCopy style={{ width: '0.95rem', height: '0.95rem' }} />}
           </ActionButton>
           {!readonly && prevMessage && sendMessage ? (
             <ActionButton title="Regenerate" onClick={() => void handleRetry()} disabled={isRetrying || isStreamLoading}>
-              {isRetrying ? <IconLoader style={{ width: '0.95rem', height: '0.95rem' }} /> : <IconRefresh />}
+              {isRetrying ? <IconLoader style={{ width: '0.95rem', height: '0.95rem' }} /> : <IconRefresh style={{ width: '0.95rem', height: '0.95rem' }} />}
             </ActionButton>
           ) : null}
           {!readonly ? (
@@ -168,13 +163,14 @@ export const AssistMessagePart = memo(function AssistMessagePart({
           ) : null}
         </div>
       ) : null}
+      {showActions ? <CopyFeedback copied={copied} failed={failed} /> : null}
     </div>
   );
 }, (prev, next) => prev.part.text === next.part.text && prev.isError === next.isError && prev.isLast === next.isLast && prev.showActions === next.showActions && prev.isLoading === next.isLoading && prev.message.id === next.message.id && prev.readonly === next.readonly && prev.workspaceSessionId === next.workspaceSessionId && prev.afterContent === next.afterContent && prev.publicView === next.publicView && prev.mediaComponents === next.mediaComponents);
 
 function ActionButton({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
-    <button type="button" title={title} onClick={onClick} disabled={disabled} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '1.9rem', height: '1.9rem', borderRadius: '0.5rem', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1 }}>
+    <button type="button" title={title} aria-label={title} onClick={onClick} disabled={disabled} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '1.9rem', height: '1.9rem', borderRadius: '0.5rem', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1 }}>
       {children}
     </button>
   );

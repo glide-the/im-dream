@@ -1,18 +1,26 @@
+// [Sync] 2026-12-19: Discover skills only for a focused slash draft and discard retired menu responses.
 // [Input] Original draft/focus, workspace capability and Deck/Thread Skill context.
 // [Output] Existing catalog discovery, builtin compact, filtering, dismissal and keyboard selection state.
 // [Pos] Shared headless composer interaction; no command execution, submission or permission changes.
 import {useCallback,useEffect,useMemo,useState,type Dispatch,type SetStateAction} from 'react';
-import {filterInstalledSkillCommands,loadAvailableSkillCommands,withBuiltinCompact,type AvailableSkillCommand} from './slashSkillCommands';
+import {filterInstalledSkillCommands,loadAvailableSkillCommands,skillCommandQuery,withBuiltinCompact,type AvailableSkillCommand} from './slashSkillCommands';
 export type ComposerSkillKey='ArrowDown'|'ArrowUp'|'Enter'|'Tab'|'Escape';
 export default function useComposerSkills({query,setQuery,focused,workspaceEnabled,deckId,threadId,transport=fetch}:{query:string;setQuery:Dispatch<SetStateAction<string>>;focused:boolean;workspaceEnabled?:boolean;deckId?:string;threadId?:string;transport?:typeof fetch}) {
-  const [commands,setCommands]=useState<readonly AvailableSkillCommand[]>([]);
   const [activeIndex,setActiveIndex]=useState(0),[dismissed,setDismissed]=useState<string|null>(null);
+  const needsCatalog=workspaceEnabled && focused && dismissed!==query && skillCommandQuery(query)!==null;
+  // One owner per open menu. Typing more letters only filters its results.
+  const owner=useMemo(()=>needsCatalog?{deckId,threadId,transport}:null,[needsCatalog,deckId,threadId,transport]);
+  const [catalog,setCatalog]=useState<{owner:NonNullable<typeof owner>;commands:readonly AvailableSkillCommand[]}>();
   useEffect(()=>{
-    let active=true;setCommands([]);if(!workspaceEnabled)return()=>{active=false;};
-    void loadAvailableSkillCommands({deckId,threadId},transport).then(value=>{if(active)setCommands(value);}).catch(()=>{if(active)setCommands([]);});
+    if(!owner)return;
+    let active=true;
+    const {transport:request}=owner;
+    const read:typeof fetch=(input,init)=>active?request(input,init):Promise.reject(new Error('HTTP_ABORTED'));
+    void loadAvailableSkillCommands(owner,read).then(commands=>{if(active)setCatalog({owner,commands});})
+      .catch(()=>{if(active)setCatalog(undefined);});
     return()=>{active=false;};
-  },[deckId,threadId,workspaceEnabled,transport]);
-  const matches=useMemo(()=>!focused || dismissed===query?[]:filterInstalledSkillCommands(query,withBuiltinCompact(commands)),[dismissed,commands,focused,query]);
+  },[owner]);
+  const matches=useMemo(()=>!focused || dismissed===query?[]:filterInstalledSkillCommands(query,withBuiltinCompact(catalog?.owner===owner?catalog.commands:[])),[dismissed,catalog,owner,focused,query]);
   useEffect(()=>{setActiveIndex(0);if(dismissed!==null && dismissed!==query)setDismissed(null);},[dismissed,query]);
   const resetDismissal=useCallback(()=>setDismissed(null),[]);
   const select=useCallback((command:AvailableSkillCommand)=>{setQuery(`${command.command} `);setDismissed(null);},[setQuery]);

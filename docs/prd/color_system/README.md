@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-18: 区分 v3.1 出版取样、界面实现与待测的控件组合。 -->
 <!-- [Sync] 2026-11-02: 现行应用称谓更新为Kastention，业务规则与来源链接保持。 -->
 <!-- [Input] 当前Web/Native颜色、组件规则与现行规范出版入口。 -->
 <!-- [Output] 色彩来源、主题文档、页面适用范围与验收索引。 -->
@@ -7,7 +8,7 @@
 
 <!-- [Sync] 2026-11-02: UI规范v3.0提供应用图示与Token配对测量，现行色值和组件适用范围保持。 -->
 
-应用视觉样例、组件与桌面/窄屏骨架见[UI规范v3.0](../mobile-app/ui-guidelines/README.md)。该规范记录普通文本、链接及暗色按钮的现行对比度取样缺口，配色建议标记为待后续评估。Settings/Deck轻纸面规则沿本目录；更多页卡片沿现行MoreNavigationContent的具体适用范围。
+应用视觉样例、组件与桌面及窄屏骨架见[UI 规范 v3.1](../mobile-app/ui-guidelines/README.md)。第 16 页为出版时取样。本次调整辅助文字、链接、反馈与浅底操作前景。连接器和卡片结构沿轻纸面规则，更多保留用途说明和卡片。具体组合见[交互设计](../../design/multi-platform/ui-guidelines-interaction.md)和[待验收范围](../../exec/kastention-ui-v31.md)。
 
 > 面向 `docs/prd` 下聊天、文件、侧边栏、Dashboard、历史记录、发送区和暗色模式 PRD 的统一色彩系统。  
 > 本文是索引入口，具体设计稿见子文档。不修改源码、不引入新业务逻辑。
@@ -40,7 +41,7 @@
 | 依据 | 结论 |
 |---|---|
 | `frontend/app/_dream/styles/tokens.css` | `:root` 定义亮色，`[data-theme='dark']` 定义暗色，`prefers-color-scheme: dark` 媒体查询提供系统自动回退。 |
-| `frontend/app/_dream/App.css` | 产品底色为暖纸张；`.notebook-lines` 使用 `color-mix` 派生格线色；滚动条颜色已全部替换为 token。 |
+| `frontend/app/_dream/App.css` | 写作保留暖色纯纸面。滚动条使用主题变量。 |
 | `frontend/app/_dream/App.tsx` / `components/story-workspace/layout/StoryWorkspaceSidebar.tsx` | 应用画布、导航与账户控件使用语义 CSS 变量。 |
 | `frontend/app/_dream/utils/theme.ts` | 提供 `initTheme` / `setTheme` / `toggleTheme` / `getTheme`；`main.tsx` 在 render 前调用 `initTheme()`。 |
 
@@ -70,7 +71,7 @@ Kastention 的视觉关键词是 **"纸张、笔记、手写、安静工具台"*
 
 - 不新增孤立十六进制颜色；新增视觉需求先映射到 token。
 - 代码块统一使用 `--color-code-bg` / `--color-code-text`；行内代码用 `--color-code-inline-bg`。
-- 主操作按钮前景统一用 `--color-text-on-action`（`#ffffff`）。
+- 主操作使用 `--color-text-on-action`，亮色为白色，暗色为深墨。导出动作沿独立导出配色。禁用和等待状态按实际底色选择正文或主文本，图表、时钟和卡片图标沿独立点缀色。
 - 状态色只做小面积提示，不只用颜色表达状态（需配文字或图标）。
 - hover 态统一使用对应 `-hover` token，不自行叠加透明度或调色。
 - Settings / connector detail page 的页面级承载可用 `--color-border-paper` 经 `color-mix` 混合后的虚线边界；内部结构区块不再额外套实线卡片。

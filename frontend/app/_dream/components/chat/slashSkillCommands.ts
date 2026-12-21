@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Use one draft recognizer for both on-demand discovery and visible suggestions.
 // [Sync] 2026-11-02: adopt display-only Kastention naming; existing behavior and technical identities remain.
 // [Input] Backend common Skill catalog plus Deck Claude-plugin refs, receipts, and inventories.
 // [Output] Resolve safe common/Deck Skill suggestions and the built-in compact command for Chat.
@@ -136,17 +137,21 @@ export function mergeSkillCommands(
   return [...commands.values()];
 }
 
-export function filterInstalledSkillCommands(
-  draft: string,
-  commands: readonly AvailableSkillCommand[],
-): readonly AvailableSkillCommand[] {
+export function skillCommandQuery(draft: string): string | null {
   // The Tiptap Markdown serializer appends trailing newlines to block content, so
   // a standalone "/" reaches this matcher as "/\n\n". Those artifacts are not
   // user whitespace and must not disable the trigger; ordinary trailing spaces
   // (e.g. after inserting a selected command) still close the menu.
   const normalizedDraft = draft.replace(/\n+$/, '');
-  if (!SLASH_DRAFT.test(normalizedDraft)) return [];
-  const query = normalizedDraft.slice(1).toLowerCase();
+  return SLASH_DRAFT.test(normalizedDraft) ? normalizedDraft.slice(1).toLowerCase() : null;
+}
+
+export function filterInstalledSkillCommands(
+  draft: string,
+  commands: readonly AvailableSkillCommand[],
+): readonly AvailableSkillCommand[] {
+  const query = skillCommandQuery(draft);
+  if (query === null) return [];
   return commands.filter((item) => item.name.includes(query));
 }
 

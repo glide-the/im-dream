@@ -1,3 +1,5 @@
+/* [Sync] 2026-12-19: Cover the visible Web viewport without relying on a definite parent height. */
+/* [Sync] 2026-12-18: Keyboard focus for controls without a component focus treatment. */
 /* [Input] Shared color tokens and the product UI font policy. */
 /* [Output] Global document sizing and inherited Microsoft YaHei-first UI typography. */
 /* [Pos] global-style sheet in frontend/app/_dream */
@@ -21,9 +23,19 @@ body {
   min-height: 100vh;
 }
 
+#ink-web-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 button,
 input,
 select,
 textarea {
   font-family: inherit;
+}
+
+:where(a[href], button, input, textarea, select, [role="button"], [role="tab"], [tabindex="0"]):where(:focus-visible) {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
 }

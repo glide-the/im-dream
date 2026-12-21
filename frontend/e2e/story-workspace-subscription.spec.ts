@@ -1,10 +1,11 @@
+// [Sync] 2026-12-19: Use the isolated Web OAuth session for the same account as the subscription and verify authenticated product reads.
 // [Sync] 2026-10-29: use the existing Next public route and normal-session fixture; remove legacy Vite-only entry assumptions.
 // [Input] Public Next subscription route plus deterministic Product BFF context/plan fixtures.
 // [Output] Desktop/mobile tab, focus, hierarchy, and overflow evidence.
 // [Pos] Focused component regression; the separate gateway-real suite verifies the unmocked Product API.
 
 import { expect, test, type Page, type Route } from '@playwright/test';
-import {installFixtures} from './fixtures/calendarHarness';
+import { installWebCalendarFixtures } from './fixtures/calendarHarness';
 
 const WEB_BASE = process.env.E2E_WEB_BASE ?? 'http://127.0.0.1:5173';
 test.use({ channel: 'chromium' });
@@ -55,16 +56,23 @@ function plan(input: {
 }
 
 async function installProductMocks(page: Page) {
+  const user = {
+    id: '7', email: 'subscription-e2e@example.test', display_name: 'Subscription E2E',
+    avatar_url: null, role: 'user', created_at: '2026-08-09T10:00:00Z',
+  };
+  await page.route(`${WEB_BASE}/auth/session`, async (route) => {
+    expect(route.request().headers().authorization).toBe('Bearer fixture-calendar-access');
+    await fulfill(route, { user });
+  });
   await page.route(`${WEB_BASE}/api/story-workspace/subscription/**`, async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/me') {
-      await fulfill(route, { id: 7, email: 'subscription-e2e@example.test', display_name: 'Subscription E2E' });
-      return;
-    }
+    expect(route.request().method()).toBe('GET');
+    expect(route.request().headers().authorization).toBe('Bearer fixture-calendar-access');
+    expect(route.request().headers()['x-ink-csrf']).toBeUndefined();
     if (url.pathname === '/api/story-workspace/subscription/context') {
       await fulfill(route, {
         data: {
-          canonicalUser: { id: '7' },
+          canonicalUser: { id: user.id },
           subscription: {
             id: 'sub_free_7',
             status: 'active',
@@ -158,7 +166,7 @@ async function preparePage(page: Page) {
       diagnostics.push(`${request.failure()?.errorText ?? 'failed'} ${url}`);
     }
   });
-  await installFixtures(page,{authEntryLifecycle:true});
+  await installWebCalendarFixtures(page, { authEntryLifecycle: true });
   await installProductMocks(page);
   await page.goto(`${WEB_BASE}/story-workspace/subscription`);
   await expect(page).toHaveURL(/\/story-workspace\/subscription$/);

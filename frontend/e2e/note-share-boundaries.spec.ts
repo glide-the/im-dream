@@ -1,3 +1,5 @@
+// [Sync] 2026-12-19: Exercise the traced legacy endpoint with a real GET and ensure no second upstream read.
+// [Sync] 2026-12-18: Exercise the real anonymous not-found page, upstream 410 and temporary errors.
 // [Sync] 2026-11-12: declare UTF-8 and resolve isolated native owners before Vite externalization.
 // [Sync] 2026-11-12: scope Vite optimization artifacts to this isolated share validation.
 // [Sync] 2026-11-12: use the unified public database reader for both content kinds.
@@ -17,9 +19,12 @@ test.use({channel: 'chrome'});
 let server: Awaited<ReturnType<typeof createServer>>, base: string, previousOrigin: string | undefined;
 const reads: {path: string; authorization?: string; cookie?: string}[] = [];
 const token = 's'.repeat(43);
+const revokedToken = 'r'.repeat(43);
+const temporaryToken = 't'.repeat(43);
 const note: PublicShareSnapshot = {kind: 'note', title: '河边的记录', created_at: '2026-11-12T00:00:00Z', paragraphs: ['第一段\n第二行', '<script>window.bad=true</script>']};
 let snapshot: PublicShareSnapshot = note;
-test.beforeEach(() => {snapshot = note;});
+let temporaryFailure = false;
+test.beforeEach(() => {snapshot = note; temporaryFailure = false;});
 test.beforeAll(async () => {
   previousOrigin = process.env.INK_BACKEND_INTERNAL_URL;
   server = await createServer({root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, cacheDir: fileURLToPath(new URL('../test-results/external-sharing/cache/note-share-boundaries', import.meta.url)), logLevel: 'silent', server: {host: '127.0.0.1', port: 0},
@@ -36,18 +41,36 @@ test.beforeAll(async () => {
       if (req.url?.startsWith('/api/public/shares/')) {
         reads.push({path: req.url, authorization: req.headers.authorization, cookie: req.headers.cookie});
         res.setHeader('Content-Type', 'application/json');
-        if (!req.url.endsWith('/' + token)) {res.statusCode = 404; res.end('{}'); return;}
+        if (req.url.endsWith('/' + revokedToken)) {res.statusCode = 410; res.end('{}'); return;}
+        if (req.url.endsWith('/' + temporaryToken) && temporaryFailure) {res.statusCode = 503; res.end('{}'); return;}
+        if (!req.url.endsWith('/' + token) && !req.url.endsWith('/' + temporaryToken)) {res.statusCode = 404; res.end('{}'); return;}
         res.end(JSON.stringify(snapshot)); return;
       }
       if (!req.url?.startsWith('/reader/')) return next();
+      const path = req.url;
+      const legacy = path.startsWith('/reader/notes/');
+      const pagePath = legacy ? '/app/share/notes/[token]' : '/app/share/[token]';
+      const value = path.slice(path.lastIndexOf('/') + 1);
       try {
-        const page = await vite.ssrLoadModule('/app/share/[token]/page.tsx');
-        const element = await page.default({params: Promise.resolve({token: req.url.slice('/reader/'.length)})});
+        const page = await vite.ssrLoadModule(pagePath + '/page.tsx');
+        const element = await page.default({params: Promise.resolve({token: value})});
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end('<!doctype html><html><head><link rel="icon" href="data:,"></head><body>' + renderToStaticMarkup(element) + '</body></html>');
       } catch (error) {
-        if (String((error as {digest?: string}).digest).includes('404')) {res.statusCode = 404; res.end('Note not found');}
-        else {res.statusCode = 500; res.end(String(error));}
+        if (!String((error as {digest?: string}).digest).includes('404')) {res.statusCode = 500; res.end(String(error)); return;}
+        const missing = await vite.ssrLoadModule(pagePath + '/not-found.tsx');
+        const html = renderToStaticMarkup(missing.default());
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(await vite.transformIndexHtml(path, `<!doctype html><html><head>
+          <meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
+          </head><body><div id="root">${html}</div><script type="module">
+          import React from 'react';
+          import {hydrateRoot} from 'react-dom/client';
+          import ShareUnavailable from '/app/share/ShareUnavailable.tsx';
+          import '/app/_dream/index.css';
+          hydrateRoot(document.getElementById('root'), React.createElement(ShareUnavailable));
+          </script></body></html>`));
       }
     });}}]});
   await server.listen(); base = server.resolvedUrls!.local[0]; process.env.INK_BACKEND_INTERNAL_URL = base;
@@ -91,6 +114,43 @@ test('missing public snapshot produces the page not-found result', async ({reque
   const response = await request.get(base + 'reader/missing-token'); expect(response.status()).toBe(404);
 });
 
+test('revoked and legacy links show one anonymous message, while a temporary failure can recover', async ({page}) => {
+  reads.length = 0;
+  await page.setViewportSize({width:320, height:320});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.addInitScript(() => localStorage.setItem('ink-theme', 'dark'));
+  await page.context().addCookies([{name:'private_session',value:'synthetic-cookie',url:base}]);
+  await page.setExtraHTTPHeaders({authorization:'Bearer synthetic-browser-token'});
+  for (const path of ['notes/retired-token', revokedToken]) {
+    const response = await page.goto(base + 'reader/' + path);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole('heading', {name:'此链接已失效或无法访问'})).toHaveAttribute('lang','zh-CN');
+    await expect(page.getByText('This share link is unavailable.')).toHaveAttribute('lang','en');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const main = page.getByRole('main');
+    await expect(main).toHaveCSS('background-color','rgb(29, 25, 22)');
+    await expect(main).toHaveCSS('color','rgb(243, 232, 216)');
+    await page.locator('html').evaluate(el => {el.style.fontSize = '200%';});
+    expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.locator('p[lang="en"]').scrollIntoViewIfNeeded();
+    await expect(page.locator('p[lang="en"]')).toBeInViewport();
+    await expect(main).not.toContainText(note.title);
+    await expect(main).not.toContainText(path);
+    await expect(page.getByRole('button')).toHaveCount(0);
+  }
+  temporaryFailure = true;
+  await page.goto(base + 'reader/' + temporaryToken);
+  await expect(page.getByRole('alert')).toContainText('分享内容暂时无法读取，请稍后重试。');
+  await expect(page.locator('body')).not.toContainText(note.title);
+  await expect(page.locator('body')).not.toContainText(temporaryToken);
+  temporaryFailure = false;
+  await page.reload();
+  await expect(page.getByRole('heading', {name:note.title})).toBeVisible();
+  expect(reads).toEqual([revokedToken, temporaryToken, temporaryToken].map(value => ({
+    path:'/api/public/shares/' + value, authorization:undefined, cookie:undefined,
+  })));
+});
+
 test('native copy and cancelled export use system owners and release every imported handle', async () => {
   const f: NativeFixture = {copied: [] as string[], imports: [] as StagedFile[], exports: [] as string[][], released: [] as string[], completed: false, failAt: -1};
   nativeScope.__noteNative = f;
@@ -122,5 +182,8 @@ test('the explicit public API bypasses account auth and retains credential-free 
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(reads).toEqual([{path: '/api/public/shares/' + token, authorization: undefined, cookie: undefined}]);
   const legacy = await server.ssrLoadModule('/app/api/public/note-shares/[token]/route.ts');
-  expect(legacy.GET().status).toBe(404);
+  const missing = await legacy.GET(new Request('https://public.example/api/public/note-shares/' + token), {params: Promise.resolve({token})});
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toEqual({error:'SHARE_UNAVAILABLE'});
+  expect(reads).toEqual([{path: '/api/public/shares/' + token, authorization: undefined, cookie: undefined}]);
 });

@@ -1,5 +1,6 @@
 // [Input] Original composer submission, upload state, effective tool permission and draft defaults.
-// [Output] Shared draft/files/permission state and the original send, clear and rejection-restore behavior.
+// [Output] Shared draft/files/permission state with optional landing draft retention until acceptance.
+// [Sync] 2026-12-18: hold the landing draft through rejection and release only the accepted submission.
 // [Pos] Headless Web/native composer state extracted from AIInputDock; no DOM, HTTP or runtime ownership.
 // [Sync] 2026-11-02: expose the existing draft snapshot to the native restoration owner and accept completed attachment references.
 import {useCallback,useEffect,useState} from 'react';
@@ -22,6 +23,7 @@ export interface ComposerDraftOptions {
   onStop?: () => void | Promise<void>;
   fullAccessEnabled: boolean;
   defaultToolChoice: ToolChoice;
+  retainUntilAccepted?: boolean;
   initialDraft?: string;
   initialFiles?: UploadedFile[];
   onDraftChange?: (draft:ComposerDraftSnapshot) => void;
@@ -29,7 +31,7 @@ export interface ComposerDraftOptions {
   releasePreview: (url?:string) => void;
 }
 
-export default function useComposerDraft({onSendMessage,disabled,loading,onStop,fullAccessEnabled,defaultToolChoice,initialDraft,initialFiles,onDraftChange,onUploadBlocked,releasePreview}:ComposerDraftOptions) {
+export default function useComposerDraft({onSendMessage,disabled,loading,onStop,fullAccessEnabled,defaultToolChoice,retainUntilAccepted=false,initialDraft,initialFiles,onDraftChange,onUploadBlocked,releasePreview}:ComposerDraftOptions) {
   const [query,setQuery] = useState(() => initialDraft ?? '');
   const [uploadedFiles,setUploadedFiles] = useState<UploadedFile[]>(() => initialFiles ?? []);
   const [toolChoice,setToolChoice] = useState<ToolChoice>(defaultToolChoice);
@@ -39,16 +41,27 @@ export default function useComposerDraft({onSendMessage,disabled,loading,onStop,
     if (uploadedFiles.some(file => file.isUploading)) {onUploadBlocked();return;}
     const trimmedQuery = query.trim();
     if (!trimmedQuery && uploadedFiles.length === 0) return;
-    setQuery('');setUploadedFiles([]);
+    if (!retainUntilAccepted) {
+      setQuery('');
+      setUploadedFiles([]);
+    }
+    const settleDraft = () => {
+      if (retainUntilAccepted) {
+        setQuery(current => current === query ? '' : current);
+        setUploadedFiles(current => current.filter(file => !uploadedFiles.includes(file)));
+      }
+      uploadedFiles.forEach(file => releasePreview(file.previewUrl));
+    };
     const restoreDraft = () => {
+      if (retainUntilAccepted) return;
       setQuery(current => current || trimmedQuery);
       setUploadedFiles(current => current.length > 0 ? current : uploadedFiles);
     };
     try {
       void Promise.resolve(onSendMessage(trimmedQuery,uploadedFiles.length > 0 ? uploadedFiles : undefined,fullAccessEnabled ? 'auto' : toolChoice))
-        .then(() => uploadedFiles.forEach(file => releasePreview(file.previewUrl)),restoreDraft);
+        .then(settleDraft,restoreDraft);
     } catch {restoreDraft();}
-  },[disabled,loading,onStop,uploadedFiles,query,onSendMessage,fullAccessEnabled,toolChoice,onUploadBlocked,releasePreview]);
+  },[disabled,loading,onStop,uploadedFiles,query,onSendMessage,fullAccessEnabled,toolChoice,onUploadBlocked,releasePreview,retainUntilAccepted]);
   const hasUploadingFiles = uploadedFiles.some(file => file.isUploading);
   const hasDraftContent = query.trim().length > 0 || uploadedFiles.length > 0;
   return {

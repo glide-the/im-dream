@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Restore dialog focus when a loading or retry transition removes the focused control.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Sync] 2026-10-29: reuse original plugin state through useClaudePluginAdmin; DOM/CSS, keyboard focus and menu behavior remain.
 // [Input] claudePluginAdminApi typed client, Settings / Work container, and Deck create-menu interaction pattern.
@@ -225,12 +226,20 @@ function ActionDialog({
   const titleId = `claude-plugin-${kind}-dialog-title`;
   const descriptionId = `claude-plugin-${kind}-dialog-description`;
 
+  const opened = useRef(false);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    const autofocus = dialog?.querySelector<HTMLElement>('[data-dialog-autofocus]');
-    const firstControl = dialog?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)');
-    (autofocus ?? firstControl)?.focus();
-  }, []);
+    if (!dialog) return;
+    const focused = document.activeElement;
+    // Keep a usable selection (including an overlaid window). React may remove the
+    // retry button while loading, leaving keyboard events targeted at the body.
+    if (opened.current && focused && focused !== document.body
+      && !(dialog.contains(focused) && focused.matches(':disabled'))) return;
+    opened.current = true;
+    const target = dialog.querySelector<HTMLElement>('[data-dialog-autofocus]:not(:disabled)')
+      ?? dialog.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)');
+    target?.focus();
+  });
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {

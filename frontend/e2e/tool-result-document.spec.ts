@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Verify main-frame and URL checks, then recover session reads without starting another document or tool.
 // [Sync] 2026-10-31: prove document identity and awaited original MCP DELETE before Native disposal acknowledgement.
 // [Input] Production local tool document, original MCP Host/AppBridge/sandbox and an isolated official SDK MCP server.
 // [Output] Same-document form persistence, two-part Chat ingress, approval/cell intents, session teardown and frame-source rejection.
@@ -10,7 +11,7 @@ import {RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {MCP_APPS_HOST_MANIFEST as manifest,mcpAppsSandboxUrl} from '../app/_dream/components/chat/mcp-apps/host-policy';
-import {readToolResultEvent,readToolResultState,toolResultNavigationAllowed} from '../app/_dream/components/chat/ToolResultDocument.protocol';
+import {readToolResultEvent,readToolResultState,toolResultDocumentScript,toolResultDocumentUrl,toolResultNavigationAllowed} from '../app/_dream/components/chat/ToolResultDocument.protocol';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const serverRef='native-tool-fixture',scope='native-tool-workspace',tool='show-form',uri='ui://native-tool/form.html';
 const result={content:[{type:'text',text:'Original saved result'}],structuredContent:{value:'saved'}};
@@ -69,7 +70,9 @@ async function state(page:import('@playwright/test').Page,extra:Record<string,un
   await expect.poll(()=>page.evaluate(()=>(window as any).__toolEvents.find((row:any)=>row.type==='ready')?.documentId)).toBeTruthy();
   const documentId=await page.evaluate(()=>(window as any).__toolEvents.find((row:any)=>row.type==='ready').documentId);
   const value={type:'state',documentId,threadId:'fixture-thread',toolCallId:'tool-form',revision:1,part:structuredClone(part),presentation:'app-only',editorCompleted:false,active:true,settledToolCallIds:[],theme:'dark',language:'en',...extra};
-  await page.evaluate(value=>window.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(value)})),value);return value;
+  const message=readToolResultState(value);
+  if(!message)throw Error('Invalid tool document fixture state');
+  await page.evaluate(toolResultDocumentScript(origin,message));return message;
 }
 const app=(page:import('@playwright/test').Page)=>page.frameLocator('[data-testid="im-mcp-app-host-frame"]').frameLocator('[data-testid="im-mcp-app-resource-frame"]');
 test('original Host preserves an App form across document state refresh and acknowledges one unchanged two-part message',async({page})=>{
@@ -98,6 +101,67 @@ test('document protocol rejects malformed parts, crossed identities, unknown act
   expect(toolResultNavigationAllowed('https://example.invalid/',false,origin)).toBe(false);
 });
 
+
+test('only the exact main document receives the native host marker and tool state',()=>{
+  const value=readToolResultState({type:'state',documentId:'current',threadId:'fixture-thread',toolCallId:part.toolCallId,
+    part,revision:1,presentation:'app-only',editorCompleted:false,active:true,settledToolCallIds:[],theme:'dark',language:'en'});
+  if(!value)throw Error('Invalid tool document fixture state');
+  const url=toolResultDocumentUrl(origin);
+  const inject=new Function('window','MessageEvent',toolResultDocumentScript(origin,value));
+  function deliver(href:string,child=false){
+    const events:unknown[]=[];
+    const frame={get top():object{return child?{}:this;},location:{href},dispatchEvent(event:MessageEvent){events.push(JSON.parse(event.data));}};
+    inject(frame,MessageEvent);
+    return {events,marker:Object.getOwnPropertyDescriptor(frame,'__INK_NATIVE_HOST__')};
+  }
+  for(const target of [deliver(url,true),deliver(url+'?other=1'),deliver(url+'#fragment'),deliver(origin+'/native/writing'),deliver('https://example.invalid/native/tool-result')]){
+    expect(target).toEqual({events:[],marker:undefined});
+  }
+  expect(()=>toolResultDocumentScript('https://example.invalid',value)).toThrow();
+  const target=deliver(url);
+  expect(target.events).toEqual([value]);
+  expect(target.marker).toMatchObject({value:{framework:'react-native'},writable:false,configurable:false});
+  expect(Object.isFrozen(target.marker?.value)).toBe(true);
+});
+
+for(const failure of ['503','network'])test(`a ${failure} session read retries in the same tool result without submission`,async({page})=>{
+  let reads=0,policyReads=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/mcp-apps/phase1-status')policyReads++;});
+  let release!:()=>void;
+  const delay=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/auth/session',async route=>{
+    reads++;
+    if(reads===1){
+      if(failure==='network')await route.abort('internetdisconnected');
+      else await route.fulfill({status:503,json:{detail:'Session unavailable'}});
+      return;
+    }
+    await delay;
+    await route.continue();
+  });
+  const zh=failure==='network';
+  try{
+    await state(page,{language:zh?'zh':'en'});
+    await expect(page.getByRole('alert')).toHaveText(zh?'暂时无法读取账户信息。':'Unable to check your session.');
+    expect(reads).toBe(1);
+    expect(calls).toBe(0);
+    expect(policyReads).toBe(0);
+    const retry=page.getByRole('button',{name:zh?'重新加载':'Reload',exact:true});
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await retry.press('Enter');
+    await expect(page.getByRole('status')).toHaveText(zh?'正在读取…':'Loading…');
+    await expect(retry).toHaveCount(0);
+    release();
+    await expect(app(page).getByLabel('App draft')).toBeVisible();
+    expect(reads).toBe(2);
+    expect(policyReads).toBeGreaterThan(0);
+    expect(calls).toBe(0);
+    const events=await page.evaluate(()=>(window as any).__toolEvents.map((row:any)=>row.type));
+    expect(events.filter((type:string)=>type==='ready')).toHaveLength(1);
+    expect(events).not.toContain('session-expired');
+    expect(events).not.toContain('user-message');
+  }finally{release();}
+});
 
 test('an expired local document session notifies the existing native login owner without submitting a message',async({page})=>{
   authSession=false;await state(page);await expect.poll(()=>page.evaluate(()=>(window as any).__toolEvents.filter((row:any)=>row.type==='session-expired').length)).toBe(1);expect(await page.evaluate(()=>(window as any).__toolEvents.filter((row:any)=>row.type==='user-message').length)).toBe(0);

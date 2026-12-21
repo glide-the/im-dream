@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: Retry denied digest copies on both platforms and preserve the current Agent.
+// [Sync] 2026-12-18: enter lazy metadata through the trigger and distinguish unavailable reads from empty configuration.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Original Web/native metadata components, shared production read hook and public receipt/installation DTOs.
 // [Output] Provider-free provenance, same-Deck selection and stale-read cleanup evidence.
@@ -16,9 +18,9 @@ import {AppState,View,NativeModules} from 'react-native';
 import {loadBrowserSession} from '/app/_dream/lib/browserSession.ts';
 const params=new URLSearchParams(location.search),mode=params.get('mode') || 'active',native=params.has('native'),long=params.has('long');
 const Badge=native?NativeBadge:WebBadge;
-const f=window.__badgeFixture={calls:[],held:[],packed:mode==='packed',fail:false,choices:[],copied:null,focuses:[],hold:mode==='held'};
+const f=window.__badgeFixture={failConfiguration:params.has('failConfiguration'),calls:[],held:[],packed:mode==='packed',fail:false,choices:[],copied:null,focuses:[],hold:mode==='held'};
 Object.defineProperty(AppState,'currentState',{value:'active',writable:true,configurable:true});AppState.listeners=new Set();AppState.addEventListener=(_name,fn)=>{AppState.listeners.add(fn);return {remove:()=>AppState.listeners.delete(fn)};};
-NativeModules.InkRuntime={copyText:async text=>{f.copied=text;}};
+NativeModules.InkRuntime={copyText:async text=>{if(f.denied)throw new Error('Denied');f.copied=text;}};
 const voices=[{id:'agent-a',deck_id:'deck-a',name:'Author',name_en:'Author',enabled:true,icon:'brain',color:'blue'},
  {id:'agent-b',deck_id:'deck-a',name:'Editor',name_en:'Editor',enabled:true,icon:'brain',color:'green'},
  {id:'disabled-agent',name:'Disabled Agent',enabled:false}];
@@ -30,6 +32,7 @@ await loadBrowserSession(async()=>Response.json({user:{id:'42',email:'fixture@ex
 window.fetch=async(input,init={})=>{
  const path=new URL(String(input),location.origin).pathname;
  f.calls.push({path,method:init.method || 'GET',csrf:new Headers(init.headers).get('x-ink-csrf'),signal:init.signal});
+ if(path==='/api/claude-plugins/installations' && f.failConfiguration)return Response.json({error:{code:'FIXTURE_UNAVAILABLE',message:'Unavailable'}},{status:503});
  if(path==='/api/claude-plugins/installations')return Response.json({installations:[
   {id:'ready',package_name:'configured-plugin',resolved_version:'0.5.0',status:'ready',deck_refs:[{deck_id:'deck-a',enabled:true}]},
   {id:'foreign',package_name:'foreign-plugin',resolved_version:'1',status:'ready',deck_refs:[{deck_id:'other-deck',enabled:true}]},
@@ -84,7 +87,7 @@ test('Web active thread selects only its supplied Deck Agent without a mutation'
  expect((await calls(page)).every(c=>c.method==='GET')).toBe(true);
 });
 test('Web abandoned Thread receipt cannot replace the current metadata',async({page})=>{
- await open(page,'held');await expect.poll(()=>page.evaluate(()=>(window as any).__badgeFixture.held.length)).toBe(1);
+ await open(page,'held');await page.getByRole('button',{name:'Kastention metadata',exact:true}).click();await expect.poll(()=>page.evaluate(()=>(window as any).__badgeFixture.held.length)).toBe(1);
  await page.getByRole('button',{name:'Switch thread',exact:true}).click();await page.getByRole('button',{name:"Kastention metadata",exact:true}).click();
  await expect(page.getByText('current-thread-plugin@fixture',{exact:false})).toBeVisible();await page.evaluate(()=>(window as any).__badgeFixture.held.forEach((x:any)=>x.release()));
  await expect(page.getByText('packed-plugin@fixture',{exact:false})).toHaveCount(0);expect((await calls(page)).find(c=>c.path.includes('thread-a'))?.aborted).toBe(false);
@@ -115,4 +118,44 @@ test('native original toolbar context and metadata remain reachable on a narrow 
  const trigger=page.getByRole('button',{name:"Kastention metadata",exact:true});const box=await trigger.boundingBox();expect(box).not.toBeNull();expect(box!.width).toBeGreaterThanOrEqual(44);expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(390);
  for(const name of ['New chat','Activity view','More']){const b=await page.getByRole('button',{name,exact:true}).boundingBox();expect(b).not.toBeNull();expect(b!.width).toBeGreaterThanOrEqual(44);expect(b!.x+b!.width).toBeLessThanOrEqual(390);}
  await trigger.click();const panel=await page.getByRole('dialog',{name:"Kastention metadata"}).boundingBox();expect(panel).not.toBeNull();expect(panel!.x).toBeGreaterThanOrEqual(0);expect(panel!.x+panel!.width).toBeLessThanOrEqual(390);expect(panel!.y+panel!.height).toBeLessThanOrEqual(844);
+});
+
+for (const native of [false, true]) test('plugin list read failure can be retried without changing Agent, native=' + native, async ({page}) => {
+  await open(page, 'landing', native, '&failConfiguration=1');
+  await page.getByRole('button', {name: 'Kastention metadata', exact: true}).click();
+  const panel = page.getByRole('dialog', {name: 'Kastention metadata'});
+  await expect(panel.getByText('Could not load plugin details.')).toBeVisible();
+  await expect(panel.getByText('This Kastention has no plugins configured.')).toHaveCount(0);
+  await page.evaluate(() => {(window as any).__badgeFixture.failConfiguration = false;});
+  await panel.getByRole('button', {name: 'Reload', exact: true}).click();
+  await expect(panel.getByText('configured-plugin', {exact: false})).toBeVisible();
+  await expect(panel.getByText('Could not load plugin details.')).toHaveCount(0);
+  expect((await calls(page)).every(item => item.method === 'GET' && item.path === '/api/claude-plugins/installations')).toBe(true);
+  expect(await page.evaluate(() => (window as any).__badgeFixture.choices)).toEqual([]);
+});
+
+for(const native of [false,true]) test((native?'Native':'Web')+' receipt retries rejected copies without selecting an Agent',async({page})=>{
+  await open(page,'packed',native);
+  await page.getByRole('button',{name:'Kastention metadata',exact:true}).click();
+  const copy=page.getByRole('button',{name:'Copy digest',exact:true});
+  await page.evaluate(()=>{
+    const f=(window as any).__badgeFixture;
+    f.denied=true;
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(text:string)=>{
+      if(f.denied)throw new DOMException('Denied','NotAllowedError');
+      f.copied=text;
+    }}});
+    document.execCommand=()=>{f.fallbackAttempted=true;return false;};
+  });
+  await copy.click();
+  await expect(page.getByRole('alert')).toHaveText('Could not copy. Please try again.');
+  expect(await page.evaluate(()=>(window as any).__badgeFixture.copied)).toBeNull();
+  await page.evaluate(()=>{(window as any).__badgeFixture.denied=false;});
+  await copy.click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByText('✓ Copied',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>{
+    const f=(window as any).__badgeFixture;
+    return [f.copied,Boolean(f.fallbackAttempted),f.choices];
+  })).toEqual(['sha256:'+'b'.repeat(64),false,[]]);
 });

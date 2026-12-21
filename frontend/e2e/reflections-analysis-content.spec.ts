@@ -1,3 +1,12 @@
+// [Sync] 2026-12-19: Check rendered empty-day dates and collapsed report numbers for ancestor dimming.
+// [Sync] 2026-12-19: Reopen starred comments after late authenticated preferences with a populated or empty catalog.
+// [Sync] 2026-12-19: Separate the initial account read from the explicit analysis catalog failure.
+// [Sync] 2026-12-19: require overflowing analysis sources before checking keyboard access to the final link.
+// [Sync] 2026-12-19: Protect the timeline reading position when older days arrive behind an open report.
+// [Sync] 2026-12-19: restore the exact keyboard entry and its scroll position across same-time history reports.
+// [Sync] 2026-12-18: cover named confidence, a single evidence passage, and narrow reading at 200% text.
+// [Sync] 2026-12-18: Exercise continuous narrow reading at all three heights and independent desktop columns.
+// [Sync] 2026-12-18: cover timeline keyboard return and overflow-safe report switching without extra analysis writes.
 // [Sync] 2026-11-01: verify touch-only detail resizing, snapping/cancel, scrolling and original desktop height.
 // [Sync] 2026-11-02: unknown-submission feedback names the unconfirmed outcome while preserving explicit same-key recovery.
 // [Sync] 2026-11-26: verify a process restart recovers the original active task from persisted events.
@@ -21,7 +30,7 @@
 // Hook are out of scope. The Reflections task is the changed business fact; its public task/report DTOs and visible
 // Analysis page are the consumers. The fixture owns only public API responses and protocol events.
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installFixtures, isReflectionHistoryCancellation, isReflectionHistoryNavigationCancellation, WEB_BASE } from './fixtures/calendarHarness';
 
 test.use({ channel: 'chrome' });
@@ -264,7 +273,9 @@ test('reconnects an existing active task after reload without creating a new tas
   // A recovered task with terminal results opens its existing report after the
   // resume stream settles; assert that visible consumer rather than the
   // dashboard heading that only exists before recovery completes.
-  await expect(page.getByRole('button', { name: '← Past Reflections' })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Past Reflections', exact: true });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText('←Past Reflections');
   await expect(page.getByText('Repeated concern', { exact: true })).toBeVisible();
   expect(fixture.createRequests).toEqual([]);
   expect(fixture.startRequests).toEqual([]);
@@ -280,7 +291,9 @@ test('restarts the original Reflections task when Dream has lost its worker', as
     }
   });
   await page.goto(`${WEB_BASE}/story-workspace/analysis`);
-  await expect(page.getByRole('button', { name: '← Past Reflections' })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Past Reflections', exact: true });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText('←Past Reflections');
   await expect(page.getByText('Repeated concern', { exact: true })).toBeVisible();
   expect(fixture.createRequests).toEqual([]);
   expect(fixture.startRequests).toEqual([TASK_ID]);
@@ -396,11 +409,14 @@ test('Notion no-snapshot, empty, auth-required, and empty-body responses stay ac
 });
 
 test('Notion read and Agent invalidation errors recover through the explicit reload path', async ({ page }) => {
-  const fixture = await installReflectionFixtures(page, { notionReadFailureOnce: true, agentReadFailureOnce: true, createNotionReadFailureOnce: true });
+  const fixture = await installReflectionFixtures(page, { notionReadFailureOnce: true, createNotionReadFailureOnce: true });
   await openAnalysis(page);
   await page.getByRole('button', { name: 'Analysis content', exact: false }).click();
   const region = page.getByRole('region', { name: 'Analysis content options' });
   await expect(region.getByText('Notion resources could not be loaded. Retry.', { exact: true })).toBeVisible();
+  // The startup voice read and the panel share a catalog. Fail only the explicit reload.
+  await expect(region.getByRole('button', { name: 'Analysis Agent' })).toBeEnabled();
+  await expect(region.getByText('Analysis Agents could not be loaded. Default analysis remains available.', { exact: true })).toHaveCount(0);
   fixture.agentReadFailed = true;
   await region.getByRole('button', { name: 'Reload', exact: true }).click();
   await expect(region.getByText('Analysis Agents could not be loaded. Default analysis remains available.', { exact: true })).toBeVisible();
@@ -409,7 +425,9 @@ test('Notion read and Agent invalidation errors recover through the explicit rel
   await region.getByRole('checkbox', { name: 'Include Notion in analysis' }).check();
   await page.getByRole('button', { name: 'Generate New Analysis', exact: true }).click();
   await expect.poll(() => fixture.createRequests.length).toBe(1);
-  await expect(page.getByText('Notion content is temporarily unavailable. Retry the analysis later.', { exact: true }).first()).toBeVisible();
+  const message = 'Notion content is temporarily unavailable. Retry the analysis later.';
+  await expect(page.getByText(message, { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
   await expect(page.getByText('Preparing analysis…', { exact: true })).toHaveCount(0);
   expect(fixture.taskResponses).toEqual([]);
   expect(fixture.startRequests).toEqual([]);
@@ -525,6 +543,44 @@ async function installTimelineReads(page: Page) {
   await page.route('**/api/pictures/range*', route => route.fulfill({ json: { pictures: [] } }));
 }
 
+async function expectOpaqueText(text: Locator) {
+  await expect(text).toBeVisible();
+  // Only the text and its ancestors affect this label. Decorative siblings may fade.
+  await expect.poll(() => text.evaluate(label => {
+    for (let node: Element | null = label; node; node = node.parentElement) {
+      const opacity = getComputedStyle(node).opacity;
+      if (opacity !== '1') return {element: node.tagName, className: node.className, opacity};
+    }
+    return null;
+  })).toBeNull();
+}
+
+for (const width of [320, 1440]) test(`manual report return restores the same-time history entry and focus at ${width}px`, async ({page}, testInfo) => {
+  const fixture = await installReflectionFixtures(page);
+  fixture.reports = historyFixtures(3);
+  fixture.reports[1].analysis_created_at = fixture.reports[0].analysis_created_at;
+  await openAnalysis(page, {width, height: 480});
+  const entry = page.locator(`[data-analysis-report-id="${fixture.reports[0].id}"]`);
+  await expect(entry).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const top = () => entry.evaluate(node => node.getBoundingClientRect().top);
+  const initial = await top();
+  await entry.focus();
+  await entry.evaluate(node => node.scrollIntoView({block: 'center'}));
+  const before = await top();
+  expect(before).toBeLessThan(initial);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('History insight 0', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Past Reflections', exact: true})).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(entry).toBeFocused();
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+  await page.screenshot({path: testInfo.outputPath(`reflection-history-return-${width}.png`)});
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+});
+
 for (const count of [0, 1, 3, 31]) test(`history preview keeps latest three independent analyses from ${count} records`, async ({ page }) => {
   const fixture = await installReflectionFixtures(page);
   fixture.reports = historyFixtures(count);
@@ -589,6 +645,8 @@ for (const width of [1440, 375]) test(`analysis history navigates and reads olde
   await page.keyboard.press('Space');
   const reader = page.getByRole('region', { name: 'Analysis report', exact: true });
   await expect(reader.getByText('History insight 1', { exact: true })).toBeVisible();
+  const collapsed = reader.getByRole('button', { name: /History insight 1$/, expanded: false });
+  await expectOpaqueText(collapsed.getByText('01', { exact: true }));
   await expect(reader.getByRole('button', { name: 'Timeline', exact: false })).toBeFocused();
   await reader.getByRole('button', { name: 'Timeline', exact: false }).click();
   await expect(target).toBeFocused();
@@ -636,6 +694,50 @@ for (const width of [1440, 375]) test(`analysis history navigates and reads olde
   expect(fixture.base.getUnexpected()).toEqual([]);
 });
 
+test('history pagination completing behind a report preserves the selected timeline row', async ({page}) => {
+  const fixture = await installReflectionFixtures(page);
+  fixture.reports = historyFixtures(31);
+  await installTimelineReads(page);
+  await openAnalysis(page, {width: 375, height: 700});
+  const preview = page.getByRole('region', {name: 'Past Reflections', exact: true});
+  await preview.getByRole('button', {name: 'Past Reflections'}).click();
+  const scroll = page.getByTestId('timeline-scroll');
+  const entry = page.locator(`[data-analysis-report-id="${fixture.reports[0].id}"]`);
+  await expect(entry).toBeInViewport();
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  await page.route('**/api/reports/history*', async route => {
+    if (new URL(route.request().url()).searchParams.has('before_id')) {
+      waiting = true;
+      await delayed;
+    }
+    await route.fallback();
+  });
+  try {
+    await scroll.evaluate(node => { node.scrollTop = 0; });
+    await expect.poll(() => waiting).toBe(true);
+    await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(entry).toBeInViewport();
+    await entry.focus();
+    const top = (await entry.boundingBox())!.y;
+    await page.keyboard.press('Enter');
+    const reader = page.getByRole('region', {name: 'Analysis report', exact: true});
+    await expect(reader.getByText('History insight 0', {exact: true})).toBeVisible();
+    const response = page.waitForResponse(res => res.url().includes('/api/reports/history?') && res.url().includes('before_id='));
+    release();
+    expect((await response).ok()).toBe(true);
+    await expect(scroll.locator('button').filter({hasText: 'Load earlier days'})).toHaveCount(1);
+    await reader.getByRole('button', {name: 'Timeline'}).click();
+    await expect(entry).toBeFocused();
+    await expect.poll(async () => (await entry.boundingBox())?.y).toBe(top);
+    expect(fixture.createRequests).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    release();
+  }
+});
+
 test('history first-read failure retries while the original task and entry remain available', async ({ page }) => {
   const fixture = await installReflectionFixtures(page, { activeTaskOnLoad: true, taskStatus: 'CREATED', seedActiveTaskStorage: false });
   fixture.historyReadFailureUntilRetry = true;
@@ -679,6 +781,62 @@ test('visible analysis creation reaches saved preview and the same timeline repo
 });
 
 
+for (const source of ['catalog','preferences','defaults'] as const) {
+  test('timeline resolves a late account preference against ' + source, async ({page}) => {
+    const fixture = await installReflectionFixtures(page);
+    const voice = source === 'defaults' ? 'Guide' : AGENT_ID;
+    await page.addInitScript(id => {
+      localStorage.setItem('voice-configs', JSON.stringify({[id]: {name:'Unclaimed local role'}}));
+    },voice);
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let preferenceReads = 0;
+    await page.route('**/api/preferences', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await hold;
+      await route.fulfill({json:{first_login_completed:true, timezone:'UTC',
+        voice_configs:source === 'defaults' ? {} : {[voice]: {name:'Account guide',enabled:true,systemPrompt:'Welcome'}}}});
+      preferenceReads++;
+    });
+    await page.route('**/api/default-voices', route => route.fulfill({json:{
+      [voice]: {systemPrompt:'Welcome',icon:'brain',color:'blue'},
+    }}));
+    if (source !== 'catalog') await page.route('**/api/decks/catalog', route => route.fulfill({json:{decks:[]}}));
+    const pictureDate = '2026-10-13';
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9H0AAAAASUVORK5CYII=';
+    await page.route(/\/api\/sessions(?:\/range)?(?:\?|$)/, async route => {
+      if (route.request().method() !== 'GET') { await route.fallback(); return; }
+      await route.fulfill({ json: { sessions: [{ id: 'note_existing_qa', date_key: pictureDate,
+        first_line: 'Original diary remains visible', created_at: `${pictureDate}T07:00:00Z`, updated_at: `${pictureDate}T07:00:00Z` }] } });
+    });
+    await page.route('**/api/pictures/range*', route => route.fulfill({ json: { pictures: [{ date: pictureDate, base64: png, prompt: 'Historical picture' }] } }));
+    await page.route(`**/api/pictures/${pictureDate}/full`, route => route.fulfill({json:{image_base64:png}}));
+    await page.route('**/api/sessions/batch', route => route.fulfill({json:{sessions:[{
+      id:'note_existing_qa', editor_state:{id:'note_existing_qa',createdAt:`${pictureDate}T07:00:00Z`,
+        tasks:[],weightPath:[],overlappedPhrases:[],notFoundPhrases:[],cells:[],commentors:[{
+        id:'starred',voice,icon:'brain',color:'blue',computedAt:Date.parse(`${pictureDate}T07:00:00Z`),feedback:'star',phrase:'Memory',textSnapshot:'Memory.',
+        comment:'Saved thought',appliedAt:Date.parse(`${pictureDate}T07:00:00Z`),
+      }]},created_at:`${pictureDate}T07:00:00Z`,updated_at:`${pictureDate}T07:00:00Z`,
+    }]}}));
+    try {
+      await page.goto(`${WEB_BASE}/story-workspace/timeline`, {waitUntil:'domcontentloaded'});
+      await page.getByRole('button',{name:/^View image for .*13.*2026/}).click();
+      const comment=page.getByRole('dialog',{name:/13.*2026/}).getByRole('article');
+      await expect(comment).toContainText('Saved thought');
+      await expect(comment).not.toContainText('Unclaimed local role');
+      if (source === 'catalog') await expect(comment).toContainText('Reflective analyst');
+      release();
+      await expect.poll(()=>preferenceReads).toBeGreaterThanOrEqual(2);
+      await page.keyboard.press('Escape');
+      await expect(comment).toBeHidden();
+      await page.getByRole('button',{name:/^View image for .*13.*2026/}).click();
+      await expect(comment).toContainText(source === 'catalog' ? 'Reflective analyst' : source === 'preferences' ? 'Account guide' : 'Guide');
+      await expect(comment).not.toContainText('Unclaimed local role');
+      expect(fixture.errors).toEqual([]);
+    } finally { release(); }
+  });
+}
+
 test('timeline diary and historical picture still open beside an analysis report', async ({ page }) => {
   const fixture = await installReflectionFixtures(page);
   fixture.reports = historyFixtures(1);
@@ -691,18 +849,43 @@ test('timeline diary and historical picture still open beside an analysis report
       first_line: 'Original diary remains visible', created_at: `${pictureDate}T07:00:00Z`, updated_at: `${pictureDate}T07:00:00Z` }] } });
   });
   await page.route('**/api/pictures/range*', route => route.fulfill({ json: { pictures: [{ date: pictureDate, base64: png, prompt: 'Historical picture' }] } }));
-  await page.route(`**/api/pictures/${pictureDate}/full`, route => route.fulfill({ json: { image_base64: png } }));
+  let releaseFull!: () => void;
+  const delayedImage = new Promise<void>(resolve => { releaseFull = resolve; });
+  let imageReads = 0;
+  await page.route(`**/api/pictures/${pictureDate}/full`, async route => {
+    if (++imageReads === 1) await delayedImage;
+    await route.fulfill({ json: { image_base64: png } });
+  });
   await page.route('**/api/sessions/batch', route => route.fulfill({ json: { sessions: [{ id: 'note_existing_qa',
     editor_state: { cells: [], commentors: [] }, created_at: `${pictureDate}T07:00:00Z`, updated_at: `${pictureDate}T07:00:00Z` }] } }));
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`${WEB_BASE}/story-workspace/timeline`);
   await expect(page.getByText('Original diary remains visible', { exact: true })).toBeVisible();
-  await page.getByRole('img', { name: 'Historical picture', exact: true }).click();
-  await expect(page.getByText('Starred Comments', { exact: true })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Generated image' })).toBeVisible();
-  await expect(page.getByText('No comments for this day', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '×', exact: true }).click();
-  await expect(page.getByText('Starred Comments', { exact: true })).toHaveCount(0);
+  const emptyDay = page.getByTestId('timeline-scroll').locator('[data-date="2026-10-12"]:not([data-analysis-id])');
+  await expectOpaqueText(emptyDay.getByText('Oct 12, 2026', { exact: true }));
+  const imageButton = page.getByRole('button', {name:/^View image for .*13.*2026/});
+  await imageButton.press('Enter');
+  const viewer = page.getByRole('dialog', {name:/13.*2026/});
+  const close = viewer.getByRole('button', {name:'Close', exact:true});
+  await expect(close).toBeFocused();
+  await expect(viewer.getByRole('heading', {name:'Starred comments'})).toBeVisible();
+  await expect(viewer.getByRole('img', {name:'Historical picture'})).toBeVisible();
+  await expect(viewer.getByText('No starred comments yet.', {exact:true})).toBeVisible();
+  await expect.poll(() => imageReads).toBe(1);
+  await close.press('Tab');
+  await expect(viewer.getByRole('region')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(imageButton).toBeFocused();
+  const finished = page.waitForResponse(`**/api/pictures/${pictureDate}/full`);
+  releaseFull();
+  await (await finished).finished();
+  await expect(viewer).toHaveCount(0);
+  await imageButton.press('Space');
+  await expect(close).toBeFocused();
+  await expect.poll(() => imageReads).toBe(2);
+  await close.click();
+  await expect(viewer).toHaveCount(0);
+  await expect(imageButton).toBeFocused();
   const report = page.locator(`[data-analysis-report-id="${fixture.reports[0].id}"]`);
   await report.click();
   const reader = page.getByRole('region', { name: 'Analysis report' });
@@ -737,7 +920,7 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   };
   await drag(-220); await expect(handle).toHaveAttribute('aria-valuenow', '90');
   expect((await detail.boundingBox())!.height).toBeGreaterThan(initial);
-  const content = detail.locator('h2').locator('..');
+  const content = detail.getByRole('region', {name: 'Repeated concern', exact:true});
   await content.hover(); await page.mouse.wheel(0, 350);
   await expect.poll(() => content.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
   await expect(handle).toHaveAttribute('aria-valuenow', '90');
@@ -748,16 +931,158 @@ test('narrow report detail handle supports touch drag, snapping, cancellation an
   await handle.press('ArrowDown'); await expect(handle).toHaveAttribute('aria-valuenow', '70');
   await expect(detail.locator('h2')).toHaveText('Repeated concern');
   await page.screenshot({path: testInfo.outputPath('narrow-reflection-detail-handle.png')});
-  await detail.getByRole('button', {name: '×', exact: true}).click(); await expect(handle).toHaveCount(0);
+  await detail.getByRole('button', {name: 'Close', exact: true}).click(); await expect(handle).toHaveCount(0);
+  await expect(page.getByRole('button', {name:/Repeated concern/})).toBeFocused();
   expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
   await cdp.detach();
 });
 
+for (const zh of [false, true]) test('saved traits show evidence once and name the five-step confidence scale in ' + (zh?'Chinese':'English'), async ({page}) => {
+  const fixture = await installReflectionFixtures(page,{seedReport:true});
+  const trait = resultFor('traits');
+  fixture.reports[0].report_data.traits = [{...trait, confidence:'medium'}];
+  if (zh) await page.addInitScript(() => localStorage.setItem('ink-language','zh'));
+  await page.setViewportSize(zh ? {width:320,height:460} : {width:1440,height:900});
+  await page.goto(`${WEB_BASE}/story-workspace/analysis`);
+  const report = page.locator('[data-analysis-report-id="9001"]');
+  await report.click();
+  await page.locator('[data-reflection-section="traits"]').click();
+  const result = page.getByRole('button',{name:/Careful observer/});
+  await result.click();
+  const detail = page.locator('[data-reflection-detail]');
+  const evidence = detail.getByText(trait.evidence,{exact:true});
+  await expect(evidence).toHaveCount(1);
+  await expect(evidence).toBeVisible();
+  await expect(detail.getByText(zh?'置信度 · 中':'Confidence · medium',{exact:true})).toBeVisible();
+  const notes = detail.locator('.reflection-detail__notes');
+  await expect(notes.getByRole('heading',{name:zh?'相关笔记':'Related Notes',exact:true})).toHaveCount(1);
+  await expect(notes.getByText(zh?'相关笔记功能即将推出':'Related notes coming soon',{exact:true})).toBeVisible();
+  await expect(notes.locator(':scope > *')).toHaveCount(2);
+  const scale = detail.locator('.reflection-detail__scale');
+  await expect(scale).toHaveAttribute('aria-hidden','true');
+  await expect(scale.locator('span')).toHaveCount(5);
+  await expect(scale.locator('.is-filled')).toHaveCount(3);
+  await detail.getByRole('button',{name:zh?'关闭':'Close',exact:true}).click();
+  await expect(result).toBeFocused();
+  await page.getByRole('button',{name:zh?'历史回顾':'Past Reflections',exact:true}).click();
+  await expect(report).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+  expect(fixture.base.getUnexpected()).toEqual([]);
+});
+
+for (const fontScale of ['100%', '125%', '200%']) test('short-screen details scroll from the result to related notes at every height, ' + fontScale, async ({page}) => {
+  const fixture = await installReflectionFixtures(page, {seedReport:true});
+  fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for reading. '.repeat(120);
+  await openAnalysis(page, {width:320, height:460});
+  await page.evaluate(scale => {document.documentElement.style.fontSize = scale;}, fontScale);
+  const report = page.locator('[data-analysis-report-id="9001"]');
+  await report.click();
+  const result = page.getByRole('button', {name:/Repeated concern/});
+  await result.click();
+  const detail = page.locator('[data-reflection-detail]');
+  const handle = detail.getByRole('separator', {name:'Resize reflection details', exact:true});
+  const content = detail.getByRole('region', {name:'Repeated concern', exact:true});
+  const heading = content.getByRole('heading', {name:'Repeated concern', exact:true});
+  const end = content.getByText('Related notes coming soon', {exact:true});
+  for (const [key, height] of [['Home','45'], ['ArrowUp','70'], ['End','90']]) {
+    await handle.press(key);
+    await expect(handle).toHaveAttribute('aria-valuenow',height);
+    await content.press('Home');
+    await expect.poll(() => content.evaluate(el => el.scrollTop)).toBe(0);
+    if (fontScale === '200%') {
+      await expect(heading).toHaveCSS('font-size','34px');
+      await content.evaluate(el => el.scrollIntoView({block:'start'}));
+    }
+    await expect(heading).toBeInViewport({ratio:1});
+    expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+    await content.press('End');
+    await expect.poll(() => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    await content.evaluate(el => el.scrollIntoView({block:'end'}));
+    await expect(end).toBeInViewport({ratio:1});
+    await expect(handle).toHaveAttribute('aria-valuenow',height);
+  }
+  await detail.getByRole('button', {name:'Close', exact:true}).click();
+  await expect(result).toBeFocused();
+  await page.getByRole('button', {name:'Past Reflections', exact:true}).click();
+  await expect(report).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+  expect(fixture.base.getUnexpected()).toEqual([]);
+});
+
+test('a long report queue keeps named, reachable controls and returns to the current result', async ({page}) => {
+  const fixture = await installReflectionFixtures(page, {seedReport:true});
+  const report = fixture.reports[0].report_data;
+  const first = report.echoes[0];
+  report.echoes = Array.from({length: 20}, (_, index) => ({...first,
+    id: `60000000-0000-4000-8000-${String(index).padStart(12, '0')}`, title:`Insight ${index + 1}`}));
+  const sources = contentSummary(true, true);
+  report.analysis_content = {...sources, agent:{...sources?.agent as Record<string,unknown>,agent_name:'Long agent name '.repeat(20)}};
+  await openAnalysis(page,{width: 320, height: 640});
+  await page.locator('[data-analysis-report-id="9001"]').click();
+  const reader = page.getByRole('region',{name:'Analysis report'});
+  const header = reader.locator('.reflection-reader__header');
+  await expect(header.getByRole('heading',{name:/Analysis report · .*2026/})).toBeVisible();
+  const back = header.getByRole('button',{name:'Past Reflections',exact:true});
+  await expect(back).toBeFocused();
+  expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(header).toHaveCSS('box-shadow','none');
+  await expect(header).toHaveCSS('backdrop-filter','none');
+  await expect(back).toHaveCSS('border-top-width','0px');
+  const context = reader.locator('.reflection-reader__context');
+  await context.locator('summary').click();
+  await expect.poll(() => context.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+  await context.focus();
+  await context.press('End');
+  await expect.poll(() => context.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(context.getByRole('link',{name:'Weekly notes'})).toBeInViewport();
+  await expect(back).toBeInViewport({ratio:1});
+  await expect(reader.getByRole('button',{name:'Recurring Themes (20)'})).toHaveAttribute('aria-pressed','true');
+  await reader.getByRole('button',{name:/Insight 1$/}).first().press('Enter');
+  const previous = reader.getByRole('button',{name:'Previous result'});
+  const next = reader.getByRole('button',{name:'Next result'});
+  const detail = reader.locator('[data-reflection-detail]');
+  const current = reader.getByRole('button',{name:'Go to result 20, Insight 20',exact:true});
+  await expect(previous).toBeDisabled();
+  await current.press('Enter');
+  await expect(current).toHaveAttribute('aria-current','true');
+  await expect(current).toBeInViewport({ratio: 1});
+  const hit = await current.boundingBox();
+  expect(hit!.width).toBeGreaterThanOrEqual(24);
+  expect(hit!.height).toBeGreaterThanOrEqual(24);
+  await expect(next).toBeDisabled();
+  await expect(detail.locator('h2')).toHaveText('Insight 20');
+  await previous.press('Enter');
+  await expect(detail.locator('h2')).toHaveText('Insight 19');
+  await expect(reader.getByRole('separator')).toHaveAttribute('aria-valuenow','70');
+  expect(await reader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await detail.getByRole('button',{name:'Close'}).click();
+  await expect(reader.getByRole('button',{name:/Insight 19$/})).toBeFocused();
+  await back.click();
+  await expect(page.locator('[data-analysis-report-id="9001"]')).toBeVisible();
+  expect(fixture.createRequests).toEqual([]);
+  expect(fixture.startRequests).toEqual([]);
+});
+
 test('desktop report detail keeps its original fixed height and has no resize handle', async ({page}) => {
   const fixture = await installReflectionFixtures(page, {seedReport: true});
+  fixture.reports[0].report_data.echoes[0].description = 'A long saved reflection for reading. '.repeat(120);
   await openAnalysis(page, {width: 1440, height: 900});
   await page.locator('[data-analysis-report-id="9001"]').click(); await page.getByRole('button', {name: /Repeated concern/}).click();
   await expect(page.getByRole('separator', {name: 'Resize reflection details'})).toHaveCount(0);
   expect(await page.locator('[data-reflection-detail]').evaluate(node => parseFloat(getComputedStyle(node).height))).toBeCloseTo(405, 0);
+  const description = page.locator('.reflection-detail__description');
+  const notes = page.locator('.reflection-detail__notes');
+  const textBox = (await description.boundingBox())!;
+  const notesBox = (await notes.boundingBox())!;
+  expect(notesBox.x).toBeCloseTo(textBox.x + textBox.width, 0);
+  expect(notesBox.y).toBe(textBox.y);
+  await description.hover();
+  await page.mouse.wheel(0,350);
+  await expect.poll(() => description.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await notes.evaluate(el => el.scrollTop)).toBe(0);
   expect(fixture.createRequests).toEqual([]); expect(fixture.startRequests).toEqual([]); expect(fixture.errors).toEqual([]);
 });

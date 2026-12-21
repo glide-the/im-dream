@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Keep edge dismissal scoped to the expanded diagram without touching the inline WebView.
 // [Input] Original Mermaid source and the existing App runtime origin.
 // [Output] Persistent diagram-only document, original full-screen zoom and existing system copy/PNG export.
 // [Pos] Native presentation adapter; parser, SVG, toolbar and PNG generation remain in MermaidBlock.tsx.
@@ -5,6 +6,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,Modal,NativeModules,Pressable,SafeAreaView,StyleSheet,View} from 'react-native';
 import {WebView,type WebViewMessageEvent} from 'react-native-webview';
 import {useTranslation} from 'react-i18next';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import InkLabel from '../../../../src/components/InkLabel.native';
 import useInkColors,{useNativeThemeMode} from '../../../../src/components/useInkColors.native';
 import {BackendRuntimeManager} from '../../../../src/runtime/BackendRuntimeManager';
@@ -58,13 +60,16 @@ function Diagram({chart,origin,expanded=false,onPreview}:{chart:string;origin:st
 export default function MermaidBlock({chart,origin}:Props){
   const {t}=useTranslation(),colors=useInkColors(),[resolved,setResolved]=useState(origin??''),[failed,setFailed]=useState(false),[expanded,setExpanded]=useState(false),[retry,setRetry]=useState(0);
   useEffect(()=>{let active=true;if(origin){setResolved(origin);setFailed(false);}else{void BackendRuntimeManager.ensureStarted().then(facts=>{if(active){setResolved(facts.localWebOrigin);setFailed(false);}}).catch(()=>{if(active)setFailed(true);});}return()=>{active=false;};},[origin,retry]);
+  const closePreview=()=>setExpanded(false);
   return <View style={{minWidth:0,marginBottom:13.68}}>
     {resolved?<Diagram chart={chart} origin={resolved} onPreview={setExpanded}/>:failed?<Pressable accessibilityRole="button" style={styles.retry} onPress={()=>setRetry(value=>value+1)}><InkLabel style={{color:colors['color-text-primary']}}>{t('chat.activity.retry')}</InkLabel></Pressable>:<ActivityIndicator/>}
-    <Modal visible={expanded} presentationStyle="fullScreen" onRequestClose={()=>setExpanded(false)}>
-      <SafeAreaView style={{flex:1,backgroundColor:colors['color-bg-app']}}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('chat.mediaPreview.close')} style={styles.retry} onPress={()=>setExpanded(false)}><InkLabel style={{color:colors['color-text-primary']}}>{t('chat.mediaPreview.close')}</InkLabel></Pressable>
-        {expanded&&resolved?<Diagram chart={chart} origin={resolved} expanded onPreview={setExpanded}/>:null}
-      </SafeAreaView>
+    <Modal visible={expanded} presentationStyle="fullScreen" onRequestClose={closePreview}>
+      <NativeBackView route={expanded ? 'chat-diagram' : null} onBack={closePreview} android={false}>
+        <SafeAreaView style={{flex:1,backgroundColor:colors['color-bg-app']}}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('chat.mediaPreview.close')} style={styles.retry} onPress={closePreview}><InkLabel style={{color:colors['color-text-primary']}}>{t('chat.mediaPreview.close')}</InkLabel></Pressable>
+          {expanded&&resolved?<Diagram chart={chart} origin={resolved} expanded onPreview={setExpanded}/>:null}
+        </SafeAreaView>
+      </NativeBackView>
     </Modal>
   </View>;
 }

@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-20: 资源链接摘要按首读与刷新结果分别显示状态和可重试反馈。 -->
 <!-- [Input] Current Notion connector PRD/runtime facts, ConnectorNotionDetailPage, Settings shell, and the reviewed four-stage detail-page redesign. -->
 <!-- [Output] Implemented user-visible information architecture, page/subpage interactions, state feedback, responsive, focus, scroll, and accessibility contract. -->
 <!-- [Pos] Current Notion Resource Connector UI specification in docs/prd/notion-session; runtime behavior remains owned by resource-connector.md and design docs. -->
@@ -43,7 +44,7 @@ flowchart TD
 
 ## 2. Settings 资源链接列表
 
-Notion 卡片展示连接状态、最近交互、来源数和“管理”入口；读取失败时显示真实错误，不用浏览器缓存伪造成功。
+Notion 行保留“管理”入口。读取成功后显示连接状态、最近交互和来源数。首次读取失败时显示“状态未知”，隐藏交互时间与来源数。刷新失败时标出上次读取结果。失败提示和“重试”紧邻 Notion 行，独立于管理操作，具体布局见[目录骨架](resource-connector.md#62-设置中的资源目录)。
 
 资源发现占位继续保留：
 

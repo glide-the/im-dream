@@ -1,0 +1,81 @@
+/* [Input] Available width of the current Chat or Dream conversation and the active paper theme. */
+/* [Output] An independent task column or a single active pane with a reachable close action. */
+/* [Pos] Styles scoped to TaskSessionSidebar and its two direct hosts. */
+/* [Sync] 2026-12-19: Retain the main draft while removing covered controls from the tab order. */
+
+:is(.chat-view, .story-workspace-dream-thread-chat):has(> .task-session-sidebar) {
+  container: task-session-host / inline-size;
+}
+
+.task-session-sidebar {
+  display: flex;
+  flex: 0 0 clamp(23rem, 42%, 38rem);
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-bg-app);
+  border-inline-start: 1px solid var(--color-border-paper);
+}
+
+.task-session-sidebar__header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding-inline: 1rem 0.5rem;
+  border-bottom: 1px solid var(--color-border-paper);
+}
+
+.task-session-sidebar__header strong {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-session-sidebar__close,
+.task-session-sidebar__retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  color: var(--color-text-primary);
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.task-session-sidebar__close:hover,
+.task-session-sidebar__retry:hover {
+  background: var(--color-bg-hover);
+}
+
+.task-session-sidebar__close:focus-visible,
+.task-session-sidebar__retry:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: -2px;
+}
+
+/* Main Chat needs 24rem alongside the 23rem task column. Both components stay mounted. */
+@container task-session-host (width < 47rem) {
+  .chat-view:has(> .task-session-sidebar) > main,
+  .story-workspace-dream-thread-chat:has(> .task-session-sidebar) > [data-chat-preview-container] {
+    /* The two host components set display:flex inline. */
+    display: none !important;
+  }
+
+  .task-session-sidebar {
+    flex-basis: 100%;
+    border-inline-start: 0;
+  }
+}

@@ -1,3 +1,6 @@
+// [Sync] 2026-12-19: Verify the mounted Web host, root theme listener and full-height paper after system changes.
+// [Sync] 2026-12-19: Match authenticated default Voice and bulk Deck catalog reads across login, reload and migration.
+// [Sync] 2026-12-18: Exercise rejected device writes, ordered General PUTs, explicit retry and persistence on reload.
 // [Input] Production Next shell, App, Settings, auth forms and intercepted public boot/import DTOs.
 // [Output] Regression receipts for language/theme retention after login, repeated reloads and migration cleanup.
 // [Pos] Provider-free browser contract; all auth/API requests are intercepted before the first navigation.
@@ -25,8 +28,7 @@ async function fixture(page: Page, completed = true, markerFailsOnce = false) {
     const expectedMarkerFailure = markerFailsOnce
       && new URL(message.location().url || WEB_BASE).pathname === '/api/mark-first-login-completed'
       && message.text().includes('503 (Service Unavailable)');
-    const expectedSkipFeedback = markerFailsOnce && message.text().startsWith('Failed to skip migration:');
-    if (message.type() === 'error' && !external(message.text()) && !expectedNoSession && !expectedMarkerFailure && !expectedSkipFeedback) {
+    if (message.type() === 'error' && !external(message.text()) && !expectedNoSession && !expectedMarkerFailure) {
       diagnostics.push(`console: ${message.text()}`);
     }
   });
@@ -43,14 +45,23 @@ async function fixture(page: Page, completed = true, markerFailsOnce = false) {
     if (path === '/auth/session') {
       await route.fulfill(authenticated ? { json: {
         user: { id: '20261007', email: 'language@example.test', display_name: 'Language QA',
-          avatar_url: null, role: 'user', created_at: '2026-10-07T00:00:00Z' }, csrf_token: 'c'.repeat(43),
+          avatar_url: null, role: 'user', created_at: '2026-10-07T00:00:00Z' },
       } } : { status: 401, json: {} });
     } else if (path === '/auth/options') {
       await route.fulfill({ json: { password_action: `${WEB_BASE}/auth/language-fixture`,
         google_action: `${WEB_BASE}/auth/language-fixture` } });
     } else if (path === '/auth/language-fixture') {
       authenticated = true;
-      await route.fulfill({ status: 303, headers: { location: SETTINGS_URL }, body: '' });
+      // Admin's redirect supplies a one-time handoff. Dream owns refresh and durable storage.
+      await route.fulfill({contentType: 'text/html', body: `<script>
+        sessionStorage.setItem('ink-dream-web-oauth', JSON.stringify({refresh_token:'language-fixture'}));
+        location.replace('/story-workspace/settings');
+      </script>`});
+    } else if (path === '/auth/refresh') {
+      expect(route.request().postDataJSON()).toEqual({refresh_token:'language-fixture'});
+      await route.fulfill(authenticated
+        ? {json:{access_token:'language-access',refresh_token:'language-fixture',expires_at:Date.UTC(2035,0,1)}}
+        : {status:401,json:{}});
     } else if (path === '/auth/logout') {
       authenticated = false;
       await route.fulfill({ json: { success: true } });
@@ -83,6 +94,12 @@ async function fixture(page: Page, completed = true, markerFailsOnce = false) {
       await route.fulfill({ json: { data: { workspace_enabled: false } } });
     } else if (path === '/api/storage') {
       await route.fulfill({ json: { type: 'unknown', supportsDirectUpload: false, isConfigured: true } });
+    } else if (request.method() === 'GET' && (path === '/api/default-voices' || path === '/api/decks/catalog')) {
+      expect(authenticated).toBe(true);
+      const headers = await request.allHeaders();
+      expect(headers.authorization).toBe('Bearer language-access');
+      expect(headers['x-ink-csrf']).toBeUndefined();
+      await route.fulfill({ json: path === '/api/decks/catalog' ? { decks: [] } : {} });
     } else if (request.method() === 'GET') {
       await route.fulfill({ json: path === '/api/decks' ? { decks: [] }
         : path === '/api/claude-agent/threads' ? { threads: [] }
@@ -106,13 +123,66 @@ async function login(page: Page) {
 
 async function assertPreferences(page: Page, language: 'en' | 'zh') {
   await expect(page.locator('#story-workspace-language').getByRole('button', {
-    name: language === 'zh' ? /^中文/ : /^English/,
+    name: language === 'zh' ? /^中文/ : /^English/, includeHidden: true,
   })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => page.evaluate((keys) => ({
     language: localStorage.getItem(keys.LANGUAGE), theme: localStorage.getItem(keys.THEME),
   }), STORAGE_KEYS)).toEqual({ language, theme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 }
+
+test('General keeps failed writes local, serializes account changes and retries the latest preference', async ({page}) => {
+  const state = await fixture(page);
+  await page.goto(SETTINGS_URL);
+  await login(page);
+  const values: string[] = [];
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/system-config', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const body = route.request().postDataJSON();
+    values.push(body.theme);
+    expect(body).toEqual({theme: body.theme});
+    const requestNumber = values.length;
+    if (requestNumber === 1) await held;
+    await route.fulfill({status: requestNumber === 2 ? 503 : 200, json: {}});
+  });
+  await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Fixture device write refused', 'QuotaExceededError');
+      }
+      return write.call(this, name, value);
+    };
+  }, STORAGE_KEYS.THEME);
+  const field = page.locator('.story-workspace-settings__theme-field');
+  const dark = field.getByRole('button', {name:'Dark', exact:true});
+  const light = field.getByRole('button', {name:'Light', exact:true});
+  const retry = field.getByRole('button', {name:'Retry', exact:true});
+  await dark.click();
+  await expect(field.getByRole('alert')).toHaveText('Display preference could not be saved. Please try again.');
+  await expect(dark).toHaveAttribute('aria-pressed', 'false');
+  expect(values).toEqual([]);
+  await retry.click();
+  await expect.poll(() => values).toEqual(['dark']);
+  await light.click();
+  await expect(light).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  expect(values).toEqual(['dark']);
+  release();
+  await expect(field.getByRole('alert')).toHaveText('Appearance is applied on this device. The account save could not be confirmed.');
+  expect(values).toEqual(['dark','light']);
+  await expect(light).toHaveAttribute('aria-pressed','true');
+  await retry.click();
+  await expect.poll(()=>values).toEqual(['dark','light','light']);
+  await expect(field.getByRole('alert')).toHaveCount(0);
+  await page.reload();
+  await expect(light).toHaveAttribute('aria-pressed','true');
+  expect(values).toEqual(['dark','light','light']);
+  expect(state.diagnostics).toEqual([expect.stringMatching(/^console: .*503 \(Service Unavailable\)/)]);
+});
 
 test('language and theme survive repeated loads and visible sign out / sign in', async ({ page }) => {
   const state = await fixture(page);
@@ -135,7 +205,7 @@ test('language and theme survive repeated loads and visible sign out / sign in',
   // The Settings surface hides the global user menu; open Chat to sign out through it.
   await page.goto(`${WEB_BASE}/story-workspace/chat`);
   await page.getByRole('button', { name: '打开用户菜单' }).click();
-  await page.getByRole('menuitem', { name: 'Logout' }).click();
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click();
   await login(page);
   await assertPreferences(page, 'zh');
   await page.locator('#story-workspace-language').getByRole('button', { name: /^English/ }).click();
@@ -144,7 +214,7 @@ test('language and theme survive repeated loads and visible sign out / sign in',
   expect(state.diagnostics).toEqual([]);
 });
 
-for (const action of ['Migrate Data', 'Skip'] as const) {
+for (const action of ['导入数据', '跳过'] as const) {
   test(`${action} retains language/theme and removes completed local data`, async ({ page }) => {
     const state = await fixture(page, false);
     await page.goto(SETTINGS_URL);
@@ -154,15 +224,15 @@ for (const action of ['Migrate Data', 'Skip'] as const) {
       localStorage.setItem(keys.META_PROMPT, 'Fixture local preference');
     }, STORAGE_KEYS);
     await login(page);
-    await expect(page.getByRole('heading', { name: 'Migrate Your Data?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '导入本机数据？' })).toBeVisible();
     page.on('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: action, exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Migrate Your Data?' })).toBeHidden();
+    await expect(page.getByRole('heading', { name: '导入本机数据？' })).toBeHidden();
     await assertPreferences(page, 'zh');
     expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEYS.META_PROMPT)).toBeNull();
     await page.reload();
     await assertPreferences(page, 'zh');
-    expect(state.mutations.filter((path) => path.includes('import-local-data'))).toHaveLength(action === 'Migrate Data' ? 1 : 0);
+    expect(state.mutations.filter((path) => path.includes('import-local-data'))).toHaveLength(action === '导入数据' ? 1 : 0);
     expect(state.diagnostics).toEqual([]);
   });
 }
@@ -175,17 +245,74 @@ test('failed migration marker retains data and preferences for retry', async ({ 
     localStorage.setItem(keys.META_PROMPT, 'Fixture local preference');
   }, STORAGE_KEYS);
   await login(page);
-  const alertMessage = page.waitForEvent('dialog');
-  await page.getByRole('button', { name: 'Skip', exact: true }).click();
-  const alert = await alertMessage;
-  expect(alert.message()).toBe('Failed to skip migration. Please try again.');
-  await alert.accept();
-  await expect(page.getByRole('heading', { name: 'Migrate Your Data?' })).toBeVisible();
+  await page.getByRole('button', { name: '跳过', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('跳过导入失败，请重试。');
+  await expect(page.getByRole('heading', { name: '导入本机数据？' })).toBeVisible();
   await assertPreferences(page, 'zh');
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEYS.META_PROMPT)).toBe('Fixture local preference');
-  await page.getByRole('button', { name: 'Skip', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Migrate Your Data?' })).toBeHidden();
+  await page.getByRole('button', { name: '跳过', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '导入本机数据？' })).toBeHidden();
   await assertPreferences(page, 'zh');
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEYS.META_PROMPT)).toBeNull();
+  expect(state.diagnostics).toEqual([]);
+});
+
+test('import receipt survives marker failure without replay or removing newer browser data', async ({page}) => {
+  const state = await fixture(page, false, true);
+  await page.goto(SETTINGS_URL);
+  await page.evaluate(keys => {
+    localStorage.setItem(keys.LANGUAGE, 'zh');
+    localStorage.setItem(keys.THEME, 'dark');
+    localStorage.setItem(keys.META_PROMPT, 'Before import');
+    localStorage.setItem(keys.SELECTED_FRIEND, 'Old value');
+  }, STORAGE_KEYS);
+  await login(page);
+  const prompt = page.getByRole('dialog', {name:'导入本机数据？'});
+  await prompt.getByRole('button', {name:'导入数据'}).click();
+  await expect(prompt.getByRole('alert')).toContainText('不会重复导入');
+  await expect(prompt.getByRole('button', {name:'跳过'})).toBeDisabled();
+  expect(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEYS.META_PROMPT)).toBe('Before import');
+  await page.evaluate(key => localStorage.setItem(key, 'Newer value'), STORAGE_KEYS.META_PROMPT);
+  page.once('dialog', dialog => dialog.accept());
+  await prompt.getByRole('button', {name:'重试保存状态'}).click();
+  await expect(prompt).toHaveCount(0);
+  expect(state.mutations.filter(url => /import-local-data|mark-first-login-completed/.test(url))).toEqual([
+    'POST /api/import-local-data', 'POST /api/mark-first-login-completed', 'POST /api/mark-first-login-completed',
+  ]);
+  expect(await page.evaluate(keys => [localStorage.getItem(keys.META_PROMPT), localStorage.getItem(keys.SELECTED_FRIEND)],
+    STORAGE_KEYS)).toEqual(['Newer value', null]);
+  await assertPreferences(page, 'zh');
+  expect(state.diagnostics).toEqual([]);
+});
+
+
+test('Web application frame follows system appearance through a reload without overriding the device', async ({page}) => {
+  const state = await fixture(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(SETTINGS_URL);
+  await login(page);
+  const frame = page.locator('[aria-label="Kastention application"]');
+  const root = page.locator('html');
+  async function appearance(scheme: 'dark' | 'light') {
+    await expect(frame).toHaveCount(1);
+    await expect(root).toHaveAttribute('data-theme-mode', 'system');
+    await expect(root).toHaveCSS('color-scheme', scheme);
+    await expect.poll(() => page.evaluate(() => window.__INK_FRONTEND_VERSION__)).toBe('next-phase1');
+    await expect.poll(() => frame.evaluate(node => node.getBoundingClientRect().height >= innerHeight)).toBe(true);
+    return frame.evaluate(node => getComputedStyle(node).backgroundColor);
+  }
+  const light = await appearance('light');
+  expect(light).not.toBe('rgba(0, 0, 0, 0)');
+  await page.setViewportSize({ width: 320, height: 568 });
+  expect(await appearance('light')).toBe(light);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.emulateMedia({colorScheme:'dark'});
+  const dark = await appearance('dark');
+  expect(dark).not.toBe(light);
+  expect(dark).not.toBe('rgba(0, 0, 0, 0)');
+  await page.reload();
+  expect(await appearance('dark')).toBe(dark);
+  await page.emulateMedia({colorScheme:'light'});
+  expect(await appearance('light')).toBe(light);
   expect(state.diagnostics).toEqual([]);
 });

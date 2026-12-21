@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep full error details in the model sheet. The composer owns the inline status.
+// [Sync] 2026-12-20: Keep the disclosure icon at a fixed size while the current selection follows Dynamic Type.
 // [Sync] 2026-11-13: use native UI text metrics for Chinese menu controls without changing shared content typography.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025 better-chatbot. Native adaptation of components/select-model.tsx; full notice: frontend/third-party/better-chatbot/LICENSE.
@@ -7,6 +9,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {AccessibilityInfo,ActivityIndicator,findNodeHandle,KeyboardAvoidingView,Modal,Platform,Pressable,SafeAreaView,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from 'react-native';
 import {useTranslation} from 'react-i18next';
+import {IconChevronRight} from './Icons';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {modelMenuGroups,type SelectModelProps} from './modelSelection';
 export function SelectModel(props:SelectModelProps){
@@ -20,9 +23,8 @@ export function SelectModel(props:SelectModelProps){
   function choose(alias:string){if(blocked||!props.models.some(model=>model.modelAlias===alias&&model.callable))return;props.onSelect(alias);close();}
   return <View style={{minWidth:0,maxWidth:compact?120:180,flexShrink:1}}>
     <Pressable ref={trigger} testID="model-selector-button" accessibilityRole="button" accessibilityLabel={t('chat.modelMenu.trigger',{name:selected?.displayName||props.currentModel||t('chat.modelMenu.title')})} accessibilityState={{expanded:open,disabled:props.disabled||props.saving,busy:props.loading||props.saving}} disabled={props.disabled||props.saving} onPress={()=>{setQuery('');setActive(0);setOpen(true);}} style={s.trigger}>
-      {props.loading||props.saving?<ActivityIndicator color={c['color-text-primary']} size="small"/>:null}<Text numberOfLines={1} style={[text,{flexShrink:1,fontSize:13,lineHeight:20}]}>{selected?.displayName||props.currentModel||t(props.loading?'chat.modelMenu.loading':'chat.modelMenu.title')}</Text><Text style={text}>⌄</Text>
+      {props.loading||props.saving?<ActivityIndicator color={c['color-text-primary']} size="small"/>:null}<Text numberOfLines={1} style={[text,{flexShrink:1,fontSize:13,lineHeight:16}]}>{selected?.displayName||props.currentModel||t(props.loading?'chat.modelMenu.loading':'chat.modelMenu.title')}</Text><IconChevronRight width={14} height={14} color={c['color-text-muted']} style={{transform:[{rotate:'90deg'}]}}/>
     </Pressable>
-    {props.error?<View style={{gap:4}}><Text accessibilityRole="alert" style={muted}>{props.error}</Text><Pressable accessibilityRole="button" disabled={props.saving} onPress={props.onReload} style={s.row}><Text style={text}>{t('chat.modelMenu.reload')}</Text></Pressable></View>:props.status?<Text accessibilityRole="text" style={muted}>{props.status}</Text>:null}
     <Modal transparent visible={open} animationType="slide" onRequestClose={close}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS==='ios'?'padding':undefined}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
@@ -46,4 +48,4 @@ export function SelectModel(props:SelectModelProps){
     </Modal>
   </View>;
 }
-const s=StyleSheet.create({trigger:{minHeight:44,maxWidth:'100%',flexDirection:'row',alignItems:'center',gap:6,paddingHorizontal:10,borderRadius:999},overlay:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(0,0,0,.2)'},sheet:{maxHeight:'70%',minHeight:160,borderWidth:1,borderTopLeftRadius:20,borderTopRightRadius:20,paddingBottom:20},header:{paddingHorizontal:16,paddingTop:12,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},row:{minHeight:44,flexDirection:'row',alignItems:'center',gap:8,padding:10,borderRadius:9},search:{fontSize:14,lineHeight:22,minHeight:44,borderWidth:1,borderRadius:10,padding:12,margin:12},list:{padding:12,gap:8}});
+const s=StyleSheet.create({trigger:{minWidth:44,minHeight:44,maxWidth:'100%',flexDirection:'row',alignItems:'center',gap:3,paddingHorizontal:4,borderRadius:999},overlay:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(0,0,0,.2)'},sheet:{maxHeight:'70%',minHeight:160,borderWidth:1,borderTopLeftRadius:20,borderTopRightRadius:20,paddingBottom:20},header:{paddingHorizontal:16,paddingTop:12,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},row:{minHeight:44,flexDirection:'row',alignItems:'center',gap:8,padding:10,borderRadius:9},search:{fontSize:14,lineHeight:22,minHeight:44,borderWidth:1,borderRadius:10,padding:12,margin:12},list:{padding:12,gap:8}});

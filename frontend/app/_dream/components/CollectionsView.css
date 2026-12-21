@@ -1,0 +1,54 @@
+/* [Input] Timeline date buttons, shared Modal and semantic paper colors. */
+/* [Output] Side-by-side picture and comments with a single narrow-screen reading scroll. */
+/* [Pos] Web CollectionsView only. */
+/* [Sync] 2026-12-18: share viewer focus handling and keep long comments reachable. */
+.timeline-card:focus-visible,
+.timeline-picture :focus-visible {
+  outline: 2px solid var(--color-action-primary);
+  outline-offset: -2px;
+}
+.modal-surface.timeline-picture { max-width: 87.5rem; }
+.timeline-picture > .modal-content { display: flex; overflow: hidden; }
+.timeline-picture__reader {
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  align-items: start;
+  background: var(--color-bg-app);
+}
+.timeline-picture__image { position: sticky; top: 0; }
+.timeline-picture__image img { width: 100%; max-height: 65dvh; object-fit: contain; display: block; }
+.timeline-picture__comments { padding: 1rem; overflow-wrap: anywhere; }
+.timeline-picture__comments h3 { font-size: 1rem; margin: 0 0 .5rem; }
+.timeline-picture__comments article {
+  margin-block-start: 1rem;
+  background: var(--color-bg-paper);
+  border: 1px solid var(--color-border-paper);
+  border-radius: .5rem;
+  padding: 1rem;
+  line-height: 1.7;
+  font-size: .875rem;
+  white-space: pre-wrap;
+}
+.timeline-picture__comments blockquote {
+  margin: .75rem 0;
+  border-inline-start: 2px solid var(--color-border-paper);
+  padding-inline-start: .75rem;
+  color: var(--color-text-secondary);
+}
+.timeline-picture__reader [role="alert"] { padding: .5rem; overflow-wrap: anywhere; }
+.timeline-picture__reader button {
+  color: var(--color-action-primary);
+  font: inherit;
+  background: transparent;
+  border: 0;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+@media (max-width: 48rem), (max-height: 28rem) {
+  .timeline-picture__reader { display: block; }
+  .timeline-picture__image { position: static; }
+}

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-18: Scope menus to their own triggers and related thread results to a single dialog opening.
+// [Sync] 2026-12-18: Render one launcher title, distinguish previews from edits and restore search, filter, scroll and keyboard focus.
 // [Sync] 2026-10-29: reuse the original related-conversation page size from shared Deck constants; Web presentation remains.
 // [Sync] 2026-10-29: share original home visibility, query and preview selections with Native; retain Web markup and CSS.
 // [Input] Persisted Deck DTOs, PDF page-layout contract, pagination policy, and DeckManager callbacks.
@@ -13,7 +15,9 @@
 // [Sync] 2026-08-17: keep Deck preview visuals neutral instead of applying persisted accent colors.
 // [Sync] 2026-08-17: let orchestration dispatch typed preview examples to Chat or the dedicated Dream workbench.
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,6 +30,9 @@ import type { Deck } from '../../api/voiceApi';
 import { DECK_ENABLED_LAUNCH_LIMIT, DECK_MANAGEMENT_PAGE_SIZE, DECK_RELATED_THREADS_PAGE_SIZE } from '../../constants/deck';
 import { COLORS, iconMap } from '../deckVisuals';
 import './DeckManagerPanels.css';
+import { moveTabFocus } from '../../utils/tabKeyboard';
+import { getBrowserCsrfToken } from '../../lib/browserSession';
+import DeckManagerDialog from './DeckManagerDialog';
 import {isReactNativeHost} from '../../platform/mobileHost';
 import {isSystemDeckDisplay,isDeckHomeVisible,matchesDeckHomeQuery,deckPreviewVoices,deckExamplePrompt} from './deckPresentation';
 
@@ -46,7 +53,17 @@ interface DeckManagerPanelProps {
   onDeleteRelatedThread: (threadId: string) => Promise<void>;
 }
 
+export interface DeckLaunchPosition {
+  query: string;
+  agentType: AgentTypeFilter;
+  deckId: string;
+  shortcut: boolean;
+  top: number;
+  left: number;
+}
+
 interface DeckLaunchPanelProps {
+  position?: DeckLaunchPosition;
   decks: Deck[];
   creatingDeck: boolean;
   refreshingDecks: boolean;
@@ -54,7 +71,7 @@ interface DeckLaunchPanelProps {
   operationError: string | null;
   onCreateDeck: () => void;
   onRefreshDecks: () => void;
-  onOpenDeck: (deckId: string) => void;
+  onOpenDeck: (deckId: string, position: DeckLaunchPosition) => void;
   onOpenSettings: () => void;
 }
 
@@ -73,8 +90,40 @@ type AgentTypeFilter = 'all' | 'chat' | 'dream';
 type StatusFilter = 'all' | 'enabled' | 'disabled';
 
 
+function useDeckMenu(open: boolean, close: () => void) {
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const dismiss = useRef(close);
+  useLayoutEffect(() => { dismiss.current = close; }, [close]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const owner = trigger.current;
+    const boundary = owner?.closest('.deck-manager-menu-anchor');
+    boundary?.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus({ preventScroll: true });
+    const outside = (event: Event) => {
+      if (!boundary?.contains(event.target as Node)) dismiss.current();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss.current();
+      owner?.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
+  return trigger;
+}
+
 export function DeckLaunchPanel({
   decks,
+  position,
   creatingDeck,
   refreshingDecks,
   refreshError,
@@ -85,10 +134,34 @@ export function DeckLaunchPanel({
   onOpenSettings,
 }: DeckLaunchPanelProps) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
-  const [agentType, setAgentType] = useState<AgentTypeFilter>('all');
+  const [query, setQuery] = useState(position?.query ?? '');
+  const [agentType, setAgentType] = useState<AgentTypeFilter>(position?.agentType ?? 'all');
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const menuBoundaryRef = useRef<HTMLDivElement>(null);
+  const menuTrigger = useDeckMenu(createMenuOpen, () => setCreateMenuOpen(false));
+  const launcherRef = useRef<HTMLDivElement>(null);
+  const openPreview = (deckId: string, shortcut = false) => {
+    const root = launcherRef.current;
+    onOpenDeck(deckId, {
+      query, agentType, deckId, shortcut,
+      top: root?.closest('.deck-manager-shell__scroll')?.scrollTop ?? 0,
+      left: root?.querySelector('.deck-manager-enabled__strip')?.scrollLeft ?? 0,
+    });
+  };
+
+  useLayoutEffect(() => {
+    const root = launcherRef.current;
+    if (!root || !position) return;
+    const scroll = root.closest('.deck-manager-shell__scroll');
+    const strip = root.querySelector('.deck-manager-enabled__strip');
+    if (strip) strip.scrollLeft = position.left;
+    if (scroll) scroll.scrollTop = position.top;
+    const selector = position.shortcut ? '.deck-manager-enabled__item' : '.deck-manager-launch-card';
+    const source = Array.from(root.querySelectorAll<HTMLButtonElement>(selector))
+      .find(button => button.dataset.deckHomeId === position.deckId);
+    if (source) source.focus({ preventScroll: true });
+    else root.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }, [position]);
+
   const visibleHomeDecks = useMemo(
     () => decks.filter(isDeckHomeVisible),
     [decks],
@@ -118,25 +191,10 @@ export function DeckLaunchPanel({
     [visibleDecks],
   );
 
-  useEffect(() => {
-    const closeMenu = (event: PointerEvent) => {
-      if (!menuBoundaryRef.current?.contains(event.target as Node)) setCreateMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setCreateMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', closeMenu);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeMenu);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, []);
-
   return (
-    <div className="deck-manager-home deck-manager-home--launcher" data-deck-manager-launcher ref={menuBoundaryRef}>
+    <div className="deck-manager-home deck-manager-home--launcher" data-deck-manager-launcher ref={launcherRef}>
       <div className="deck-manager-home__topbar">
-        <span className="deck-manager-home__section-label">{t('deck.home.sectionLabel')}</span>
+        <h1>{t('deck.home.title')}</h1>
         <div className="deck-manager-home__top-actions">
           <button
             aria-label={t('deck.actions.refresh')}
@@ -153,7 +211,10 @@ export function DeckLaunchPanel({
               aria-expanded={createMenuOpen}
               aria-haspopup="menu"
               className="deck-manager-create-action"
-              onClick={() => setCreateMenuOpen((current) => !current)}
+              onClick={event => {
+                menuTrigger.current = event.currentTarget;
+                setCreateMenuOpen((current) => !current);
+              }}
               type="button"
             >
               {t('deck.actions.createMenu')}
@@ -164,6 +225,7 @@ export function DeckLaunchPanel({
                 <button
                   disabled={creatingDeck}
                   onClick={() => {
+                    menuTrigger.current?.focus({ preventScroll: true });
                     setCreateMenuOpen(false);
                     onCreateDeck();
                   }}
@@ -180,7 +242,6 @@ export function DeckLaunchPanel({
       </div>
 
       <header className="deck-manager-home__header">
-        <h1>{t('deck.home.title')}</h1>
         <p>{t('deck.home.launchDescription')}</p>
       </header>
 
@@ -224,7 +285,7 @@ export function DeckLaunchPanel({
                   className={`deck-manager-enabled__item${isSystemDeckDisplay(deck) ? ' deck-manager-enabled__item--system' : ''}`}
                   data-deck-home-id={deck.id}
                   data-deck-home-kind={isSystemDeckDisplay(deck) ? 'system' : 'user'}
-                  onClick={() => onOpenDeck(deck.id)}
+                  onClick={() => openPreview(deck.id, true)}
                   style={{ '--deck-accent': accent } as CSSProperties}
                   title={`${deck.name}${isSystemDeckDisplay(deck) ? ` · ${t('deck.labels.system')}` : ''}`}
                   type="button"
@@ -248,10 +309,10 @@ export function DeckLaunchPanel({
       {visibleHomeDecks.length > 0 ? (
         <section aria-labelledby="deck-manager-launch-catalog-title" className="deck-manager-launch-catalog">
           <div className="deck-manager-launch-catalog__controls">
-            <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" role="tablist">
+            <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" onKeyDown={moveTabFocus} role="tablist">
               {(['all', 'chat', 'dream'] as const).filter(candidate => !isReactNativeHost() || candidate !== 'dream').map((candidate) => (
                 <button
-                  aria-selected={agentType === candidate}
+                  aria-selected={agentType === candidate} tabIndex={agentType === candidate ? 0 : -1}
                   key={candidate}
                   onClick={() => setAgentType(candidate)}
                   role="tab"
@@ -288,7 +349,7 @@ export function DeckLaunchPanel({
                 emptyLabel={t('deck.home.availableListEmpty')}
                 label={t('deck.home.availableListTitle')}
                 listLabel={t('deck.home.availableListLabel')}
-                onOpenDeck={onOpenDeck}
+                onOpenDeck={openPreview}
                 t={t}
               />
               <DeckLaunchGroup
@@ -296,7 +357,7 @@ export function DeckLaunchPanel({
                 emptyLabel={t('deck.home.systemListEmpty')}
                 label={t('deck.home.systemListTitle')}
                 listLabel={t('deck.home.systemListLabel')}
-                onOpenDeck={onOpenDeck}
+                onOpenDeck={openPreview}
                 t={t}
               />
             </div>
@@ -334,7 +395,7 @@ function DeckLaunchGroup({
               <button
                 aria-label={isSystemDeckDisplay(deck)
                   ? t('deck.home.systemDeckLabel', { deck: deck.name })
-                  : `${t('deck.actions.edit')} ${deck.name}`}
+                  : t('deck.home.openDeck', { deck: deck.name })}
                 className={`deck-manager-launch-card${isSystemDeckDisplay(deck) ? ' deck-manager-launch-card--system' : ''}`}
                 data-deck-home-id={deck.id}
                 data-deck-home-kind={isSystemDeckDisplay(deck) ? 'system' : 'user'}
@@ -383,6 +444,13 @@ export function DeckPreviewPanel({
   const { i18n, t } = useTranslation();
   const isSystem = isSystemDeckDisplay(deck);
   const Icon = iconMap[deck.icon as keyof typeof iconMap] || iconMap.brain;
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const heading = previewHeading.current;
+    const scroll = heading?.closest('.deck-manager-shell__scroll');
+    if (scroll) scroll.scrollTop = 0;
+    heading?.focus({ preventScroll: true });
+  }, [deck.id]);
   const {voices,trialVoice,examples} = deckPreviewVoices(deck);
   const fallbackPrompt = deck.description || t('deck.preview.defaultDescription', { deck: deck.name });
   const locale = i18n.resolvedLanguage === 'zh' ? 'zh-CN' : 'en-US';
@@ -413,7 +481,7 @@ export function DeckPreviewPanel({
         </span>
         <div className="deck-manager-preview__title-row">
           <div>
-            <h1>{deck.name}</h1>
+            <h1 tabIndex={-1} ref={previewHeading}>{deck.name}</h1>
             <p>{deck.description || t('deck.labels.noDescription')}</p>
           </div>
           <div className="deck-manager-preview__actions">
@@ -421,7 +489,10 @@ export function DeckPreviewPanel({
               <button
                 aria-label={t('deck.preview.editDeck', { deck: deck.name })}
                 className="deck-manager-icon-action"
-                onClick={() => onEditDeck(deck.id)}
+                onClick={event => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onEditDeck(deck.id);
+                }}
                 title={t('deck.actions.edit')}
                 type="button"
               >
@@ -552,14 +623,22 @@ export function DeckSettingsPanel({
   const [page, setPage] = useState(1);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [actionMenuDeckId, setActionMenuDeckId] = useState<string | null>(null);
-  const [relatedDeck, setRelatedDeck] = useState<Deck | null>(null);
+  const [related, setRelated] = useState<{ deckId: string; scope: string | null } | null>(null);
   const [relatedThreads, setRelatedThreads] = useState<ChatHistoryThread[]>([]);
   const [relatedThreadsLoading, setRelatedThreadsLoading] = useState(false);
   const [relatedThreadsLoadingMore, setRelatedThreadsLoadingMore] = useState(false);
   const [relatedThreadsHasMore, setRelatedThreadsHasMore] = useState(false);
   const [relatedThreadsError, setRelatedThreadsError] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
-  const menuBoundaryRef = useRef<HTMLDivElement>(null);
+  const menuTrigger = useDeckMenu(createMenuOpen || actionMenuDeckId !== null, () => {
+    setCreateMenuOpen(false);
+    setActionMenuDeckId(null);
+  });
+  const relatedOwner = useRef<{ deckId: string; scope: string | null; busy: boolean } | null>(null);
+  const scope = getBrowserCsrfToken();
+  const relatedDeck = related && related.scope === scope
+    ? decks.find(deck => deck.id === related.deckId && !isSystemDeckDisplay(deck))
+    : null;
 
   const agentTypeCounts = useMemo(() => ({
     all: decks.length,
@@ -596,27 +675,7 @@ export function DeckSettingsPanel({
     setPage((current) => Math.min(current, pageCount));
   }, [pageCount]);
 
-  useEffect(() => {
-    const closeMenus = (event: PointerEvent) => {
-      if (!menuBoundaryRef.current?.contains(event.target as Node)) {
-        setCreateMenuOpen(false);
-        setActionMenuDeckId(null);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setCreateMenuOpen(false);
-        setActionMenuDeckId(null);
-        setRelatedDeck(null);
-      }
-    };
-    document.addEventListener('pointerdown', closeMenus);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeMenus);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, []);
+  useLayoutEffect(() => () => { relatedOwner.current = null; }, [scope]);
 
   const formatUpdatedAt = (value?: string): string => {
     if (!value) return t('deck.labels.updateUnknown');
@@ -642,75 +701,115 @@ export function DeckSettingsPanel({
   };
 
   const openCreateDialog = () => {
+    menuTrigger.current?.focus({ preventScroll: true });
     setCreateMenuOpen(false);
     onCreateDeck();
   };
 
-  const closeRelatedThreads = () => {
-    setRelatedDeck(null);
+  const closeRelatedThreads = useCallback(() => {
+    relatedOwner.current = null;
+    setRelated(null);
     setRelatedThreads([]);
     setRelatedThreadsError(null);
+    setRelatedThreadsHasMore(false);
+    setRelatedThreadsLoading(false);
+    setRelatedThreadsLoadingMore(false);
     setDeletingThreadId(null);
-  };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (related && !relatedDeck) closeRelatedThreads();
+  }, [related, relatedDeck, closeRelatedThreads]);
+
+  // Carry the opening identity across awaits, including when the same Deck is opened again.
+  const ownsRelatedDialog = (owner: NonNullable<typeof relatedOwner.current>) => (
+    relatedOwner.current === owner && owner.scope === getBrowserCsrfToken()
+  );
 
   const loadRelatedThreads = async (deck: Deck, offset = 0) => {
+    const owner = relatedOwner.current;
+    if (!owner || !ownsRelatedDialog(owner) || owner.deckId !== deck.id || owner.busy) return;
+    owner.busy = true;
     const append = offset > 0;
     if (append) setRelatedThreadsLoadingMore(true);
     else setRelatedThreadsLoading(true);
     setRelatedThreadsError(null);
     try {
       const rows = await onLoadRelatedThreads(deck.id, offset);
+      if (!ownsRelatedDialog(owner)) return;
+      if (rows.some(thread => thread.deck_id !== deck.id)) {
+        throw new Error(t('deck.related.loadFailed'));
+      }
       setRelatedThreads((current) => append ? [...current, ...rows] : rows);
       setRelatedThreadsHasMore(rows.length === DECK_RELATED_THREADS_PAGE_SIZE);
     } catch (loadError) {
+      if (!ownsRelatedDialog(owner)) return;
       setRelatedThreadsError(
         loadError instanceof Error && loadError.message
           ? loadError.message
           : t('deck.related.loadFailed'),
       );
     } finally {
-      setRelatedThreadsLoading(false);
-      setRelatedThreadsLoadingMore(false);
+      if (ownsRelatedDialog(owner)) {
+        owner.busy = false;
+        setRelatedThreadsLoading(false);
+        setRelatedThreadsLoadingMore(false);
+      }
     }
   };
 
   const openRelatedThreads = (deck: Deck) => {
+    if (scope !== getBrowserCsrfToken() || isSystemDeckDisplay(deck)) return;
+    menuTrigger.current?.focus({ preventScroll: true });
     setActionMenuDeckId(null);
-    setRelatedDeck(deck);
+    relatedOwner.current = { deckId: deck.id, scope, busy: false };
+    setRelated({ deckId: deck.id, scope });
+    setRelatedThreadsLoadingMore(false);
+    setDeletingThreadId(null);
     setRelatedThreads([]);
     setRelatedThreadsHasMore(false);
     void loadRelatedThreads(deck);
   };
 
   const deleteRelatedThread = async (thread: ChatHistoryThread) => {
-    if (deletingThreadId) return;
+    const owner = relatedOwner.current;
+    if (!owner || !ownsRelatedDialog(owner) || owner.deckId !== relatedDeck?.id || owner.busy
+      || !relatedThreads.some(row => row.id === thread.id)) return;
     const title = thread.title || t('chat.history.fallbackTitle');
-    if (!confirm(t('deck.related.confirmDelete', { title }))) return;
+    if (!confirm(t('deck.related.confirmDelete', { title })) || !ownsRelatedDialog(owner)) return;
+    owner.busy = true;
     setDeletingThreadId(thread.id);
     setRelatedThreadsError(null);
     try {
       await onDeleteRelatedThread(thread.id);
+      if (!ownsRelatedDialog(owner)) return;
       setRelatedThreads((current) => current.filter((candidate) => candidate.id !== thread.id));
     } catch (deleteError) {
+      if (!ownsRelatedDialog(owner)) return;
       setRelatedThreadsError(
         deleteError instanceof Error && deleteError.message
           ? deleteError.message
           : t('deck.related.deleteFailed'),
       );
     } finally {
-      setDeletingThreadId(null);
+      if (ownsRelatedDialog(owner)) {
+        owner.busy = false;
+        setDeletingThreadId(null);
+      }
     }
   };
 
   const deleteDeckAfterThreads = () => {
-    if (!relatedDeck) return;
+    const owner = relatedOwner.current;
+    if (!relatedDeck || !owner || !ownsRelatedDialog(owner) || owner.deckId !== relatedDeck.id || owner.busy
+      || relatedThreadsError || relatedThreadsHasMore || relatedThreads.length > 0) return;
     const deckId = relatedDeck.id;
     closeRelatedThreads();
     onDeleteDeck(deckId);
   };
 
   return (
-    <div className="deck-manager-home deck-manager-home--settings" data-deck-manager-list ref={menuBoundaryRef}>
+    <div className="deck-manager-home deck-manager-home--settings" data-deck-manager-list>
       <div className="deck-manager-home__topbar">
         <span className="deck-manager-home__section-label">{t('deck.home.sectionLabel')}</span>
         <div className="deck-manager-home__top-actions">
@@ -729,7 +828,8 @@ export function DeckSettingsPanel({
               aria-expanded={createMenuOpen}
               aria-haspopup="menu"
               className="deck-manager-create-action"
-              onClick={() => {
+              onClick={event => {
+                menuTrigger.current = event.currentTarget;
                 setActionMenuDeckId(null);
                 setCreateMenuOpen((current) => !current);
               }}
@@ -769,10 +869,10 @@ export function DeckSettingsPanel({
 
       <section aria-labelledby="deck-manager-all-title" className="deck-manager-catalog">
         <div className="deck-manager-catalog__controls">
-          <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" role="tablist">
+          <div aria-label={t('deck.creator.agentTypeFilter')} className="deck-manager-filter-tabs" onKeyDown={moveTabFocus} role="tablist">
             {(['all', 'chat', 'dream'] as const).filter(candidate => !isReactNativeHost() || candidate !== 'dream').map((candidate) => (
               <button
-                aria-selected={agentType === candidate}
+                aria-selected={agentType === candidate} tabIndex={agentType === candidate ? 0 : -1}
                 key={candidate}
                 onClick={() => selectAgentType(candidate)}
                 role="tab"
@@ -830,7 +930,8 @@ export function DeckSettingsPanel({
                   <button
                     className="deck-manager-list__identity"
                     disabled={disabled || isSystem}
-                    onClick={() => {
+                    onClick={event => {
+                      event.currentTarget.focus({ preventScroll: true });
                       if (!isSystem) onOpenDeck(deck.id);
                     }}
                     type="button"
@@ -878,7 +979,8 @@ export function DeckSettingsPanel({
                           aria-label={t('deck.actions.more', { deck: deck.name })}
                           className="deck-manager-icon-action"
                           disabled={disabled}
-                          onClick={() => {
+                          onClick={event => {
+                            menuTrigger.current = event.currentTarget;
                             setCreateMenuOpen(false);
                             setActionMenuDeckId((current) => current === deck.id ? null : deck.id);
                           }}
@@ -888,7 +990,11 @@ export function DeckSettingsPanel({
                         </button>
                         {menuOpen && (
                           <div className="deck-manager-menu deck-manager-menu--row" role="menu">
-                            <button onClick={() => { setActionMenuDeckId(null); onOpenDeck(deck.id); }} role="menuitem" type="button">
+                            <button onClick={() => {
+                              menuTrigger.current?.focus({ preventScroll: true });
+                              setActionMenuDeckId(null);
+                              onOpenDeck(deck.id);
+                            }} role="menuitem" type="button">
                               {t('deck.actions.edit')}
                             </button>
                             {deck.parent_id && (
@@ -952,133 +1058,129 @@ export function DeckSettingsPanel({
       </section>
 
       {relatedDeck && (
-        <div
-          className="deck-manager-dialog-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeRelatedThreads();
-          }}
+        <DeckManagerDialog
+          titleId="deck-related-conversations-title"
+          className="deck-manager-dialog deck-manager-related-dialog"
+          onClose={closeRelatedThreads}
         >
-          <section
-            aria-labelledby="deck-related-conversations-title"
-            aria-modal="true"
-            className="deck-manager-dialog deck-manager-related-dialog"
-            role="dialog"
-          >
-            <header className="deck-manager-related-dialog__header">
-              <div>
-                <span className="deck-manager-related-dialog__eyebrow">{relatedDeck.name}</span>
-                <h2 id="deck-related-conversations-title">{t('deck.related.title')}</h2>
+          <header className="deck-manager-related-dialog__header">
+            <div>
+              <span className="deck-manager-related-dialog__eyebrow">{relatedDeck.name}</span>
+              <h2 id="deck-related-conversations-title" tabIndex={-1}>{t('deck.related.title')}</h2>
+            </div>
+            <button
+              aria-label={t('deck.related.close')}
+              className="deck-manager-details-dialog__close"
+              onClick={closeRelatedThreads}
+              type="button"
+            >
+              ×
+            </button>
+          </header>
+
+          <p className="deck-manager-related-dialog__description">
+            {t('deck.related.description')}
+          </p>
+
+          <div aria-live="polite" className="deck-manager-related-dialog__body">
+            {relatedThreadsLoading ? (
+              <div className="deck-manager-related-dialog__loading">
+                <span className="deck-manager-status__spinner" aria-hidden="true" />
+                {t('deck.related.loading')}
               </div>
+            ) : null}
+
+            {relatedThreadsError ? (
+              <div className="deck-manager-related-dialog__error" role="alert">
+                <span>{relatedThreadsError}</span>
+                <button disabled={Boolean(deletingThreadId)} onClick={() => void loadRelatedThreads(relatedDeck)} type="button">
+                  {t('deck.actions.retry')}
+                </button>
+              </div>
+            ) : null}
+
+            {!relatedThreadsLoading
+              && !relatedThreadsError
+              && relatedThreads.length === 0
+              && !relatedThreadsHasMore ? (
+              <div className="deck-manager-related-dialog__empty">
+                <FaCommentAlt aria-hidden="true" />
+                <strong>{t('deck.related.emptyTitle')}</strong>
+                <span>{t('deck.related.emptyDescription')}</span>
+              </div>
+            ) : null}
+
+            {relatedThreads.length > 0 ? (
+              <ul aria-label={t('deck.related.listLabel')} className="deck-manager-related-list">
+                {relatedThreads.map((thread) => {
+                  const title = thread.title || t('chat.history.fallbackTitle');
+                  const deleting = deletingThreadId === thread.id;
+                  return (
+                    <li className="deck-manager-related-list__item" key={thread.id}>
+                      <span className="deck-manager-related-list__icon" aria-hidden="true">
+                        <FaCommentAlt />
+                      </span>
+                      <span className="deck-manager-related-list__copy">
+                        <strong title={title}>{title}</strong>
+                        <span>{formatUpdatedAt(thread.updated_at)}</span>
+                      </span>
+                      <button
+                        aria-label={t('deck.related.deleteConversation', { title })}
+                        className="deck-manager-related-list__delete"
+                        disabled={Boolean(deletingThreadId) || relatedThreadsLoading || relatedThreadsLoadingMore}
+                        onClick={() => void deleteRelatedThread(thread)}
+                        title={t('chat.history.deleteThread')}
+                        type="button"
+                      >
+                        <FaTrashAlt aria-hidden="true" />
+                        <span>{deleting ? t('deck.related.deleting') : t('deck.related.delete')}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+
+            {relatedThreadsHasMore ? (
               <button
-                aria-label={t('deck.related.close')}
-                className="deck-manager-details-dialog__close"
-                onClick={closeRelatedThreads}
+                className="deck-manager-secondary-action deck-manager-related-dialog__more"
+                disabled={relatedThreadsLoading || relatedThreadsLoadingMore || Boolean(deletingThreadId)}
+                onClick={() => void loadRelatedThreads(relatedDeck, relatedThreads.length)}
                 type="button"
               >
-                ×
+                {relatedThreadsLoadingMore ? t('deck.related.loadingMore') : t('deck.related.loadMore')}
               </button>
-            </header>
+            ) : null}
+          </div>
 
-            <p className="deck-manager-related-dialog__description">
-              {t('deck.related.description')}
-            </p>
-
-            <div aria-live="polite" className="deck-manager-related-dialog__body">
-              {relatedThreadsLoading ? (
-                <div className="deck-manager-related-dialog__loading">
-                  <span className="deck-manager-status__spinner" aria-hidden="true" />
-                  {t('deck.related.loading')}
-                </div>
-              ) : null}
-
-              {relatedThreadsError ? (
-                <div className="deck-manager-related-dialog__error" role="alert">
-                  <span>{relatedThreadsError}</span>
-                  <button onClick={() => void loadRelatedThreads(relatedDeck)} type="button">
-                    {t('deck.actions.retry')}
-                  </button>
-                </div>
-              ) : null}
-
-              {!relatedThreadsLoading
-                && !relatedThreadsError
-                && relatedThreads.length === 0
-                && !relatedThreadsHasMore ? (
-                <div className="deck-manager-related-dialog__empty">
-                  <FaCommentAlt aria-hidden="true" />
-                  <strong>{t('deck.related.emptyTitle')}</strong>
-                  <span>{t('deck.related.emptyDescription')}</span>
-                </div>
-              ) : null}
-
-              {relatedThreads.length > 0 ? (
-                <ul aria-label={t('deck.related.listLabel')} className="deck-manager-related-list">
-                  {relatedThreads.map((thread) => {
-                    const title = thread.title || t('chat.history.fallbackTitle');
-                    const deleting = deletingThreadId === thread.id;
-                    return (
-                      <li className="deck-manager-related-list__item" key={thread.id}>
-                        <span className="deck-manager-related-list__icon" aria-hidden="true">
-                          <FaCommentAlt />
-                        </span>
-                        <span className="deck-manager-related-list__copy">
-                          <strong title={title}>{title}</strong>
-                          <span>{formatUpdatedAt(thread.updated_at)}</span>
-                        </span>
-                        <button
-                          aria-label={t('deck.related.deleteConversation', { title })}
-                          className="deck-manager-related-list__delete"
-                          disabled={Boolean(deletingThreadId)}
-                          onClick={() => void deleteRelatedThread(thread)}
-                          title={t('chat.history.deleteThread')}
-                          type="button"
-                        >
-                          <FaTrashAlt aria-hidden="true" />
-                          <span>{deleting ? t('deck.related.deleting') : t('deck.related.delete')}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-
-              {relatedThreadsHasMore ? (
-                <button
-                  className="deck-manager-secondary-action deck-manager-related-dialog__more"
-                  disabled={relatedThreadsLoadingMore}
-                  onClick={() => void loadRelatedThreads(relatedDeck, relatedThreads.length)}
-                  type="button"
-                >
-                  {relatedThreadsLoadingMore ? t('deck.related.loadingMore') : t('deck.related.loadMore')}
-                </button>
-              ) : null}
-            </div>
-
-            <footer className="deck-manager-related-dialog__footer">
-              <p>{relatedThreadsError
+          <footer className="deck-manager-related-dialog__footer">
+            <p>{relatedThreadsLoading
+              ? t('deck.related.loading')
+              : relatedThreadsError
                 ? t('deck.related.unknownHint')
                 : relatedThreads.length > 0 || relatedThreadsHasMore
                   ? t('deck.related.deleteHint')
                   : t('deck.related.readyHint')}</p>
-              <div>
-                <button className="deck-manager-secondary-action" onClick={closeRelatedThreads} type="button">
-                  {t('deck.related.close')}
-                </button>
-                <button
-                  className="deck-manager-related-dialog__delete-deck"
-                  disabled={relatedThreadsLoading
-                    || Boolean(relatedThreadsError)
-                    || relatedThreads.length > 0
-                    || relatedThreadsHasMore}
-                  onClick={deleteDeckAfterThreads}
-                  type="button"
-                >
-                  {t('deck.related.deleteDeck')}
-                </button>
-              </div>
-            </footer>
-          </section>
-        </div>
+            <div>
+              <button className="deck-manager-secondary-action" onClick={closeRelatedThreads} type="button">
+                {t('deck.related.close')}
+              </button>
+              <button
+                className="deck-manager-related-dialog__delete-deck"
+                disabled={relatedThreadsLoading
+                  || relatedThreadsLoadingMore
+                  || Boolean(deletingThreadId)
+                  || Boolean(relatedThreadsError)
+                  || relatedThreads.length > 0
+                  || relatedThreadsHasMore}
+                onClick={deleteDeckAfterThreads}
+                type="button"
+              >
+                {t('deck.related.deleteDeck')}
+              </button>
+            </div>
+          </footer>
+        </DeckManagerDialog>
       )}
     </div>
   );

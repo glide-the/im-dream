@@ -1,6 +1,7 @@
 // [Input] Story Workspace characters REST list and local search/filter/sort/page state.
 // [Output] Render the characters route with tags, avatars, and pending-only selection.
 // [Pos] /story-workspace/characters page.
+// [Sync] 2026-12-20: Distinguish missing pages and unmatched conditions from an empty character list.
 import { useEffect, useState } from 'react';
 import { batchReviewResources } from '../../api/storyWorkspaceReviewApi';
 import {
@@ -49,6 +50,7 @@ export function StoryWorkspaceCharactersPage({ onReview, refreshNonce = 0 }: Sto
     perPage: 20,
   });
   const { refetch: refetchCharacters } = characters;
+  const hasConditions = debouncedQuery.trim() !== '' || reviewStatuses.length > 0;
 
   useEffect(() => {
     if (refreshNonce > 0) refetchCharacters();
@@ -129,7 +131,13 @@ export function StoryWorkspaceCharactersPage({ onReview, refreshNonce = 0 }: Sto
           {characters.error.message}
         </div>
       ) : characters.data.length === 0 ? (
-        <div className="story-workspace-table-message">还没有角色，等待 Agent 生成。</div>
+        <div className="story-workspace-table-message" role="status">
+          {characters.pagination.total > 0 && characters.pagination.page > 1
+            ? '本页暂无内容，请返回上一页。'
+            : hasConditions
+              ? '没有符合条件的角色。请修改搜索词或取消筛选。'
+              : '还没有角色，等待 Agent 生成。'}
+        </div>
       ) : (
         <StoryWorkspaceCharacterTable
           items={characters.data}

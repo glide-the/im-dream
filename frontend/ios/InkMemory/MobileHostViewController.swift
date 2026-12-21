@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: isolate each native login window from persistent website sessions.
 // [Sync] 2026-11-24: notify the retained local login document when it can accept a new submission.
 // [Sync] 2026-11-02: connect original account failures to runtime diagnostics and align the packaged native callback.
 // [Sync] 2026-10-30: the native login presentation opens the existing sign-in route; the RN root owns the authenticated home.
@@ -29,7 +30,16 @@ final class MobileHostViewController: UIViewController, WKScriptMessageHandler, 
             : UIColor(red: 246.0 / 255, green: 239.0 / 255, blue: 229.0 / 255, alpha: 1)
     }
     var appearanceDidChange: ((UIColor, UIUserInterfaceStyle) -> Void)?
-    var reactNativeHost = false
+    private var loginDataStore: WKWebsiteDataStore?
+    private var reactNativeHost: Bool { loginDataStore != nil }
+    var websiteDataStore: WKWebsiteDataStore { loginDataStore ?? .default() }
+
+    static func accountLogin() -> MobileHostViewController {
+        let controller = MobileHostViewController()
+        controller.loginDataStore = .nonPersistent()
+        return controller
+    }
+
     var hostStateDidChange: (([String: Any]) -> Void)?
     var accountNavigation: ((WKNavigationAction, URL?) -> Bool)?
     private var pendingNavigation: String?
@@ -82,7 +92,7 @@ final class MobileHostViewController: UIViewController, WKScriptMessageHandler, 
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = content
         configuration.setURLSchemeHandler(AppURLSchemeHandler(), forURLScheme: "ink-memory")
-        configuration.websiteDataStore = .default()
+        configuration.websiteDataStore = websiteDataStore
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.isOpaque = false

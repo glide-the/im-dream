@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Bind sheet back to the visible plugin step and preserve the pending installation guard.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Input] Original Work plugin state/API, server permissions and caller-supplied native HTTP.
 // [Output] Native Claude Code Plugins, create actions, Marketplace confirmation/result, operations and uninstall.
@@ -6,6 +7,7 @@
 import {useEffect,useState,type ReactNode} from 'react';
 import {Modal,Pressable,SafeAreaView,ScrollView,StyleSheet,TextInput,View} from 'react-native';
 import InkLabel from '../../../../src/components/InkLabel.native';
+import NativeBackView from '../../../../src/components/NativeBackView.native';
 import useInkColors from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport';
 import useClaudePluginAdmin from '../../hooks/useClaudePluginAdmin';
@@ -59,6 +61,10 @@ export default function ClaudePluginAdminPage({transport,onSessionExpired,active
   useEffect(()=>{if(!active){setMenuOpen(false);p.setActiveDialog(null);}},[active]);
   const close=()=>p.setActiveDialog(null),open=(kind:Exclude<typeof p.activeDialog,null>)=>{setMenuOpen(false);p.openDialog(kind);};
   const selected=p.selectedMarketplaceEntry;
+  const dialogVisible=active&&p.activeDialog!==null;
+  const dialogRoute=p.activeDialog==='marketplace'?`marketplace-${p.marketplaceStep}`:p.activeDialog;
+  const backToSelection=()=>{if(!p.busy)p.setMarketplaceStep('select');};
+  const backDialog=p.activeDialog==='marketplace'&&p.marketplaceStep==='confirm'&&selected?backToSelection:close;
   return <View style={s.fill}>
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
       <View style={s.row}><Copy heading>Claude Code Plugins</Copy>
@@ -75,7 +81,8 @@ export default function ClaudePluginAdminPage({transport,onSessionExpired,active
       {p.loading?<Copy>正在加载 Claude 插件…</Copy>:p.installations.length===0?<Card><Copy heading>尚未安装任何插件</Copy><Copy>使用“创建 → 安装”输入 package spec 开始。</Copy></Card>:
         p.installations.map(installation=><InstallationRow key={installation.id} installation={installation} busy={p.busy} canManage={p.canManage} onUninstall={id=>void p.handleUninstall(id)}/>)}
     </ScrollView>
-    <Modal visible={active&&p.activeDialog!==null} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+    <Modal visible={dialogVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={backDialog}>
+      <NativeBackView route={dialogVisible?`settings-plugins-${dialogRoute}`:null} onBack={backDialog} android={false}>
       <SafeAreaView style={[s.fill,{backgroundColor:c['color-bg-app']}]}>
         <View style={[s.row,s.header]}><Copy heading>{p.activeDialog==='install'?'安装 Claude 插件':p.activeDialog==='marketplace'?'从 Marketplace 添加':'最近操作'}</Copy><Button label="关闭" onPress={close}>关闭</Button></View>
         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
@@ -107,7 +114,7 @@ export default function ClaudePluginAdminPage({transport,onSessionExpired,active
               </Card>
               <Copy>安装前服务端会再次确认条目仍为 active/approved，并校验 CLI checkout 的 commit 与 manifest 摘要；发生远端漂移时不会继续安装。</Copy>
               {p.marketplaceError?<Copy error>{p.marketplaceError}</Copy>:null}
-              <View style={s.row}><Button disabled={p.busy} onPress={()=>p.setMarketplaceStep('select')}>返回选择</Button><Button primary disabled={p.busy||!p.canManage} onPress={()=>void p.handleMarketplaceInstall()}>{p.busy?'提交中…':selected.installation?'验证并复用安装':'确认安装'}</Button></View>
+              <View style={s.row}><Button disabled={p.busy} onPress={backToSelection}>返回选择</Button><Button primary disabled={p.busy||!p.canManage} onPress={()=>void p.handleMarketplaceInstall()}>{p.busy?'提交中…':selected.installation?'验证并复用安装':'确认安装'}</Button></View>
             </>:null}
             {p.marketplaceStep==='installing'?<>
               <Copy heading>正在安装 {selected?.display_name}</Copy><Copy>服务端正在校验已批准 revision、调用真实 Claude CLI，并导入 digest 固定的共享制品。可以关闭窗口，进度会保留在“最近操作”。</Copy>
@@ -129,6 +136,7 @@ export default function ClaudePluginAdminPage({transport,onSessionExpired,active
           </>:null}
         </ScrollView>
       </SafeAreaView>
+      </NativeBackView>
     </Modal>
   </View>;
 }

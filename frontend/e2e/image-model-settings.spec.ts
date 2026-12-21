@@ -1,3 +1,4 @@
+// [Sync] 2026-12-19: Verify narrow sandbox choices under font scaling and a single keyboard decision through reload.
 // [Sync] 2026-10-29: uncertain auto-save clicks assert the original feedback/re-read rather than a transient checked state.
 // [Input] Production ModelConfigSection and same-origin session with isolated catalog/preferences HTTP seams.
 // [Output] Visible Chrome journeys for independent saves, refresh, native/Images badges and recovery.
@@ -74,6 +75,36 @@ async function harness(page: Page, saved: Record<string, unknown> = {}) {
 
 const ai = (page: Page) => page.getByRole('group', { name: '选择 AI 模型', exact: true });
 const image = (page: Page) => page.getByRole('group', { name: '选择 Image 模型', exact: true });
+
+test('sandbox network choices stay legible at narrow width and persist a single decision', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { state, server } = await harness(page, { workspace_enabled: true, sandbox_network_mode: 'allowlist' });
+  try {
+    const group = page.getByRole('group', { name: '代理网络访问' });
+    const on = group.getByRole('button', { name: '启用' });
+    const off = group.getByRole('button', { name: '关闭' });
+    await expect(ai(page).getByRole('radio').first()).toBeVisible();
+    await expect(on).toHaveAttribute('aria-pressed', 'true');
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await group.evaluate(el => { document.documentElement.style.fontSize = '200%'; el.scrollIntoView(); });
+    for (const button of [on, off]) {
+      const box = await button.boundingBox();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    }
+    expect(await group.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(state.updates).toEqual([]);
+    await off.focus();
+    await page.keyboard.press('Space');
+    await expect(page.getByText('网络策略已保存。', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await expect(on).toHaveAttribute('aria-pressed', 'false');
+    expect(state.updates).toEqual([{ sandbox_network_mode: 'disabled' }]);
+    expect(state.errors).toEqual([]);
+  } finally { await server.close(); }
+});
 
 test('native badges, independent Image save and AI save persist across refresh', async ({ page }) => {
   const { state, server } = await harness(page);
