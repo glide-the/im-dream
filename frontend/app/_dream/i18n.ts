@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Distinguish unsent card drafts from unconfirmed replies and label card removal.
 // [Sync] 2026-12-19: Name earlier-day loading and its pending state in the timeline.
 // [Sync] 2026-12-19: Provide a compact native preview and draft-management hint.
 // [Sync] 2026-12-18: Name navigation failures, accepted runs and confidence levels in both languages.
@@ -1147,6 +1148,10 @@ const resources = {
             state_unknown: 'Reply status needs checking'
           }
         },
+        inlineLinkFailed: 'Could not create the conversation. Send your message to try again.',
+        removeWritingCard: 'Remove chat card',
+        inlineUnsent: 'Message not sent. Your draft is kept. Please try again.',
+        inlineUnknown: 'Reply status is unknown. Check the conversation before sending again. Your draft is kept.',
         writingContextUnavailable: 'This note could not be prepared. Return to Writing and try again. Your input is kept.',
         continuation: { title: 'Conversation preparation', unsupported: 'The conversation history could not be restored.', busy: 'This conversation is being processed on another device. Your draft is saved.', preparing: 'Preparing this conversation', failed: 'The conversation could not be prepared. Your draft is saved; try again.' },
         inputQueue: {
@@ -1171,6 +1176,9 @@ const resources = {
         },
         taskSessionNavigation: {
           fromSource: 'Created from another task',
+          firstReplyUnknown: 'First reply status is unconfirmed',
+          firstReplyFailed: 'The first reply could not start',
+          firstReplyPending: 'Waiting for the first reply to start',
           fromNamedSource: 'Created from “{{title}}”',
           backToSourceAria: 'Open the source conversation',
           listTitle: 'Tasks created by this conversation',
@@ -2456,6 +2464,10 @@ const resources = {
             state_unknown: '回复状态待核对'
           }
         },
+        inlineLinkFailed: '暂时无法创建对话。发送消息时会重试。',
+        removeWritingCard: '移除对话卡片',
+        inlineUnsent: '消息未发送。输入内容已保留，请重试。',
+        inlineUnknown: '回复状态待确认。请先打开对话核对记录，输入内容已保留。',
         writingContextUnavailable: '当前笔记暂时无法用于对话。请返回写作后重试，输入内容已保留。',
         continuation: { title: '暂时无法继续对话', unsupported: '暂时无法读取这段对话的历史记录。', busy: '此对话正在其他端处理，输入已保留，请稍后继续。', preparing: '正在准备对话', failed: '暂时无法准备对话。输入已保留，请重试。' },
         inputQueue: {
@@ -2480,6 +2492,9 @@ const resources = {
         },
         taskSessionNavigation: {
           fromSource: '由另一项任务创建',
+          firstReplyUnknown: '首条回复状态待核对',
+          firstReplyFailed: '首条回复未能启动',
+          firstReplyPending: '首条回复等待启动',
           fromNamedSource: '由“{{title}}”创建',
           backToSourceAria: '打开来源对话',
           listTitle: '此对话创建的任务',

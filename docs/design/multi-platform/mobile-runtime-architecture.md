@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: 明确 iOS 登录窗、会话探针与本机 Dream Cookie 的交接范围。 -->
 <!-- [Sync] 2026-11-27: iOS 短 HTTP 响应允许跨桥接读取间隔到达正文结束，积压数据沿原流控制处理。 -->
 <!-- [Sync] 2026-11-08: 记录41现场排除空authority及空fragment兼容候选，真实主界面闭环单列。 -->
 <!-- [Sync] 2026-11-08: 系统登录接收兼容相同回调的空authority表示，原登记URI／事务与窗口完成次序保持。 -->
@@ -435,7 +436,7 @@ stateDiagram-v2
 | 对象/所有者 | 当前代码事实与边界 | 证据 |
 | --- | --- | --- |
 | SessionGate.native | 先ensureStarted再读/auth/session；前台刷新合并inFlight；401、503与取消按原前端处理 | [入口](../../../frontend/src/platform/SessionGate.native.tsx#L24)、[会话DTO](../../../frontend/app/_dream/lib/browserSession.ts#L39) |
-| InkRuntime / NativeLoginSessionProbe | 保留首方登录文档，匹配本机来源Cookie；原session200和user/CSRF通过后关闭，dismiss完成才resolve | [弹窗](../../../frontend/ios/InkMemory/InkReactNative.swift#L356)、[关闭次序](../../../frontend/ios/InkMemory/InkReactNative.swift#L408)、[probe](../../../frontend/ios/InkMemory/InkReactNative.swift#L435) |
+| InkRuntime / NativeLoginSessionProbe | 每次打开 iOS 登录窗创建独立的非持久网页存储，登录文档与探针共用。会话返回 200 且用户和 CSRF 字段有效后关闭窗口，dismiss 完成后结算 | [窗口](../../../frontend/ios/InkMemory/MobileHostViewController.swift)、[探针与关闭次序](../../../frontend/ios/InkMemory/InkReactNative.swift) |
 | NativeAccountLogin | Google使用系统授权，绑定当前操作并保留原文档；App协议严格匹配后交还本机BFF | [回调校验](../../../frontend/ios/InkMemory/InkAccountLogin.swift#L14)、[授权](../../../frontend/ios/InkMemory/InkAccountLogin.swift#L164) |
 | createBffHandlers / BffLoginBoundary | options投影产品表单；start取得原Client与scope，callback验证事务并交换，session解析handle和profile，logout原撤销 | [处理器](../../../frontend/app/api/_auth/handlers.ts#L31)、[边界](../../../frontend/app/api/_auth/login-boundary.ts#L110) |
 | AdminBffClient / api-proxy | 原服务令牌、DTO、request_id及权限所有权；Cookie请求解析原handle后投影Bearer到App内Python | [客户端](../../../frontend/app/api/_auth/admin-client.ts#L137)、[代理](../../../frontend/app/api/_auth/api-proxy.ts#L14) |
@@ -448,7 +449,9 @@ build17普通密码回调继续http://localhost:5173/auth/callback。Google系�
 
 ### 原密码网页登录正常时序
 
-图示为当前原密码路径的处理合同，实际通过状态按平台和build登记。
+iOS 的 `prepareWindow` 在展示前暂停会话检查，等原生存储的本机 Dream Cookie 写入窗口后再展示并恢复探测。双向复制和替换仅处理主机等于本机 Dream 主机、路径为 `/` 的 `ink-dream-browser` 与 `ink-dream-login`，HTTPS 使用对应的 `__Host-` 前缀。其他 Cookie 保持原存储归属。App 回调、授权续接和重开流程见[密码登录窗口与账户核对](mobile-ios-interaction.md#密码登录窗口与账户核对)。
+
+下图保留 HTTP 回调的原密码路径，实际通过状态按平台和构建版本登记。
 
 ```mermaid
 sequenceDiagram

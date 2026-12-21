@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: 明确 iOS 密码登录的独立窗口存储、授权续接、回调与关闭重试。 -->
 <!-- [Sync] 2026-11-24: 增加登录表单按钮按下、提交中与返回表单的交互。 -->
 <!-- [Sync] 2026-11-03: APP-07补原工具资源、Notion线程home与Transport PATH默认交付、方案取舍及正常/异常/状态图，真实资格单列。 -->
 <!-- [Sync] 2026-11-03: APP-04现行生命周期与恢复方案独立维护，旧章节与图示保留，暂停状态保持。 -->
@@ -46,6 +47,121 @@
 当前名称规则见[应用名称需求](../../prd/mobile-app/app-brand.md)。默认展示Kastention，中文本地化应用称谓使用卡片结构。
 
 现行登录认证、目标编译与配置职责见[运行库认证合同](mobile-runtime-architecture.md#端侧登录认证与目标编译合同2026-10-31)，操作指南见[认证排障](../../deploy/mobile-auth-troubleshooting.md)。iOS已有登录文档、系统授权和Cookie适配源码；构建26的真机账号错误日志复验通过，当前构建27已安装启动。公网Google完整授权与新账户创建资格按[本轮执行记录](../../exec/ios-account-entry-fix-20261102.md)登记。下方旧日期阶段保留其原始状态。
+
+## 密码登录窗口与账户核对
+
+**背景与问题。** iPhone 提交密码后显示“登录未完成”。Admin 的密码回读返回 204，随后授权续接返回 409。隔离测试中，旧 Admin 会话 Cookie 与新 Cookie 同名、适用路径不同，续接请求同时携带两份值时可复现该结果。真机请求中的 Cookie 情况待核实。
+
+**目标与边界。** 从[原登录弹窗](../../prd/mobile-app/mobile-app.md#正常网页登录弹窗)进入本次验证的账户。清空默认网页存储会影响其他页面，沿用该存储可能带入旧会话。每次打开 iOS 原生登录弹窗时单独创建临时存储，保留业务页面、Google 系统授权、桌面 Web 和 Android 的原有行为。
+
+**概念与规则。** [MobileHostViewController.accountLogin](../../../frontend/ios/InkMemory/MobileHostViewController.swift) 为本次窗口创建 `WKWebsiteDataStore.nonPersistent()`。登录网页与 [NativeLoginSessionProbe](../../../frontend/ios/InkMemory/InkReactNative.swift) 共用其中的 Cookie 存储。首次加载前暂停探测，从原生存储复制本机 Dream 的会话和交易 Cookie。双向复制均按 [BffLoginBoundary](../../../frontend/app/api/_auth/login-boundary.ts) 的主机、根路径和名称筛选。Admin 的会话和授权续接凭据仅供本窗口使用。关闭时停止观察，后续窗口独立创建存储。
+
+以下流程适用于已登记 App 回调的密码登录。原 HTTP 回调按既有网页导航处理。各流程按实际安装版本分别验收。
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant G as SessionGate.native
+  participant H as InkRuntime
+  participant W as MobileHostViewController 与 AuthEntry
+  participant P as NativeLoginSessionProbe
+  participant B as createBffHandlers
+  participant A as Admin
+  participant N as NativeAccountLogin
+  U->>G: 登录
+  G->>H: presentLogin
+  H->>W: accountLogin 创建独立存储
+  H->>P: prepareWindow 暂停探测并复制本机 Dream Cookie
+  P-->>H: 复制完成
+  H->>W: 展示登录窗口
+  H->>P: 展示完成且未在处理授权时 resume
+  U->>W: 输入邮箱和密码后提交
+  W->>A: POST /auth/dream/password
+  A-->>W: 本次账户的会话和过渡页
+  W->>A: GET /auth/dream/password 回读会话
+  A-->>W: 204 匹配
+  W->>B: GET /auth/start
+  B-->>W: 交易 Cookie 和授权地址
+  W->>A: GET /api/auth/oauth2/authorize
+  A-->>W: 返回已签名的本次授权请求
+  W->>A: POST /api/auth/oauth2/continue
+  A->>A: 核对会话、客户端、签名和有效期
+  opt 需要用户同意
+    A-->>W: 显示原授权页面
+    U->>W: 同意
+    W->>A: POST /api/auth/oauth2/consent
+  end
+  A-->>W: 已登记的 App 回调
+  W->>N: 转交当前窗口的回调
+  N->>P: 暂停探测并复制本机 Dream 交易到原生存储
+  N->>B: GET /auth/callback
+  B->>A: 核对交易后按 PKCE 交换授权码
+  A-->>B: 本次账户的会话句柄
+  B-->>N: 303 写入会话并清除交易
+  N->>P: 同步本机 Dream Cookie 到当前窗口并恢复探测
+  P->>B: GET /auth/session
+  B-->>P: 200 且用户和 CSRF 字段有效
+  P->>H: finishLogin
+  H-->>G: 弹窗关闭完成
+  G->>B: 重读 /auth/session
+  B-->>G: 完整会话
+  G-->>U: 本次账户的主页
+```
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant W as 登录窗口
+  participant A as Admin
+  participant H as InkRuntime
+  participant G as SessionGate.native
+  participant B as createBffHandlers
+  alt 密码回读失败或授权续接被拒
+    W->>A: 回读本次会话或请求续接
+    A-->>W: 回读或续接返回 409
+    W-->>U: 登录未完成，请关闭窗口并重新登录
+    U->>H: 关闭窗口
+    H->>H: 停止本次观察和授权，关闭弹窗
+    H-->>G: LOGIN_CANCELLED
+    U->>G: 再次登录
+    G->>H: presentLogin
+    H-->>U: 新窗口显示表单，等待用户提交
+  else 取消 Google 系统授权
+    U->>W: 从系统授权返回
+    W-->>U: 保留同一窗口和原输入
+  else 弹窗成功关闭后读取会话失败
+    B-->>G: 会话读取异常
+    G-->>U: 显示重试与重新登录
+    U->>G: 重试
+    G->>B: GET /auth/session
+    B-->>G: 当前会话或 401
+    G-->>U: 会话有效时进入主页，过期时显示登录入口
+  end
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> 登录入口
+  登录入口 --> 准备窗口: 点击登录
+  准备窗口 --> 表单: 本机 Cookie 复制完成并展示
+  准备窗口 --> 登录入口: 展示条件失效
+  表单 --> 表单: 密码错误或取消系统授权
+  表单 --> 账户核对: 密码通过
+  账户核对 --> 登录未完成: 回读或续接失败
+  账户核对 --> 会话检查: 授权和回调成功
+  表单 --> 登录入口: 关闭
+  账户核对 --> 登录入口: 关闭
+  登录未完成 --> 登录入口: 关闭
+  会话检查 --> 登录入口: 关闭
+  会话检查 --> 会话复核: 探测通过且窗口关闭完成
+  会话复核 --> 主页: 会话有效
+  会话复核 --> 登录入口: 会话过期
+  会话复核 --> 读取失败: 读取异常
+  读取失败 --> 会话复核: 重试
+  读取失败 --> 准备窗口: 重新登录
+```
+
+验收分两组。隔离测试核对默认存储中的旧 Admin Cookie 保持原样，新窗口不带入该值，关闭后旧回调失效，校验不通过时拒绝续接。真机验收核对密码提交、窗口关闭、主页账户和重启应用后的会话，另验取消 Google 后表单保留。各项结果独立记录。
 
 ## 登录表单按钮反馈
 

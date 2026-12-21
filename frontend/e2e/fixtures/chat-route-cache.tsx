@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Declare the unused Deck slot explicitly in the Chat and Timeline navigation fixture.
 // [Sync] 2026-12-19: Mount the production Dream Thread in a narrow workspace column for task navigation.
 // [Input] Production Web Router, ChatView and synthetic test session responses.
 // [Output] Visible Chat/Timeline navigation and mount evidence for the isolated browser harness.
@@ -15,7 +16,7 @@ import '../../app/_dream/App.css';
 declare global {interface Window {__routeCache:{mounts:number}}}
 await i18n.changeLanguage(new URLSearchParams(location.search).get('lang')==='zh'?'zh':'en');window.__routeCache={mounts:0};
 function Chat({visible}:{visible:boolean}){React.useEffect(()=>{window.__routeCache.mounts++;},[]);return <ChatView isVisible={visible}/>;}
-function Harness(){const [visible,setVisible]=useState(true);return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><div>{['chat','timeline'].map(route=><button key={route} onClick={()=>{history.pushState({},'','/story-workspace/'+route);dispatchEvent(new PopStateEvent('popstate'));}}>Navigate {route}</button>)}</div><StoryWorkspaceRouter onRouteChange={route=>setVisible(route==='chat')} workspaceContent={{chat:<Chat visible={visible}/>,timeline:<div>Timeline fixture</div>}}/></div>;}
+function Harness(){const [visible,setVisible]=useState(true);return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><div>{['chat','timeline'].map(route=><button key={route} onClick={()=>{history.pushState({},'','/story-workspace/'+route);dispatchEvent(new PopStateEvent('popstate'));}}>Navigate {route}</button>)}</div><StoryWorkspaceRouter decksContent={null} onRouteChange={route=>setVisible(route==='chat')} workspaceContent={{chat:<Chat visible={visible}/>,timeline:<div>Timeline fixture</div>}}/></div>;}
 function AuthenticatedHarness(){
  const auth=useAuth();
  if(auth.isLoading)return <p>Loading fixture session</p>;

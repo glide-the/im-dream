@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Check early prompt focus, field isolation, conflict recovery and focus return in the task editor.
 // [Sync] 2026-12-20: Distinguish finished catalog reads from cancellation of a pending editor request and its late response.
 // [Sync] 2026-12-19: Identify the model combobox by its accessible name independently of its selected option.
 // [Sync] 2026-12-18: retain unknown run identities across dates, and isolate delayed mutations and conflict reads.
@@ -14,6 +15,37 @@ import { installWebCalendarFixtures as installFixtures, calendarTaskFixture, ope
 import type { TaskRule } from './fixtures/calendarHarness';
 test.use({ channel: 'chrome' });
 test.describe.configure({ mode: 'serial' });
+
+test('the first modal frame preserves focus and typing in an already selected prompt', async ({page}, info) => {
+  const fixture = await installFixtures(page);
+  const {dialog} = await openCalendar(page);
+  const edit = dialog.locator('.calendar-popup__task').first().getByRole('button', {name:/编辑/});
+  const editor = page.getByRole('dialog', {name:/编辑“/});
+  const prompt = editor.getByLabel('执行提示词');
+  // Focus the mounted prompt before the first paint, without replacing the page clock or any focus handler.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const field = document.querySelector<HTMLTextAreaElement>('.calendar-popup__edit-panel textarea');
+      if (!field) return;
+      observer.disconnect();
+      field.focus();
+      field.select();
+    });
+    observer.observe(document.body, {childList:true, subtree:true});
+  });
+  await edit.click();
+  await expect(prompt).toBeVisible();
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.keyboard.insertText('只改变提示词');
+  await page.screenshot({path:info.outputPath('task-prompt-focus.png')});
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue('只改变提示词');
+  await expect(editor.getByLabel('标题')).toHaveValue('晨间复盘');
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+  await expect(edit).toBeFocused();
+  expect(fixture.getDefinitionRequests()).toEqual([]);
+});
 
 test('desktop journey follows the reviewed task-before-diary lifecycle', async ({ page }, testInfo) => {
   const fixture = await installFixtures(page, { firstRunOutcome: 'server_error' });
@@ -98,9 +130,12 @@ test('desktop journey follows the reviewed task-before-diary lifecycle', async (
   const editor = page.getByRole('dialog', { name: /编辑“/ });
   await editor.getByLabel('标题').fill('新的每日复盘');
   await editor.getByLabel('执行提示词').fill('整理新的笔记');
+  await expect(editor.getByLabel('标题')).toHaveValue('新的每日复盘');
+  await expect(editor.getByLabel('执行提示词')).toHaveValue('整理新的笔记');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor.getByRole('alert').filter({ hasText: '最新已生效配置' })).toContainText('服务端更新后的复盘');
   await expect(editor.getByLabel('标题')).toHaveValue('新的每日复盘');
+  await expect(editor.getByLabel('执行提示词')).toHaveValue('整理新的笔记');
   await editor.getByRole('button', { name: '保存' }).click();
   await expect(editor).toBeHidden();
   await expect(editButton).toBeFocused();

@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: require the original form in the isolated RN login window.
 // [Sync] 2026-10-30: explicit current candidate ID and complete prompt/status baselines qualify bounded existing-thread acceptance without extra model calls.
 // [Sync] 2026-10-30: read an explicitly identified manually submitted Chat and normal usage through authenticated public GETs; output metadata only.
 // [Sync] 2026-10-28: add read-only native URLSession acceptance for an existing normal-login session and selected callable model; no browser mutation, credential output or model calls.
@@ -853,7 +854,9 @@ final class PhysicalBusinessJourneyTests: XCTestCase {
             "return window.__INK_FRONTEND_VERSION__ === 'next-phase1' && Boolean(document.querySelector('input[name=email]') && document.querySelector('input[name=password]'));"
         }
         XCTAssertTrue(["127.0.0.1", "localhost", "::1", "[::1]"].contains(webView.url?.host ?? ""))
-        XCTAssertTrue(webView.configuration.websiteDataStore.isPersistent)
+        let nativeLogin = try await evaluate(webView, "return window.__INK_NATIVE_HOST__?.framework === 'react-native';", arguments: [:])
+        XCTAssertEqual(nativeLogin as? Bool, true)
+        XCTAssertFalse(webView.configuration.websiteDataStore.isPersistent)
         let observation = try await evaluate(webView, """
             const health = await fetch('/api/health', {cache: 'no-store'});
             const auth = await fetch('/auth/options', {cache: 'no-store'});

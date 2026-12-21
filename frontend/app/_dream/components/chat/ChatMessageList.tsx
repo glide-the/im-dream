@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Offer a history read for a saved first task question without an observed reply.
 // [Sync] 2026-12-18: Use per-card clipboard results and fixed dark-surface foregrounds for tool output.
 // [Sync] 2026-11-18: present existing Notion Read results outside loaded process disclosures with on-demand reading.
 // [Sync] 2026-11-04: show user-facing continuation failures through the existing error card.
@@ -80,8 +81,9 @@ import AssistMessagePart from './AssistMessagePart';
 import UserMessagePart from './UserMessagePart';
 import ContextCompactionMarker from './ContextCompactionMarker';
 import { isCompactionCompletionText, readContextCompactions } from '../../lib/context-compaction';
+import './TaskSessionSidebar.css';
 import { CreatedTaskSessionList, TaskSessionSourceMarker } from './TaskSessionNavigation';
-import type { TaskSessionLink, TaskSessionLinksSnapshot } from './taskSessionLinks';
+import { firstTaskReplyNotice, type TaskSessionLink, type TaskSessionLinksSnapshot } from './taskSessionLinks';
 import ToolMessagePart from './ToolMessagePart';
 import NotionWorkspacePreview from './NotionWorkspacePreview';
 import {resolveNotionWorkspacePreview} from './notionPreviewProjection';
@@ -279,6 +281,9 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
     ? messages.findIndex((message) => message.role === 'user'
       && message.parts?.some((part) => part.type === 'text' && Boolean(part.text)))
     : -1;
+  const replyNotice = !isLoading && !shouldShowLoadingIndicator && !isReloadingAfterError && !error
+    && !historyError && !historyLoading && !historyHasMore && sourceMessageIndex === 0
+    ? firstTaskReplyNotice(threadId, sourceThread, messages, historicalMessageIds) : null;
   const createdTaskMessageIndex = createdTaskLinks?.length
     ? messages.reduce((last, message, index) => message.role === 'assistant'
       && message.parts?.some((part) => part.type === 'text' && Boolean(part.text)) ? index : last, -1)
@@ -776,6 +781,15 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
         );
       })}
 
+      {replyNotice && onReloadAfterError && (
+        <div role="status" style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, color: 'var(--color-text-body)'}}>
+          <span>{t(replyNotice)}</span>
+          <button type="button" className="task-session-sidebar__retry"
+            onClick={() => void onReloadAfterError()} style={{textDecoration: 'underline'}}>
+            {t('chat.taskSessionNavigation.retry')}
+          </button>
+        </div>
+      )}
       {createdTaskMessageIndex < 0 && createdTaskLinks?.length ? (
         <CreatedTaskSessionList links={createdTaskLinks} onNavigateThread={onNavigateThread} />
       ) : null}

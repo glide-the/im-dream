@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Keep a full touch target on the Writing panel close control. */
 /* [Sync] 2026-12-19: Wrap scaled narrow labels within their individual columns without changing the desktop rail. */
 /* [Sync] 2026-12-18: Keep the bottom bar full width after collapse and clear it under a modal activity view. */
 /* [Sync] 2026-12-18: Align More title, five cards and account in one safe-area column. */
@@ -162,9 +163,9 @@
 
 .story-workspace-writing-split__chat-header button {
   display: inline-grid;
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   padding: 0;
   color: var(--color-text-secondary);

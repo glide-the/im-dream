@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Resolve ambiguous diary dates before editing and serialize the first save of each new day.
+// [Sync] 2026-12-20: Expose the first resolved diary for this account and engine, ordering later saves after new-day creation.
 // [Sync] 2026-12-18: Limit initialization, timezone writes and selection updates to the originating account and editor.
 // [Sync] 2026-12-18: Keep manual save feedback in App and apply receipts only to the original editor and session.
 // [Input] Auth state, browser timezone, editor engine, session API helpers, and voice preference setters.
@@ -13,7 +15,7 @@
 // [Sync] 2026-09-01: include the Session-owned Writing suggestion Thread in
 //                    persistence signatures and saved EditorState snapshots.
 // [Sync] 2026-11-01: an optional native Writing Session binding saves the current engine snapshot and rejects selection changes.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorEngine } from '../engine/EditorEngine';
 import { getBrowserCsrfToken } from '../lib/browserSession';
 import type { EditorState, TextCell } from '../engine/EditorEngine';
@@ -59,7 +61,7 @@ type SetStateConfig = React.Dispatch<React.SetStateAction<StateConfig>>;
 
 interface UseSessionLifecycleParams {
   hasPendingInput: (draft: EditorState) => boolean;
-  isAuthenticated: boolean;
+  account: {isAuthenticated: boolean; sessionScope: ReturnType<typeof getBrowserCsrfToken>};
   browserTimezone: string;
   setVoiceConfigs: SetVoiceConfigs;
   setStateConfig: SetStateConfig;
@@ -73,17 +75,21 @@ interface PersistedEditorSession {
 
 export function useSessionLifecycle({
   hasPendingInput,
-  isAuthenticated,
+  account,
   browserTimezone,
   setVoiceConfigs,
   setStateConfig
 }: UseSessionLifecycleParams) {
-  const sessionScope = isAuthenticated ? getBrowserCsrfToken() : null;
+  const {isAuthenticated, sessionScope} = account;
   const engineRef = useRef<EditorEngine | null>(null);
+  const [initialDiary, setInitialDiary] = useState<{account: typeof account; engine: EditorEngine} | null>(null);
+  const diaryReady = initialDiary?.account === account && initialDiary.engine === engineRef.current;
+  const initialCreation = useRef<{engine: EditorEngine; id: string; signature: string; saved: Promise<void>} | null>(null);
   const [state, setState] = useState<EditorState | null>(null);
   const [localTexts, setLocalTexts] = useState<Map<string, string>>(new Map());
   const [selectedState, setSelectedState] = useState<string | null>(null);
-  const [selectedStateLoading, setSelectedStateLoading] = useState(true);
+  const [preferencesLoading, setSelectedStateLoading] = useState(true);
+  const selectedStateLoading = !diaryReady || preferencesLoading;
   const [userTimezone, setUserTimezone] = useState(browserTimezone);
   const [currentSessionLabels, setCurrentSessionLabels] = useState<SessionLabels>([]);
 
@@ -139,6 +145,8 @@ export function useSessionLifecycle({
     const line = firstLine ?? getFirstLineFromState(editorState);
     const engine = engineRef.current;
     const scope = getBrowserCsrfToken();
+    const creation = initialCreation.current;
+    if (creation && creation.engine === engine && creation.id === idToSave) await creation.saved;
     const { saveSession } = await import('../api/voiceApi');
     if (scope !== getBrowserCsrfToken() || engine !== engineRef.current) throw Error('Writing session changed');
     // Cells can be mutated by the engine while the network request is in flight.
@@ -163,6 +171,23 @@ export function useSessionLifecycle({
       console.error('Failed to persist session immediately:', error);
     }
   }, [getFirstLineFromState, isAuthenticated, saveSessionToDatabase]);
+
+  const persistNewDay = useCallback(async (engine: EditorEngine, blank: EditorState) => {
+    const signature = getEditorStatePersistenceSignature(blank);
+    const saved = persistSessionImmediately(blank);
+    const creation = {engine, id: blank.id, signature, saved};
+    initialCreation.current = creation;
+    try {
+      await saved;
+    } finally {
+      if (initialCreation.current === creation) initialCreation.current = null;
+    }
+  }, [persistSessionImmediately]);
+
+  const isPendingBlank = useCallback((engine: EditorEngine, id: string, signature: string) => {
+    const creation = initialCreation.current;
+    return creation?.engine === engine && creation.id === id && creation.signature === signature;
+  }, []);
 
   const ensureSessionPersistedForAgent = useCallback(async (expectedSessionId?: string) => {
     if (!isAuthenticated) {
@@ -242,10 +267,10 @@ export function useSessionLifecycle({
     if (!isAuthenticated) {
       localStorage.setItem(STORAGE_KEYS.EDITOR_STATE, JSON.stringify(blankState));
     } else if (persistImmediately) {
-      await persistSessionImmediately(blankState);
+      await persistNewDay(engineRef.current, blankState);
     }
     return blankState.id;
-  }, [buildBlankState, isAuthenticated, persistSessionImmediately]);
+  }, [buildBlankState, isAuthenticated, persistNewDay]);
 
   const handleNewSession = useCallback(async (canSwitch: () => boolean) => {
     const engine = engineRef.current;
@@ -337,6 +362,8 @@ export function useSessionLifecycle({
     const sessionId = createSessionId();
     const engine = new EditorEngine(sessionId);
     engineRef.current = engine;
+    setInitialDiary(null);
+    initialCreation.current = null;
     clearAutoSaveTimer();
     lastPersistedSessionSignatureRef.current = null;
     ensuredSessionForDayRef.current = null;
@@ -366,13 +393,14 @@ export function useSessionLifecycle({
       unsubscribeBlankReset();
       if (engineRef.current === engine) engineRef.current = null;
     };
-  }, [isAuthenticated, sessionScope, clearAutoSaveTimer, persistSessionImmediately]);
+  }, [account, isAuthenticated, sessionScope, clearAutoSaveTimer, persistSessionImmediately]);
 
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     let active = true;
     const current = () => active && engineRef.current === engine && (!isAuthenticated || sessionScope === getBrowserCsrfToken());
+    const diary = {account, engine};
     const original = getEditorStatePersistenceSignature(engine.getState());
     const untouched = () => current() && !hasPendingInput(engine.getState())
       && original === getEditorStatePersistenceSignature(engine.getState());
@@ -439,8 +467,9 @@ export function useSessionLifecycle({
                   setCurrentSessionLabels([]);
                   ensuredSessionForDayRef.current = today;
                   startedFreshForToday = true;
-                  // The blank is already mounted. Reapplying it after POST would erase concurrent typing.
-                  await persistSessionImmediately(blankState);
+                  // Accept edits now. A later save of this draft must not race its initial empty write.
+                  setInitialDiary(diary);
+                  await persistNewDay(engine, blankState);
                   if (!current()) return;
                 }
               }
@@ -462,6 +491,13 @@ export function useSessionLifecycle({
               setCurrentSessionLabels([]);
             }
 
+            // An older diary can be the most recently updated entry. Today's mood determines
+            // whether that diary remains open, so don't publish a tentative editing target.
+            const createdAt = engine.getState().createdAt;
+            const zone = userTimezoneRef.current || browserTimezone;
+            if (createdAt && getLocalDayKey(createdAt, zone) === getTodayKeyInTimezone(zone)) {
+              setInitialDiary(diary);
+            }
             try {
               const prefs = await getPreferences();
               if (!current()) return;
@@ -534,15 +570,18 @@ export function useSessionLifecycle({
       } catch (error) {
         console.error('Failed to initialize session lifecycle:', error);
       } finally {
-        if (current()) setSelectedStateLoading(false);
+        if (current()) {
+          setInitialDiary(diary);
+          setSelectedStateLoading(false);
+        }
       }
     };
 
     void loadInitialState();
     return () => {active = false;};
-  }, [browserTimezone, hasPendingInput, isAuthenticated, sessionScope, markSessionPersisted, persistSessionImmediately, setStateConfig, setVoiceConfigs]);
+  }, [account, browserTimezone, hasPendingInput, isAuthenticated, sessionScope, markSessionPersisted, persistNewDay, setStateConfig, setVoiceConfigs]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAuthenticated) return;
     if (!engineRef.current) return;
     if (selectedStateLoading || selectedState !== null) return;
@@ -556,10 +595,12 @@ export function useSessionLifecycle({
 
     if (currentKey === todayKey) return;
     if (ensuredSessionForDayRef.current === todayKey) return;
+    if (hasPendingInput(currentState) || (lastPersistedSessionSignatureRef.current !== null
+      && getEditorStatePersistenceSignature(currentState) !== lastPersistedSessionSignatureRef.current)) return;
 
     ensuredSessionForDayRef.current = todayKey;
-    startDetachedBlankSession(true);
-  }, [isAuthenticated, selectedState, selectedStateLoading, startDetachedBlankSession, userTimezone]);
+    void startDetachedBlankSession(true);
+  }, [hasPendingInput, isAuthenticated, selectedState, selectedStateLoading, startDetachedBlankSession, userTimezone]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -657,6 +698,8 @@ export function useSessionLifecycle({
 
   return {
     engineRef,
+    diaryReady,
+    isPendingBlank,
     state,
     setState,
     localTexts,

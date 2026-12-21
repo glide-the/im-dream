@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Check unconfirmed and failed first replies in a linked side chat, including read-only recovery.
 // [Sync] 2026-12-19: Retain side drafts and attachments across history refresh, and distinguish replies after a delayed Dream task switch.
 // [Sync] 2026-12-19: Restore Web sessions through the OAuth fixture and exercise an independent task sidebar through its public URL.
 // [Sync] 2026-11-13: normal Chat first and later requests preserve and clear the submitted MCP selection.
@@ -334,7 +335,7 @@ for(const width of [1200,390])test('side task deep link keeps an independent con
  if(width===390){
   await expect(page.locator('.chat-view > main')).toBeHidden();
   await expect(page.getByRole('textbox',{name:'Chat input'})).toHaveCount(1);
-  expect(await side.evaluate(node=>node.offsetWidth===node.parentElement!.clientWidth)).toBe(true);
+  expect(await side.evaluate((node: HTMLElement)=>node.offsetWidth===node.parentElement!.clientWidth)).toBe(true);
  }else{
   await expect(main).toBeInViewport({ratio:1});
  }
@@ -400,7 +401,7 @@ test('Dream task opens from its saved reply in a narrow desktop column and retur
  await expect(host.getByRole('textbox',{name:'Chat input'})).toHaveCount(1);
  await expect(close).toBeInViewport({ratio:1});
  await expect(editor).toBeInViewport({ratio:1});
- expect(await side.evaluate(node=>node.offsetWidth===node.parentElement!.clientWidth&&node.offsetWidth===390)).toBe(true);
+ expect(await side.evaluate((node: HTMLElement)=>node.offsetWidth===node.parentElement!.clientWidth&&node.offsetWidth===390)).toBe(true);
  expect(reads).toEqual(expect.arrayContaining(['messages','status']));
  expect(sends).toEqual([]);
  await editor.fill(prompt);
@@ -430,6 +431,75 @@ test('Dream task opens from its saved reply in a narrow desktop column and retur
 function sideHistory(thread:{id:string},messages:{id:string}[]){
  return {thread,messages,has_more:false,next_cursor:null,latest_message_id:messages.at(-1)!.id,unchanged:false};
 }
+
+for(const launch of ['starting','failed'] as const)test('side task reload checks the first reply without resending when '+launch,async({page},info)=>{
+ // Freeze the sidebar's periodic refresh so only the visible Reload action can pick up the reply.
+ await page.clock.install({time:new Date('2026-12-20T00:00:00Z')});
+ await page.clock.pauseAt(new Date('2026-12-20T00:00:01Z'));
+ await page.emulateMedia({colorScheme:launch==='starting'?'light':'dark'});
+ await page.setViewportSize({width:launch==='starting'?390:1200,height:800});
+ const {task,thread,stored,source,link,prompt,errors,unexpected,sends}=await installSideTask(page);
+ const path='/api/claude-agent/threads/'+task;
+ const initial={id:'side-question',role:'user',parts:[{type:'text',text:thread.title}],created_at:thread.created_at};
+ const relation={...link,source_title:source.title,launch_status:launch,launch_error_code:launch==='failed'?'TASK_SESSION_LAUNCH_FAILED':null};
+ // After an explicit failure another client can continue the same conversation.
+ const continued={...initial,id:'side-continuation',parts:[{type:'text',text:'Please continue the review.'}]};
+ const recovered=launch==='failed'?[initial,continued,stored]:[initial,stored];
+ let published=false;
+ const historyReads:(string|null)[]=[];
+ await page.route(url=>url.origin===base&&url.pathname.startsWith(path+'/'),route=>{
+  const request=route.request(),resource=new URL(request.url()).pathname;
+  if(request.method()!=='GET')return route.fallback();
+  if(resource===path+'/task-links')return route.fulfill({json:{source:relation,created:[]}});
+  if(resource===path+'/messages'){
+   historyReads.push(new URL(request.url()).searchParams.get('known_latest_message_id'));
+   return route.fulfill({json:sideHistory(thread,published?recovered:[initial])});
+  }
+  if(resource===path+'/status')return route.fulfill({json:{running:false,lifecycle:'idle',turn_count:published?1:0,pending_tool_call_ids:[],tool_confirmation_observation:'known'}});
+  return route.fallback();
+ });
+ await page.goto(base+'/story-workspace/chat?task_thread='+task+'&lang=en');
+ const side=page.getByRole('complementary',{name:'Open in side chat',exact:true});
+ const status=side.getByRole('status').filter({hasText:/First reply status is unconfirmed|The first reply could not start/});
+ await expect(status).toContainText(launch==='failed'?'The first reply could not start':'First reply status is unconfirmed');
+ const editor=side.getByRole('textbox',{name:'Chat input',exact:true});
+ await editor.fill(prompt);
+ const reload=status.getByRole('button',{name:'Reload',exact:true});
+ await expect(reload).toBeInViewport({ratio:1});
+ const geometry=await reload.evaluate(button=>{
+  const style=getComputedStyle(button),rect=button.getBoundingClientRect();
+  return {width:rect.width,height:rect.height,background:style.backgroundColor,
+   border:style.borderTopWidth,decoration:style.textDecorationLine,
+   font:style.fontSize,parentFont:getComputedStyle(button.parentElement!).fontSize};
+ });
+ expect(geometry.width).toBeGreaterThanOrEqual(44);
+ expect(geometry.height).toBeGreaterThanOrEqual(44);
+ expect(geometry).toMatchObject({background:'rgba(0, 0, 0, 0)',border:'0px',decoration:'underline',font:geometry.parentFont});
+ await page.screenshot({path:info.outputPath('side-task-first-reply-'+launch+'.png')});
+ await editor.press('Shift+Tab');
+ await expect(reload).toBeFocused();
+ await expect(reload).toHaveCSS('outline-width','2px');
+ await expect(reload).toHaveCSS('outline-style','solid');
+ await page.screenshot({path:info.outputPath('side-task-focused-'+launch+'.png')});
+ const before=historyReads.length;
+ published=true;
+ const checked=page.waitForResponse(response=>new URL(response.url()).pathname===path+'/status' && response.ok());
+ await reload.click();
+ await checked;
+ // A single hydration checks the latest message again after the runtime status read.
+ await expect.poll(()=>historyReads.slice(before)).toEqual([null,stored.id]);
+ // Flush the normal Chat subscription (100 ms), still before the 2 s idle read.
+ await page.clock.runFor(250);
+ await expect(side.getByText('Original side history',{exact:true})).toBeVisible();
+ expect(historyReads.slice(before)).toEqual([null,stored.id]);
+ await expect(status).toHaveCount(0);
+ await expect(editor).toHaveText(prompt);
+ await side.getByRole('button',{name:'Close side chat',exact:true}).click();
+ await expect(side).toHaveCount(0);
+ expect(sends).toEqual([]);
+ expect(errors).toEqual([]);
+ expect(unexpected).toEqual([]);
+});
 
 test('side task history refresh preserves the focused draft and sends it once to the same task',async({page})=>{
  await page.setViewportSize({width:390,height:800});

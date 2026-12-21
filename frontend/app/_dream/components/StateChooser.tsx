@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Share the existing reading label with the desktop diary's reserved metadata row.
 // [Sync] 2026-11-03: project the existing note date without changing mood selection or saving.
 // [Input] State config, selected emotional state, session timestamp, and user_session labels.
 // [Output] Render the emotional state chooser and compact writing-session metadata line.
@@ -159,8 +160,9 @@ export default function StateChooser({
     }
   };
 
+  const readingLabel = i18n.language.startsWith('zh') ? '正在读取…' : 'Loading…';
   if (selectedStateLoading && !mobile) {
-    return <div style={{ height: '32px' }} />;
+    return <div role="status" style={{minHeight:'32px',color:'var(--color-text-secondary)'}}>{readingLabel}</div>;
   }
 
   const overlay = (
@@ -225,7 +227,7 @@ export default function StateChooser({
         </div>
   );
   const actionLabel = selectedStateLoading
-    ? (i18n.language.startsWith('zh') ? '正在读取…' : 'Loading…')
+    ? readingLabel
     : name || (i18n.language.startsWith('zh') ? '选择心情' : 'Choose emotion');
 
   return (

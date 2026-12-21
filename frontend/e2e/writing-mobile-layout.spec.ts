@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep yesterday’s diary intact during first-load date selection and failed midnight saves.
+// [Sync] 2026-12-20: Order new-day blank and manual saves, protect the first diary read and allow edits while preferences load.
 // [Sync] 2026-12-19: Reopen the same diary and mood from acknowledged writes after failed autosave, explicit retry and a further edit.
 // [Sync] 2026-12-18: Keep a late day-change mood selection from writing into a separately opened note.
 // [Sync] 2026-12-18: Cover manual saves, late receipts and new-note recovery through the visible Writing controls.
@@ -18,12 +20,14 @@ interface WritingHost {
  documentId: string;
  send: (overrides?: Partial<WritingDocumentState>) => void;
 }
-type TestWindow = Window & {__writingDocument: WritingHost; __INK_NATIVE_HOST__: {framework: string}};
+type TestWindow = typeof window & {__writingDocument: WritingHost; __INK_NATIVE_HOST__: {framework: string}};
 const base=process.env.E2E_WEB_BASE;
 if(!base)throw Error('E2E_WEB_BASE_REQUIRED');
 const evidence=process.env.INK_WRITING_EVIDENCE_DIR??'/tmp/ink-writing-mobile-implementation-20261101/validation';
 const states={happy:{name:'Happy',prompt:'happy'},ok:{name:'OK',prompt:'ok'},unhappy:{name:'Unhappy',prompt:'unhappy'}};
-async function open(page:Page,{width=390,height=844,selected='happy',document=false,long=false,fail=false,widgetOnly=false}:{width?:number;height?:number;selected?:string|null;document?:boolean;long?:boolean;fail?:boolean;widgetOnly?:boolean}={}){
+const originalProse='普通日历笔记仍然可见';
+type WritingOptions={width?:number;height?:number;selected?:string|null;document?:boolean;long?:boolean;fail?:boolean;widgetOnly?:boolean};
+async function setupWriting(page:Page,{width=390,height=844,selected='happy',document=false,long=false,fail=false,widgetOnly=false}:WritingOptions){
  const f=await installReflectionFixtures(page),writes:unknown[]=[],saves:{session_id:string;name?:string;editor_state?:{cells:{content?:string}[]}}[]=[],errors=f.errors;let failNext=fail;
  if(fail)f.allowHttpError(503,'/api/preferences');
  await page.addInitScript(()=>{
@@ -72,10 +76,18 @@ async function open(page:Page,{width=390,height=844,selected='happy',document=fa
    if(event.type==='ready'){f.documentId=event.documentId;f.send();}
   }};
  });
- await page.goto(base+(document?'/native/writing':'/story-workspace/writing'),{waitUntil:'domcontentloaded'});
- await expect(page.locator('textarea.writing-prose').first()).toBeVisible();
- await expect.poll(()=>page.locator('.state-chooser').count()).toBe(1);
  return {f,writes,saves,errors};
+}
+async function open(page:Page,options:WritingOptions={}){
+ const fixture=await setupWriting(page,options);
+ await page.goto(base+(options.document?'/native/writing':'/story-workspace/writing'),{waitUntil:'domcontentloaded'});
+ const editor=page.locator('textarea.writing-prose').first();
+ await expect(editor).toBeVisible();
+ await expect(editor).toHaveValue(options.widgetOnly?'':originalProse);
+ if(options.widgetOnly)await expect(page.getByText('Writing guide',{exact:true})).toBeVisible();
+ await expect(page.locator('.writing-editor-viewport')).not.toHaveAttribute('aria-busy','true');
+ await expect.poll(()=>page.locator('.state-chooser').count()).toBe(1);
+ return fixture;
 }
 async function assertGeometry(page:Page){
  return page.locator('textarea.writing-prose').first().evaluate(el=>{const s=getComputedStyle(el);return {font:parseFloat(s.fontSize),line:parseFloat(s.lineHeight),padding:s.padding,display:s.display,background:s.backgroundImage,height:el.clientHeight,scroll:el.scrollHeight};});
@@ -155,15 +167,275 @@ test('desktop retains original line height, compact chooser and floating Writing
  expect(await page.locator('.notebook-lines').evaluate(el=>getComputedStyle(el).backgroundImage)).toBe('none');await expect(page.locator('.writing-mobile-tools')).toHaveCount(0);expect(f.errors).toEqual([]);await page.screenshot({path:evidence+'/writing-desktop.png'});
 });
 
+for (const width of [390,1280]) test('Writing protects the first diary read and reopens the edited original at '+width, async ({page},info) => {
+  const {saves,writes,errors}=await setupWriting(page,{width});
+  const id='note_existing_qa';
+  const viewport=page.locator('.writing-editor-viewport');
+  const editor=viewport.locator('textarea.writing-prose').first();
+  const create=page.getByTitle('New Session',{exact:true});
+  const save=page.getByRole('button',{name:'Save today',exact:true});
+  let release!:()=>void,reading=false;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/sessions/'+id, async route=>{
+    if(route.request().method()!=='GET')return route.fallback();
+    reading=true;
+    await pending;
+    return route.fallback();
+  });
+  try {
+    await page.goto(base+'/story-workspace/writing',{waitUntil:'domcontentloaded'});
+    await expect.poll(()=>reading).toBe(true);
+    await expect(viewport).toBeVisible();
+    await page.screenshot({path:info.outputPath('first-diary-read.png')});
+    await expect(editor).toBeHidden();
+    await expect(viewport).toHaveAttribute('aria-busy','true');
+    await expect(create).toBeHidden();
+    await expect(save).toBeHidden();
+    if(width===390)await expect(page.locator('.writing-page-header').getByRole('button',{name:'正在读取…'})).toBeDisabled();
+    if(width===1280){
+      const readingStatus=viewport.getByRole('status');
+      await expect(readingStatus).toBeVisible();
+      await expect(readingStatus).toHaveText(/\S/);
+    }
+    await viewport.click();
+    await page.keyboard.type('Too early');
+    await expect(viewport.getByRole('textbox')).toHaveCount(0);
+    expect(saves).toEqual([]);
+  } finally {release();}
+  await expect(editor).toHaveValue(originalProse);
+  await expect(editor).toBeEditable();
+  await expect(viewport).not.toHaveAttribute('aria-busy','true');
+  await expect(create).toBeVisible();
+  if(width===1280)await expect(save).toBeEnabled();
+  expect(saves).toEqual([]);
+
+  const ending=' 今天继续记录。';
+  const persisted=page.waitForResponse(r=>r.request().method()==='POST' && r.ok() && new URL(r.url()).pathname==='/api/sessions');
+  await editor.press('End');
+  await page.keyboard.insertText(ending);
+  await expect(editor).toHaveValue(originalProse+ending);
+  await (await persisted).finished();
+  expect(saves).toMatchObject([{session_id:id,editor_state:{id,cells:[{type:'text',content:originalProse+ending}]}}]);
+  const saved=saves[0];
+  await page.route('**/api/sessions/'+id, route=>route.request().method()!=='GET'?route.fallback():route.fulfill({json:{
+    id:saved.session_id,name:saved.name,editor_state:saved.editor_state,
+    created_at:'2026-09-28T07:30:00Z',updated_at:'2026-09-28T12:00:00Z',
+  }}));
+  await page.reload({waitUntil:'domcontentloaded'});
+  await expect(editor).toHaveValue(originalProse+ending);
+  await expect(editor).toBeEditable();
+  expect(saves).toHaveLength(1);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Writing accepts edits to the loaded diary while its preferences are still pending',async({page})=>{
+  const {saves,writes,errors}=await setupWriting(page,{width:390});
+  const id='note_existing_qa',ending=' 先把这一句写下。';
+  const editor=page.locator('textarea.writing-prose').first();
+  const header=page.locator('.writing-page-header');
+  let release!:()=>void,noteRequested=false,waiting=false;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  // Startup and timezone sync also read preferences. Hold only reads after the diary detail request.
+  await page.route('**/api/sessions/'+id,route=>{
+    if(route.request().method()==='GET')noteRequested=true;
+    return route.fallback();
+  });
+  await page.route('**/api/preferences',async route=>{
+    if(noteRequested && route.request().method()==='GET'){
+      waiting=true;
+      await pending;
+    }
+    return route.fallback();
+  });
+  try {
+    await page.goto(base+'/story-workspace/writing',{waitUntil:'domcontentloaded'});
+    await expect.poll(()=>waiting).toBe(true);
+    await expect(header.getByRole('button',{name:'正在读取…'})).toBeDisabled();
+    await expect(editor).toHaveValue(originalProse);
+    await expect(editor).toBeEditable();
+    await editor.press('End');
+    await page.keyboard.insertText(ending);
+    await expect(editor).toHaveValue(originalProse+ending);
+  } finally {release();}
+  await expect(header.getByRole('button',{name:'Happy',exact:true})).toBeEnabled();
+  await expect.poll(()=>saves,{timeout:10000}).toMatchObject([
+    {session_id:id,editor_state:{id,cells:[{type:'text',content:originalProse+ending}]}},
+  ]);
+  await expect(editor).toHaveValue(originalProse+ending);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Writing keeps a new day’s first edit when Save today precedes the initial blank receipt',async({page})=>{
+  const {saves,writes,errors}=await setupWriting(page,{width:1280});
+  await page.clock.setFixedTime(new Date('2026-09-29T12:00:00Z'));
+  const editor=page.locator('textarea.writing-prose').first();
+  const manual=page.getByRole('button',{name:'Save today',exact:true});
+  const success=page.getByRole('status').filter({hasText:'已保存'});
+  const text='新一天的第一行，不能被空白稿覆盖。';
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const attempts:typeof saves=[];
+  // The shared fixture acknowledges a write only after it falls through this gate.
+  await page.route('**/api/sessions',async route=>{
+    if(route.request().method()==='POST'){
+      attempts.push(route.request().postDataJSON());
+      if(attempts.length===1)await pending;
+    }
+    return route.fallback();
+  });
+  const snapshot=(id:string,content:string)=>({session_id:id,editor_state:{id,cells:[{type:'text',content}]}});
+  try {
+    await page.goto(base+'/story-workspace/writing',{waitUntil:'domcontentloaded'});
+    await expect.poll(()=>attempts.length).toBe(1);
+    const id=attempts[0].session_id;
+    expect(id).toBeTruthy();
+    expect(id).not.toBe('note_existing_qa');
+    expect(attempts[0]).toMatchObject(snapshot(id,''));
+    await expect(editor).toBeEditable();
+    await expect(editor).toHaveValue('');
+    await editor.fill(text);
+    await manual.click();
+    await expect(editor).toHaveValue(text);
+    await expect(success).toHaveCount(0);
+    expect(attempts).toHaveLength(1);
+    expect(saves).toEqual([]);
+  } finally {release();}
+  await expect(success).toBeVisible();
+  const id=attempts[0].session_id;
+  expect(saves).toMatchObject([snapshot(id,''),snapshot(id,text)]);
+  await expect(editor).toHaveValue(text);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Writing waits for the mood before exposing a previous-day diary updated today',async({page},info)=>{
+  const {saves,writes,errors}=await setupWriting(page,{width:390,selected:null});
+  const prior={id:'note_existing_qa',date_key:'2026-09-27',first_line:originalProse,
+    created_at:'2026-09-27T07:30:00Z',updated_at:'2026-09-28T07:30:00Z'};
+  const viewport=page.locator('.writing-editor-viewport');
+  const editor=viewport.locator('textarea.writing-prose').first();
+  let release!:()=>void,requested=false,waiting=false;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/**',async route=>{
+    if(route.request().method()!=='GET')return route.fallback();
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/api/sessions')return route.fulfill({json:{sessions:[prior]}});
+    if(path==='/api/sessions/'+prior.id){
+      requested=true;
+      return route.fulfill({json:{...prior,name:originalProse,editor_state:{
+        id:prior.id,createdAt:prior.created_at,cells:[{id:'text-fixture',type:'text',content:originalProse}],
+        commentors:[],tasks:[],weightPath:[],overlappedPhrases:[],notFoundPhrases:[],
+      }}});
+    }
+    if(path==='/api/preferences' && requested){
+      waiting=true;
+      await pending;
+    }
+    return route.fallback();
+  });
+  try {
+    await page.goto(base+'/story-workspace/writing',{waitUntil:'domcontentloaded'});
+    await expect.poll(()=>waiting).toBe(true);
+    await expect(viewport).toBeVisible();
+    await page.screenshot({path:info.outputPath('previous-day-mood-pending.png')});
+    await expect(editor).toBeHidden();
+    await expect(viewport).toHaveAttribute('aria-busy','true');
+    expect(saves).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {release();}
+  await expect.poll(()=>saves.length).toBe(1);
+  const id=saves[0].session_id;
+  expect(id).toBeTruthy();
+  expect(id).not.toBe(prior.id);
+  expect(saves[0].editor_state).toMatchObject({id,createdAt:expect.stringMatching(/^2026-09-28T/),cells:[{type:'text',content:''}]});
+  await expect(editor).toHaveValue('');
+  await page.getByRole('dialog').getByRole('button',{name:'OK',exact:true}).click();
+  await expect(page.locator('.writing-page-header').getByRole('button',{name:'OK',exact:true})).toBeEnabled();
+  const text='今天的新稿只写今天的内容。';
+  await editor.fill(text);
+  await expect.poll(()=>saves.at(-1),{timeout:10000}).toMatchObject({
+    session_id:id,editor_state:{id,selectedState:'ok',cells:[{type:'text',content:text}]},
+  });
+  await expect(editor).toHaveValue(text);
+  expect([...new Set(saves.map(save=>save.session_id))]).toEqual([id]);
+  expect(writes).toEqual([{selected_state:'ok'}]);
+  expect(errors).toEqual([]);
+});
+
+test('Writing retries the unsaved diary before switching days from the mood chooser',async({page},info)=>{
+  const {f,saves,writes,errors}=await open(page);
+  const id='note_existing_qa',edited=originalProse+' 睡前的最后一句。';
+  const editor=page.locator('textarea.writing-prose').first();
+  const header=page.locator('.writing-page-header');
+  const happy=header.getByRole('button',{name:'Happy',exact:true});
+  const choose=async()=>{
+    await happy.click();
+    await page.getByRole('dialog').getByRole('button',{name:'OK',exact:true}).click();
+  };
+  f.allowHttpError(503,'/api/sessions');
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const attempts:typeof saves=[];
+  const original={session_id:id,editor_state:{id,cells:[{type:'text',content:edited}]}};
+  await page.route('**/api/sessions',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    const body=route.request().postDataJSON();
+    attempts.push(body);
+    if(body.session_id===id){
+      if(attempts.length===1)return route.fulfill({status:503,json:{detail:'Diary unavailable'}});
+      await pending;
+    }
+    return route.fallback();
+  });
+  try {
+    await expect(happy).toBeEnabled();
+    await editor.fill(edited);
+    await page.clock.setFixedTime(new Date('2026-09-29T12:00:00Z'));
+    await choose();
+    await expect.poll(()=>attempts.length).toBeGreaterThan(0);
+    await page.screenshot({path:info.outputPath('midnight-first-save.png')});
+    expect(attempts).toMatchObject([original]);
+    await expect(page.getByRole('alert').filter({hasText:'保存失败'})).toBeVisible();
+    await expect(editor).toHaveValue(edited);
+    await expect(happy).toBeEnabled();
+    expect(saves).toEqual([]);
+    expect(writes).toEqual([]);
+    await choose();
+    await expect.poll(()=>attempts.length).toBe(2);
+    expect(attempts).toMatchObject([original,original]);
+    await expect(editor).toHaveValue(edited);
+    expect(saves).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {release();}
+  await expect(header.getByRole('button',{name:'OK',exact:true})).toBeEnabled();
+  await expect(editor).toHaveValue('');
+  expect(saves[0]).toMatchObject(original);
+  expect(saves[0].editor_state).not.toMatchObject({selectedState:'ok'});
+  const today=saves[1].session_id;
+  expect(today).toBeTruthy();
+  expect(today).not.toBe(id);
+  expect(saves[1].editor_state).toMatchObject({id:today,createdAt:expect.stringMatching(/^2026-09-29T/),cells:[{type:'text',content:''}]});
+  const text='今天的第一句。';
+  await editor.fill(text);
+  await expect.poll(()=>saves.at(-1),{timeout:10000}).toMatchObject({
+    session_id:today,editor_state:{id:today,selectedState:'ok',cells:[{type:'text',content:text}]},
+  });
+  expect(saves.slice(1).every(save=>save.session_id===today)).toBe(true);
+  expect(writes).toEqual([{selected_state:'ok'}]);
+  expect(errors).toEqual([]);
+});
+
 test('font swap recomputes original textarea height without changing text or selection',async({page})=>{
  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
  await page.route('**/Excalifont-Regular.woff2',async route=>{await gate;await route.continue();});
  const f=await open(page);const editor=page.locator('textarea.writing-prose').first();
  const text='A long handwritten sentence changes wrapping when its font is ready. '.repeat(45);
- await editor.fill(text);await editor.focus();await editor.evaluate(el=>el.setSelectionRange(12,25));
+ await editor.fill(text);await editor.focus();await editor.evaluate((el:HTMLTextAreaElement)=>el.setSelectionRange(12,25));
  release();await page.evaluate(()=>document.fonts.ready);
  await expect.poll(async()=>{const g=await assertGeometry(page);return g.scroll-g.height;}).toBeLessThanOrEqual(1);
- await expect(editor).toHaveValue(text);expect(await editor.evaluate(el=>[el.selectionStart,el.selectionEnd])).toEqual([12,25]);expect(f.errors).toEqual([]);
+ await expect(editor).toHaveValue(text);expect(await editor.evaluate((el:HTMLTextAreaElement)=>[el.selectionStart,el.selectionEnd])).toEqual([12,25]);expect(f.errors).toEqual([]);
 });
 
 for (const width of [320, 390]) test('Writing header keeps the title centered through a round trip at '+width, async ({page}, info) => {
@@ -476,6 +748,8 @@ test('a late day-change save does not assign yesterday’s choice to a different
     && save.editor_state?.cells[0].content === 'Still a different note')).toBe(true);
   await expect(header.getByRole('button',{name:'Happy',exact:true})).toBeVisible();
   expect(saves.filter(save => save.session_id === other).at(-1)?.editor_state).toMatchObject({selectedState:'happy'});
+  // The held creation was acknowledged by the route above. No second POST may write that blank.
+  expect(saves.filter(save => save.session_id === dayId)).toEqual([]);
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

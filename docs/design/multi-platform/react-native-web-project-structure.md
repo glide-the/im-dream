@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: iOS 登录弹窗独立保存本次网页授权状态。 -->
 <!-- [Sync] 2026-12-20: 补充原生 Chat 输入文档的技能菜单按键归属、组合输入和迟到状态处理。 -->
 <!-- [Sync] 2026-12-20: 补充分享卡片与业务诊断页分别控制浮动入口可见性的时序与清理规则。 -->
 <!-- [Sync] 2026-12-20: 对话长图导出区分初次等待、文档就绪和明确中断后的显式重试。 -->
@@ -3381,8 +3382,8 @@ stateDiagram-v2
 | 对象 | 创建与保留 | 结束与结果 |
 | --- | --- | --- |
 | SessionGate登录操作 | 显式点击登录；同一时刻一份Promise | 弹窗关闭后refresh原session；pending期间合并登录操作并延后前台主页采用 |
-| UINavigationController与MobileHostViewController | 每次登录创建；保留原WKWebsiteDataStore与表单 | 左上关闭、下拉取消或成功均经finishLogin；停止旧观察，dismiss完成后结算Promise |
-| NativeLoginSessionProbe | 当前弹窗创建一份；Cookie变化、网页状态和导航完成触发检查 | 仅原同origin `/auth/session` 200与user/CSRF候选字段满足时结束；完整DTO继续由browserSession校验 |
+| UINavigationController 与 MobileHostViewController | 每次打开 iOS 登录弹窗创建独立的非持久 WKWebsiteDataStore。取消 Google 系统授权时保留原窗口与表单 | 关闭、下拉取消或成功均经 finishLogin。停止旧观察，dismiss 完成后结算 Promise |
+| NativeLoginSessionProbe | 与当前登录网页共用该窗口的 Cookie 存储。展示前复制本机 Dream 会话和交易，展示后恢复检查 | 同源 `/auth/session` 返回 200 且用户和 CSRF 字段有效时通知关闭。完整 DTO 由 browserSession 校验 |
 | 成功与取消 | loginFinishing排除重复回调 | 成功resolve；取消LOGIN_CANCELLED，原生入口清理等待态并允许重新打开 |
 | 端侧后端与原会话 | App级运行库保持 | 关闭弹窗不退出账号、不重启服务、不取消服务端任务 |
 
@@ -3397,7 +3398,10 @@ sequenceDiagram
   participant BFF as Next /auth/session
   User->>Gate: 点击登录
   Gate->>Runtime: presentLogin，保留原生入口
+  Runtime->>Probe: prepareWindow，暂停探测并复制本机 Dream Cookie 至新窗口
+  Probe-->>Runtime: 复制完成
   Runtime->>Sheet: 显示原表单和左上关闭
+  Runtime->>Probe: resume
   User->>Web: 原正常网页登录
   Web-->>Sheet: 原回调与Cookie
   Sheet->>Probe: Cookie变化或导航完成或网页认证状态

@@ -1,3 +1,4 @@
+/* [Sync] 2026-12-20: Separate Writing card names, expansion and linked actions in normal flow. */
 /* [Sync] 2026-12-20: Use semantic muted ink at full opacity for empty fields on paper. */
 /* [Sync] 2026-12-18: Size account and decision surfaces within the visible viewport. */
 /* [Sync] 2026-11-25: Writing uses content line boxes on a plain paper surface. */
@@ -451,3 +452,61 @@
 .app-entry-prompt__actions .app-entry-prompt__danger { background: var(--color-state-danger); color: var(--color-text-on-action); }
 .app-entry-prompt__actions .app-entry-prompt__danger:enabled:hover { background: var(--color-state-danger-hover); }
 .app-entry-prompt__actions button:disabled { color: var(--color-text-primary); background: var(--color-disabled-bg); cursor: wait; }
+
+/* The title can wrap independently of the action group, including inside the narrow split pane. */
+.writing-chat-card { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+.writing-chat-card__header, .writing-chat-card__actions, .writing-chat-card__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.writing-chat-card__header { flex-wrap: wrap; }
+.writing-chat-card__header button {
+  background: transparent;
+  color: var(--color-text-secondary);
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.writing-chat-card__header .writing-chat-card__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  font-size: 13px;
+}
+.writing-chat-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: system-ui;
+  font-weight: 600;
+}
+.writing-chat-card__preview {
+  flex: 1 1 4em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.writing-chat-card__actions { margin-left: auto; gap: 4px; }
+.writing-chat-card__actions button { min-width: 44px; }
+.writing-chat-card__actions .writing-chat-card__open {
+  padding-inline: 8px;
+  color: var(--color-action-link);
+  font-size: 14px;
+  font-weight: 600;
+}
+.writing-chat-card__actions .writing-chat-card__delete { font: 20px/1 system-ui; }
+.writing-chat-card__actions .writing-chat-card__delete:is(:hover,:focus-visible) { color: var(--color-state-danger); }
+.writing-chat-card__actions button:is(:hover,:focus-visible) { background: var(--color-bg-hover); }
+.writing-chat-card button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+@media (hover:hover) and (pointer:fine) {
+  .writing-chat-card[data-mobile="false"]:not(:hover):not(:focus-within) .writing-chat-card__actions button {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

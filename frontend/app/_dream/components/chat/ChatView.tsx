@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Only the requested Writing thread receives the note preparation callback.
 // [Sync] 2026-12-19: Keep loaded history pages across deletion and discard pre-delete refreshes.
 // [Sync] 2026-12-18: scope delayed history deletions and keep landing drafts until queue handoff or Dream acceptance.
 // [Sync] 2026-12-18: align the landing composer and tab panels, keep short columns scrollable and restore keyboard history actions.
@@ -220,6 +221,7 @@ interface ChatViewProps {
   /** Current EditorState snapshot passed down to ChatPanel for agent editor_state injection. */
   editorState?: Record<string, unknown> | null;
   ensureEditorSessionPersisted?: () => Promise<void>;
+  prepareWritingContext?: () => Promise<Record<string, unknown>>;
   /** Called when an editor write tool is confirmed so the Writing view can reload. */
   onEditorWriteConfirmed?: (toolCallId: string) => void;
   /** Active deck / voice info — displayed in the top-right badge and forwarded to the backend as voice context. */
@@ -301,6 +303,7 @@ function ChatViewContent({
   quickActions,
   editorState,
   ensureEditorSessionPersisted,
+  prepareWritingContext,
   onEditorWriteConfirmed,
   activeVoice,
   landingTab,
@@ -1530,6 +1533,8 @@ function ChatViewContent({
                   inputPlaceholder={`Ask ${BRAND_NAME}…`}
                   editorState={editorState}
                   ensureEditorSessionPersisted={ensureEditorSessionPersisted}
+                  prepareWritingContext={isRequestedThreadActive ? prepareWritingContext : undefined}
+                  writingRequest={prepareWritingContext ? requestedThreadNonce : undefined}
                   onEditorWriteConfirmed={onEditorWriteConfirmed}
                   onOpenTaskThread={(taskThreadId) => {
                     setThreadSidebarOpen(false);

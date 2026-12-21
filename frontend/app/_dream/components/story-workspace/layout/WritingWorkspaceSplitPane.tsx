@@ -1,8 +1,10 @@
+// [Sync] 2026-12-20: Keep keyboard navigation in the visible pane when Chat covers the writing canvas.
 // [Input] Writing canvas content, an optional canonical Thread Chat surface, viewport mode, and close callback.
 // [Output] Render the Story Workspace writing canvas with an accessible resizable right-side Chat panel.
 // [Pos] Writing-specific split-pane composition inside the Story Workspace layout region.
 // [Sync] 2026-08-31: replace inline writing chat expansion with the related Thread's resizable Chat surface.
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useResizableRightPanel } from '../../../hooks/useResizableRightPanel';
 import './StoryWorkspaceLayout.css';
 
@@ -27,7 +29,14 @@ export function WritingWorkspaceSplitPane({
   isMobile,
   onCloseChat,
 }: WritingWorkspaceSplitPaneProps) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (chatOpen && isMobile && !closeRef.current?.closest('aside')?.contains(document.activeElement)) {
+      closeRef.current?.focus({preventScroll: true});
+    }
+  }, [chatOpen, isMobile]);
   const resize = useResizableRightPanel({
     defaultWidth: DEFAULT_CHAT_PANEL_WIDTH_PX,
     minWidth: MIN_CHAT_PANEL_WIDTH_PX,
@@ -57,7 +66,7 @@ export function WritingWorkspaceSplitPane({
       ref={containerRef}
       style={{ '--story-workspace-writing-chat-width': exposedPanelWidth } as CSSProperties}
     >
-      <section className="story-workspace-writing-split__canvas">
+      <section className="story-workspace-writing-split__canvas" inert={chatOpen && isMobile}>
         {children}
       </section>
 
@@ -97,10 +106,9 @@ export function WritingWorkspaceSplitPane({
 
           <header className="story-workspace-writing-split__chat-header">
             <div>
-              <strong>Thread Chat</strong>
-              <span>与当前写作片段关联的对话</span>
+              <strong>{t('nav.chat')}</strong>
             </div>
-            <button aria-label="关闭 Writing Thread Chat" onClick={onCloseChat} type="button">
+            <button ref={closeRef} aria-label="关闭 Writing Thread Chat" onClick={onCloseChat} type="button">
               ×
             </button>
           </header>

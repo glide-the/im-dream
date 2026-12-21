@@ -1,6 +1,7 @@
 // [Input] Actual native App composition, original Chat/composer/recovery modules and explicit visual/HTTP boundaries.
 // [Output] Main-owned side restoration, Writing send protection, source return and pointer retirement journey specifications.
 // [Pos] APP-04 isolated technical fixture for side Chat recovery and return to the original Writing note.
+// [Sync] 2026-12-20: Supply the idle native task snapshot, source failures and refresh callback consumed by App.
 // [Sync] 2026-12-19: Use the current account, Thread route and consumed input/turn DTOs, with isolated native drawing and upload boundaries.
 import {test,expect,type Page} from '@playwright/test';
 import {createServer,transformWithEsbuild} from 'vite';
@@ -20,7 +21,10 @@ const stubs:Record<string,string>={
  history:`export default function history(){return {threads:[],loading:false,error:null,hasMore:false,reload:async()=>{},remove:async()=>false,search:async()=>{},loadMore:async()=>{}};}`,
  activity:`export const nativeActivityFilters={};export default ()=>null;`,
  activityData:`export default function data(){return {chat:{data:[]},removeChat(){}};}`,
- task:`export default function task(){return {data:{links:{}}};}`,
+ task:`export default function task(threadId){return {
+   threadId:threadId??'',data:{links:{source:null,created:[]}},failed:new Set(),
+   loading:false,revision:0,foreground:true,refresh(){},transport:(...args)=>window.fetch(...args)
+ };}`,
  files:`export const createWorkspaceResources=()=>({});export const createMessageFileResources=()=>({});`,
  upload:`export const releaseNativeFiles=()=>{};`,
  attachments:`export default function files(){return {releasePreview(){},chooseFiles:async()=>{},addFiles:async()=>[],deleteFile(){},error:null};}`,
@@ -148,7 +152,7 @@ test('a source GET from a retired side instance cannot close its replacement or 
  await expect.poll(()=>page.evaluate(()=>(window as any).__sideRecoveryFixture.pendingSource.length)).toBe(1);
  await page.getByText('Close',{exact:true}).click();await page.getByRole('tab',{name:'More',exact:true}).click();await page.getByRole('button',{name:'Open original Writing conversation',exact:true}).click();
  await expect(draft(page)).toBeEnabled();await expect(page.getByRole('button',{name:'Send fixture input',exact:true}).last()).toBeEnabled();
- await page.evaluate(()=>{const f=(window as any).__sideRecoveryFixture;f.pendingSource.splice(0).forEach(resolve=>resolve());});
+ await page.evaluate(()=>{const f=(window as any).__sideRecoveryFixture;f.pendingSource.splice(0).forEach((resolve:()=>void)=>resolve());});
  await expect(page.getByLabel('Original writing target',{exact:true})).toHaveText('null');await expect(page.getByRole('button',{name:'Send fixture input',exact:true}).last()).toBeEnabled();
  expect(await page.evaluate(()=>(window as any).__sideRecoveryFixture.settings().slots.main.sideChat)).toEqual({threadId:'side-thread',writingSessionId:'writing-session'});expect(await posts(page)).toEqual([]);
 });

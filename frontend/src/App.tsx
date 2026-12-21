@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep only the foremost chat accessible and offer an idle history read without dispatching a turn.
+// [Sync] 2026-12-20: Position the side-chat keyboard relative to its sheet and keep Close opposite the default overlay.
 // [Sync] 2026-12-20: Limit editor avoidance to the uncovered Chat viewport, including the active side conversation.
 // [Sync] 2026-12-20: Fit Chat controls to the keyboard-adjusted viewport without changing the selected scene.
 // [Sync] 2026-12-20: Constrain the three main tabs to their shared width and keep selection visible at larger type sizes.
@@ -210,7 +212,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   useEffect(()=>{if(configLoaded&&config.workspace_enabled===false)setFileSidebarOpen(false);},[configLoaded,config.workspace_enabled]);
   const retryReads=()=>{setError('');setup.retry();if(taskFeedback)void session.retry();else if(!setup.error&&!contextReadError)void history.reload();};
   const stop=()=>session.stop();
-  const openSideChat=async(entry:ThreadInputEntry)=>{const task=await session.sideTask(entry);if(task&&visibleThread.current===entry.thread_id){recovery.rememberSideChat({threadId:task.thread_id});setSideChat({threadId:task.thread_id,documentOwner:{},notice:task.error_code?t('chat.inputQueue.sideChatLaunchFailed'):undefined});}};
+  const openSideChat=async(entry:ThreadInputEntry)=>{const task=await session.sideTask(entry);if(task&&visibleThread.current===entry.thread_id){recovery.rememberSideChat({threadId:task.thread_id});setSideChat({threadId:task.thread_id,documentOwner:{},notice:task.launch_status==='failed'?t('chat.inputQueue.sideChatLaunchFailed'):undefined});}};
   const closeSideChat=async()=>{
     const current=currentSideChat.current;if(!current)return false;
     await closeToolResultDocuments(current.documentOwner);if(currentSideChat.current!==current)return false;
@@ -245,6 +247,17 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   },[taskCard]);
   const {fontScale}=useWindowDimensions();
   const [viewportHeight,setViewportHeight]=useState(0);
+  const sheetRoot = useRef<View>(null);
+  const [sheetTop, setSheetTop] = useState(0);
+  const iosSheet = Boolean(onClose) && Platform.OS === 'ios';
+  const measureSheet = () => {
+    // KeyboardAvoidingView adds its own local y. Only the sheet parent's
+    // window origin is missing when UIKit presents a page sheet.
+    const root = sheetRoot.current;
+    root?.measureInWindow((_x, y) => {
+      if (root === sheetRoot.current && Number.isFinite(y)) setSheetTop(y);
+    });
+  };
   // Budget the header, two tab lines, editor, feedback and actions before reducing vertical padding.
   const rowHeight=Math.max(44,20*fontScale);
   const chatHeight=24+rowHeight + 20+Math.max(48,32*fontScale) + 16+24+44+44+8+rowHeight;
@@ -253,12 +266,14 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
   const showSaver=saverVisible&&!idle.blocked;
   const covered = showSaver || activityOpen || scheduledDetail!==null || fileSidebarOpen || sketchOpen
     || sideChat!==null || workspaceUri!==null || history.searchOpen;
+  const hideUnderlyingControls = showSaver || activityOpen || fileSidebarOpen || scheduledDetail !== null || sideChat !== null;
   const dismissSideChat = useSheetDismiss(() => void closeBusiness());
   const sideChatBack = onClose && section==='chat' && !covered && !session.confirmation ? 'side-chat' : null;
-  return <SafeAreaView style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}>
+  return <SafeAreaView ref={iosSheet ? sheetRoot : undefined} onLayout={iosSheet ? measureSheet : undefined} style={styles.fill} onStartShouldSetResponderCapture={()=>{idle.activity();return false;}} onMoveShouldSetResponderCapture={()=>{idle.activity();return false;}} onTouchEnd={()=>idle.activity()}>
   <NativeBackBlocked blocked={covered}>
-  <KeyboardAvoidingView onLayout={({nativeEvent})=>setViewportHeight(nativeEvent.layout.height)} pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null} importantForAccessibility={showSaver||activityOpen||fileSidebarOpen||scheduledDetail!==null?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={onClose&&Platform.OS==='ios'?'padding':undefined}>
-    {section==='chat' ? <View style={[styles.header,compactChat&&styles.compactSpacing]}><View style={styles.fill}/>
+  <KeyboardAvoidingView keyboardVerticalOffset={iosSheet ? sheetTop : 0} pointerEvents={showSaver?'none':'auto'} style={styles.fill} accessibilityElementsHidden={hideUnderlyingControls} importantForAccessibility={hideUnderlyingControls?'no-hide-descendants':'auto'} enabled={Boolean(onClose) || Platform.OS !== 'ios'} behavior={iosSheet ? 'padding' : undefined}>
+  <View style={styles.fill} onLayout={({nativeEvent})=>setViewportHeight(nativeEvent.layout.height)}>
+    {section==='chat' ? <View style={[styles.header,compactChat&&styles.compactSpacing]}>{!iosSheet && <View style={styles.fill}/>}
       {onClose?<Pressable accessibilityRole="button" accessibilityLabel={t('chat.inputQueue.closeSideChat')} onPress={()=>void closeBusiness()} style={styles.action}><InkLabel style={{color:foreground}}>{t('chat.history.close')}</InkLabel></Pressable>:<ChatTopActions creating={session.posting&&!thread} activityOpen={activityOpen} workspaceEnabled={configLoaded&&config.workspace_enabled!==false} workspaceOpen={fileSidebarOpen}
       contextBadge={selectedVoice && (!thread || boundContext.threadId===thread)?<ChatAgentBadge voice={selectedVoice}/>:undefined}
       planAction={thread?<PlanButton key={thread} threadId={thread} origin={origin} workspaceAvailability={workspaceAvailability} workspaceResources={fileResources} onOpenWorkspace={openWorkspace} onOpenLink={url=>void openExternalLink(url,origin).catch(()=>setError('链接暂时无法打开。'))} activity={taskActivity} active={section==='chat'&&sideChat===null} onNavigateThread={id=>void selectThread(id)} onOpenScheduledTask={snapshot=>{setActivityOpen(false);setFileSidebarOpen(false);setScheduledDetail({taskId:snapshot.id,snapshot});}} onSessionExpired={()=>void refreshSession()}/>:undefined}
@@ -273,6 +288,8 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
       onDeleteThread={deleteThread}
       onQuickAction={item=>{void session.send(item.prompt,[],'auto').catch(()=>setError(t('chat.history.createFailed')));}}
       conversation={<ChatMessageList messages={messages} threadId={thread ?? ''} isLoading={session.running || session.posting} initialLoading={session.recovering}
+        onReloadTaskHistory={running || stopping || session.preparing || uncertain || taskFeedback || settlement
+          || taskActivity.failed.has('links') ? undefined : () => { session.retry(); taskActivity.refresh(); }}
         sourceThread={taskActivity.data.links?.source} onNavigateThread={id=>void selectThread(id)}
         origin={origin} workspaceAvailability={workspaceAvailability} workspaceResources={fileResources} onOpenWorkspace={openWorkspace} onAddImageMaterial={addWorkspaceImage} historicalMessageIds={session.historicalMessageIds} historyHasMore={session.hasMore} historyLoading={session.loadingOlder}
         onLoadOlder={()=>void session.loadOlder()} onOpenLink={url=>{void openExternalLink(url,origin).catch(()=>setError('链接暂时无法打开。'));}}
@@ -349,6 +366,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
         </Pressable>;
       })}
     </View> : null}
+  </View>
   </KeyboardAvoidingView>
   </NativeBackBlocked>
     {activityOpen?<View style={styles.overlay}><ActivitySidebar activity={activity} history={history} activeThreadId={thread} filters={activityFilters} onFiltersChange={setActivityFilters} onClose={()=>setActivityOpen(false)} onSelectThread={id=>void selectThread(id)} onDeleteThread={deleteThread} onTask={row=>{setActivityOpen(false);setScheduledDetail({taskId:row.id,snapshot:row.snapshot});}}/></View>:null}

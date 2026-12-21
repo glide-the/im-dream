@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Separate an unconfirmed side launch from two replies, then verify the original draft and controls.
+// [Sync] 2026-12-20: Move a queued message into a side chat and recover the two editors independently.
 // [Sync] 2026-12-20: Measure the existing Thread after a tab return without assuming an accessory Done key.
 // [Sync] 2026-12-20: Check the floating hit area against the composer, user drag across tabs and same-Thread share restoration.
 // [Sync] 2026-12-20: Tap the previous overlap on the share close control and verify floating button restoration.
@@ -296,6 +298,140 @@ final class NativeNavigationUITests: XCTestCase {
             .withOffset(CGVector(dx: 8, dy: 0))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    // Run on a fresh --side-chat copy. Only the two explicit sends should appear in its execution log.
+    func testSideChatReturnsToTheOriginalDraft() throws {
+        try exerciseSideChat(singleSlot: false)
+    }
+
+    // --side-chat-single keeps the original run active through the transfer.
+    func testSideChatChecksUnconfirmedReplyWithoutResending() throws {
+        try exerciseSideChat(singleSlot: true)
+    }
+
+    private func exerciseSideChat(singleSlot: Bool) throws {
+        let app = try startOnChat()
+        let zh = tab(app, "chat").label == "对话"
+        let main = app.webViews.textViews.firstMatch
+        let send = app.buttons[zh ? "发送消息" : "Send message"]
+        let close = app.buttons[zh ? "关闭侧边聊天" : "Close side chat"]
+        let floating = app.buttons["ink-runtime-diagnostics-button"]
+        let parentReply = app.staticTexts["SUNRISE HIKE"]
+        let childReply = app.staticTexts["SIDE NOTE"]
+        let mainDraft = "Map"
+
+        func reopen() {
+            app.terminate()
+            XCTAssertEqual(app.state, .notRunning)
+            app.launch()
+        }
+        func checkSide(_ editor: XCUIElement, at step: String) {
+            capture(app, step)
+            checkChatOverlay(app, editor: editor, at: step)
+            checkControl(close, in: app)
+            XCTAssertTrue(close.frame.intersection(floating.frame).isEmpty, "Diagnostics covers side close")
+            XCTAssertLessThan(close.frame.midX, app.frame.midX)
+            let keyboard = app.keyboards.firstMatch
+            let accessory = app.toolbars.firstMatch
+            let keyboardTop = keyboard.exists ? keyboard.frame.minY : app.frame.maxY
+            let limit = keyboard.exists && accessory.exists ? min(keyboardTop, accessory.frame.minY) : keyboardTop
+            let tools = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", zh ? "Agent与工具：" : "Agent and tools:")).firstMatch
+            let attachment = app.buttons[zh ? "添加附件" : "Add attachment"]
+            let model = app.buttons["model-selector-button"]
+            XCTAssertTrue(send.waitForExistence(timeout: 12), app.debugDescription)
+            XCTAssertEqual(app.buttons.matching(identifier: zh ? "添加附件" : "Add attachment").count, 1)
+            XCTAssertEqual(app.buttons.matching(identifier: zh ? "发送消息" : "Send message").count, 1)
+            for action in [attachment, tools, model] { checkControl(action, in: app) }
+            if step == "side-resting" {
+                XCTAssertTrue(send.exists && !send.isEnabled)
+                XCTAssertGreaterThanOrEqual(send.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+            } else {
+                checkControl(send, in: app)
+            }
+            for action in [attachment, tools, model, send] {
+                XCTAssertLessThanOrEqual(action.frame.maxY, limit, "Side action below keyboard at \(step)")
+                XCTAssertTrue(action.frame.intersection(floating.frame).isEmpty)
+            }
+            print("SIDE TOOLBAR", step, "bottom", send.frame.maxY, "available", limit)
+        }
+        func checkParent(_ step: String) {
+            XCTAssertTrue(parentReply.waitForExistence(timeout: 40), app.debugDescription)
+            XCTAssertFalse(close.exists)
+            XCTAssertFalse(childReply.exists)
+            XCTAssertTrue(send.waitForExistence(timeout: 12), app.debugDescription)
+            XCTAssertEqual(app.buttons.matching(identifier: zh ? "发送消息" : "Send message").count, 1)
+            checkControl(send, in: app)
+            XCTAssertTrue(tab(app, "chat").isSelected)
+            XCTAssertTrue(main.waitForExistence(timeout: 10))
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", mainDraft), object: main)
+            XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed, app.debugDescription)
+            checkChatOverlay(app, editor: main, at: step)
+            capture(app, step)
+        }
+
+        main.tap()
+        main.typeText("Sunrise hike")
+        XCTAssertTrue(send.waitForExistence(timeout: 10) && send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["SUNRISE"].waitForExistence(timeout: 12))
+        // Act while the original reply is still streaming. Leave the third input unsent.
+        main.tap()
+        main.typeText("Side note")
+        XCTAssertTrue(send.waitForExistence(timeout: 5) && send.isEnabled)
+        send.tap()
+        let more = app.buttons[zh ? "更多操作" : "More options"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8), app.debugDescription)
+        main.tap()
+        main.typeText(mainDraft)
+        XCTAssertEqual(main.value as? String, mainDraft)
+        capture(app, "queued-main-draft")
+        more.tap()
+        let convert = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", zh ? "在侧边聊天中打开" : "Open in side chat")).firstMatch
+        XCTAssertTrue(convert.waitForExistence(timeout: 5) && convert.isHittable, app.debugDescription)
+        convert.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 12), app.debugDescription)
+        let pending = app.staticTexts[zh ? "首条回复状态待核对" : "First reply status is unconfirmed"]
+        if singleSlot {
+            XCTAssertTrue(pending.waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertFalse(childReply.exists)
+            let reload = app.buttons[zh ? "重新加载" : "Reload"]
+            checkControl(reload, in: app)
+            capture(app, "side-unconfirmed")
+            reload.tap()
+            XCTAssertTrue(pending.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertTrue(reload.waitForExistence(timeout: 15) && reload.isHittable)
+            XCTAssertFalse(childReply.exists)
+            capture(app, "side-after-reload")
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8), app.debugDescription)
+            checkParent("main-after-status-close")
+            return
+        }
+        XCTAssertTrue(childReply.waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertFalse(pending.exists)
+        let side = try XCTUnwrap(app.webViews.textViews.allElementsBoundByIndex.first(where: { $0.isHittable }))
+        checkSide(side, at: "side-resting")
+        side.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let draft = String(repeating: "one two three ", count: 16) + "endmark"
+        side.typeText(draft)
+        XCTAssertEqual(side.value as? String, draft)
+        checkSide(side, at: "side-keyboard-draft")
+
+        reopen()
+        XCTAssertTrue(close.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(childReply.waitForExistence(timeout: 15))
+        let restored = app.webViews.textViews.matching(NSPredicate(format: "value == %@", draft)).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 15) && restored.isHittable, app.debugDescription)
+        checkSide(restored, at: "side-cold-draft")
+        edgeBack(app)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8), app.debugDescription)
+        checkParent("main-after-side-edge")
+        reopen()
+        checkParent("main-after-side-cold")
     }
 
     // The recovery fixture returns the input in uppercase. Stay on the local

@@ -1,3 +1,5 @@
+// [Sync] 2026-12-20: Keep unsent input across preparation errors and leave composition Enter to the IME.
+// [Sync] 2026-12-20: Keep linked actions in flow and expose expansion and keyboard focus.
 // [Input] Existing ChatWidgetData, viewport mode and original send/open/collapse callbacks.
 // [Output] The original inline card with a directly actionable linked Chat button on mobile.
 // [Pos] Writing card presentation; Thread relationships, drafts and task execution remain caller-owned.
@@ -16,6 +18,7 @@
 // [Sync] 2026-05-30: persist collapsed state — data.collapsed init, onToggleCollapse prop writes
 //   back via App.tsx handleChatToggleCollapse → engineRef.updateWidgetData.
 import React, { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ChatWidgetData } from '../engine/ChatWidget';
 import {
   FaBrain, FaHeart, FaQuestion, FaCloud, FaTheaterMasks, FaEye,
@@ -60,12 +63,13 @@ const iconMap = {
 interface ChatWidgetUIProps {
   data: ChatWidgetData;
   isMobile?: boolean;
-  onSendMessage: (message: string) => void;
+  onSendMessage: (message: string) => Promise<'done' | 'unsent' | 'unknown'>;
   /** Called when the user clicks "Chat →". Passes the linked thread_id. */
-  onOpenChat?: (threadId: string) => void;
+  onOpenChat?: (threadId: string, trigger: HTMLButtonElement) => void;
   onDelete: () => void;
   /** Called when the user toggles collapse; parent should persist the new state. */
   onToggleCollapse?: (collapsed: boolean) => void;
+  linkState?: 'creating' | 'failed';
   isProcessing: boolean;
   /** Partial SSE response text being streamed for the current turn. */
   streamingText?: string;
@@ -75,10 +79,10 @@ interface ChatWidgetUIProps {
   isReasoningDone?: boolean;
 }
 
-export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, onOpenChat, onDelete, onToggleCollapse, isProcessing, streamingText, streamingReasoning, isReasoningDone }: ChatWidgetUIProps) {
+export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, onOpenChat, onDelete, onToggleCollapse, linkState, isProcessing, streamingText, streamingReasoning, isReasoningDone }: ChatWidgetUIProps) {
   const [inputValue, setInputValue] = useState('');
   const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const [isHovered, setIsHovered] = useState(false);
+  const { t } = useTranslation();
   const [isCollapsed, setIsCollapsed] = useState(() => data?.collapsed ?? false);
   // Track which completed-message reasoning blocks are expanded (index → bool).
   // Default true so users see thinking content after it was streamed.
@@ -103,17 +107,24 @@ export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, on
     }, 50);
   }, [messages.length, streamingText, streamingReasoning]);
 
-  const handleSend = () => {
-    if (inputValue.trim() && !isProcessing) {
-      onSendMessage(inputValue.trim());
-      setInputValue('');
+  const [failure, setFailure] = useState<'unsent' | 'unknown' | null>(null);
+  const sendDisabled = !inputValue.trim() || isProcessing || linkState === 'creating';
+  const handleSend = async () => {
+    if (sendDisabled) return;
+    setFailure(null);
+    const outcome = await onSendMessage(inputValue.trim());
+    if (outcome === 'done') {
+      setInputValue(current => current === inputValue ? '' : current);
+    } else {
+      setFailure(outcome);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
@@ -130,125 +141,40 @@ export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, on
         position: 'relative',
         transition: 'all 0.2s ease'
       }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      className="writing-chat-card"
+      data-mobile={isMobile}
     >
-      {/* Collapsed header row — always visible, click to toggle */}
-      <div
-        onClick={() => {
-          const next = !isCollapsed;
-          setIsCollapsed(next);
-          onToggleCollapse?.(next);
-        }}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          cursor: 'pointer',
-          marginBottom: isCollapsed ? 0 : '12px',
-          userSelect: 'none',
-        }}
-      >
-        <Icon size={15} color="var(--color-text-secondary)" style={{ flexShrink: 0 }} />
-        <span style={{
-          fontSize: '13px',
-          fontWeight: 600,
-          color: 'var(--color-text-secondary)',
-          fontFamily: 'system-ui',
-          flexShrink: 0,
-        }}>
-          {voiceConfig.name}
-        </span>
-        {collapsedPreview && (
-          <>
-            <span style={{ color: 'var(--color-border-neutral)', fontSize: '13px' }}>·</span>
-            <span style={{
-              fontSize: '13px',
-              color: 'var(--color-text-muted)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              flex: 1,
-              fontFamily: "'Excalifont', 'Xiaolai', 'Georgia', serif",
-            }}>
-              {collapsedPreview}
-            </span>
-          </>
-        )}
-        <span style={{
-          marginLeft: 'auto',
-          flexShrink: 0,
-          fontSize: '11px',
-          color: 'var(--color-text-muted)',
-          transform: isCollapsed ? 'rotate(0deg)' : 'rotate(180deg)',
-          transition: 'transform 0.2s',
-          lineHeight: 1,
-        }}>
-          ▾
-        </span>
-      </div>
-
-      {/* Delete button - only visible on hover */}
-      {!isCollapsed && (
-      <button
-        onClick={onDelete}
-        style={{
-          position: 'absolute',
-          top: '8px',
-          right: '8px',
-          padding: '4px 8px',
-          backgroundColor: 'transparent',
-          color: 'var(--color-text-muted)',
-          border: 'none',
-          borderRadius: '4px',
-          fontSize: '16px',
-          cursor: 'pointer',
-          transition: 'all 0.2s',
-          opacity: isHovered ? 0.6 : 0,
-          pointerEvents: isHovered ? 'auto' : 'none',
-          lineHeight: '1'
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.opacity = '1';
-          e.currentTarget.style.color = 'var(--color-state-danger)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.opacity = '0.6';
-          e.currentTarget.style.color = 'var(--color-text-muted)';
-        }}
-        title="Delete chat"
-      >
-        ×
-      </button>
-      )}
-
-      {/* "Chat →" button - only visible when a thread is linked */}
-      {!isCollapsed && onOpenChat && data?.threadId && (
+      <div className="writing-chat-card__header" style={{marginBottom: isCollapsed ? 0 : 12}}>
         <button
-          onClick={() => onOpenChat(data.threadId as string)}
-          style={{
-            position: 'absolute',
-            top: '8px',
-            right: '36px',
-            padding: '3px 8px',
-            backgroundColor: 'transparent',
-            color: 'var(--color-action-link)',
-            border: '1px solid var(--color-action-link)',
-            borderRadius: '4px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            transition: 'all 0.2s',
-            opacity: isMobile || isHovered ? 1 : 0,
-            pointerEvents: isMobile || isHovered ? 'auto' : 'none',
-            lineHeight: '1.5',
-            whiteSpace: 'nowrap',
+          className="writing-chat-card__toggle"
+          type="button"
+          aria-expanded={!isCollapsed}
+          onClick={() => {
+            const next = !isCollapsed;
+            setIsCollapsed(next);
+            onToggleCollapse?.(next);
           }}
-          title="Open full Chat view"
         >
-          Chat →
+          <Icon aria-hidden="true" size={15} style={{flexShrink: 0}} />
+          <span className="writing-chat-card__name">{voiceConfig.name}</span>
+          {collapsedPreview && <span className="writing-chat-card__preview">{collapsedPreview}</span>}
+          <span aria-hidden="true" style={{marginLeft: 'auto'}}>{isCollapsed ? '▾' : '▴'}</span>
         </button>
-      )}
+        {!isCollapsed && (
+          <div className="writing-chat-card__actions">
+            {onOpenChat && data?.threadId && (
+              <button type="button" className="writing-chat-card__open" title="Open full Chat view"
+                onClick={event => onOpenChat(data.threadId!, event.currentTarget)}>
+                Chat →
+              </button>
+            )}
+            <button type="button" className="writing-chat-card__delete"
+              aria-label={t('chat.removeWritingCard')} title={t('chat.removeWritingCard')} onClick={onDelete}>
+              ×
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Collapsed: nothing below the header */}
       {isCollapsed ? null : (
@@ -426,6 +352,14 @@ export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, on
         )}
       </div>
 
+      {linkState === 'failed' && !isProcessing && !failure && (
+        <div role="alert">{t('chat.inlineLinkFailed')}</div>
+      )}
+      {failure && (
+        <div role="alert" style={{color: 'var(--color-text-body)', marginBottom: 8}}>
+          {t(failure === 'unsent' ? 'chat.inlineUnsent' : 'chat.inlineUnknown')}
+        </div>
+      )}
       {/* Input */}
       <div style={{
         display: 'flex',
@@ -435,13 +369,14 @@ export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, on
       }}>
         <input
           type="text"
+          aria-label={t('chat.inputDock.inputAria')}
           value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
+          onChange={(e) => { setFailure(null); setInputValue(e.target.value); }}
           onKeyDown={handleKeyDown}
           placeholder={`Chat with ${voiceConfig.name}...`}
           disabled={isProcessing}
           style={{
-            flex: 1,
+            flex: 1, minWidth: 0, minHeight: 44,
             padding: '8px 12px',
             border: 'none',
             borderBottom: '2px solid var(--color-border-neutral)',
@@ -460,24 +395,26 @@ export default function ChatWidgetUI({ data, isMobile = false, onSendMessage, on
           }}
         />
         <button
+          type="button"
+          aria-label={t('chat.inputDock.sendAria')}
           onClick={handleSend}
-          disabled={!inputValue.trim() || isProcessing}
+          disabled={sendDisabled}
           style={{
-            padding: '6px 14px',
+            minWidth: 44, minHeight: 44, padding: '6px 12px',
             backgroundColor: 'transparent',
-            color: isProcessing || !inputValue.trim() ? 'var(--color-text-muted)' : 'var(--color-text-secondary)',
+            color: sendDisabled ? 'var(--color-text-muted)' : 'var(--color-text-secondary)',
             border: '1.5px solid',
-            borderColor: isProcessing || !inputValue.trim() ? 'var(--color-border-neutral)' : 'var(--color-border-paper)',
+            borderColor: sendDisabled ? 'var(--color-border-neutral)' : 'var(--color-border-paper)',
             borderRadius: '6px',
             fontSize: '14px',
             fontWeight: 500,
-            cursor: isProcessing || !inputValue.trim() ? 'not-allowed' : 'pointer',
+            cursor: sendDisabled ? 'not-allowed' : 'pointer',
             transition: 'all 0.2s',
             fontFamily: 'system-ui',
             animation: isProcessing ? 'pulse 1.5s ease-in-out infinite' : 'none'
           }}
           onMouseEnter={(e) => {
-            if (!isProcessing && inputValue.trim()) {
+            if (!sendDisabled) {
               e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
             }
           }}

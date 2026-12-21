@@ -5,6 +5,7 @@
 // [Sync] 2026-12-18: cover short-screen session failure, retry and sign-in with enlarged text.
 // [Sync] 2026-10-31: await document departure on logout/session loss while retaining original public authentication semantics.
 // [Input] Production SessionGate, original public session DTO and explicit HTTP/native completion boundaries.
+// [Sync] 2026-12-20: Check the brand, progress and diagnostics target across short startup windows.
 // [Sync] 2026-11-03: qualify existing diagnostics CPU charts with opt-in synthetic counters, pause/resume/failure/release and unchanged business state.
 // [Sync] 2026-11-02: prepare diagnostics visibility and same-manager leaf regressions; actual UIWindow/Modal/touch checks require Simulator.
 // [Output] Home appears after login dismissal; foreground, cancellation and retry preserve the original session contract.
@@ -178,6 +179,54 @@ test('session loss closes existing documents before removing the current account
  await page.evaluate(()=>{for(const release of (window as any).__releaseDocuments.pending.splice(0))release();});
  await expect(page.getByRole('button',{name:'登录',exact:true})).toBeVisible();expect(f.logoutCalls).toBe(0);
 });
+
+for (const platform of ['ios', 'android']) {
+ test(`startup separates the brand from progress and keeps diagnostics reachable on short ${platform} windows`, async ({page}, info) => {
+  const f = facts.get(page)!;
+  f.authenticated = true;
+  await page.setViewportSize({width:390, height:844});
+  await page.goto(base + '?hold-runtime&platform=' + platform);
+  const screen = page.getByTestId('startup-screen');
+  const artwork = screen.getByTestId('startup-artwork');
+  const mark = screen.getByText('Kastention', {exact:true});
+  const progress = screen.getByText('正在准备', {exact:true});
+  const openDiagnostics = screen.getByRole('button', {name:'开发者控制页', exact:true});
+  await expect(progress).toBeVisible();
+  for (const [width, height] of [[390,844], [568,216], [568,152]]) {
+   await page.setViewportSize({width, height});
+   await expect.poll(async () => (await screen.boundingBox())?.height).toBe(height);
+   await expect.poll(async () => (await artwork.boundingBox())?.height).toBeLessThanOrEqual(Math.ceil(height * 0.26));
+   const boxes = await Promise.all([artwork,mark,progress,openDiagnostics].map(async item => {
+    await expect(item).toBeVisible();
+    return (await item.boundingBox())!;
+   }));
+   await info.attach('startup-' + height, {body:await page.screenshot(), contentType:'image/png'});
+   await info.attach('bounds-' + height, {body:JSON.stringify(boxes), contentType:'application/json'});
+   for (const [i, box] of boxes.entries()) {
+    expect(box.height).toBeGreaterThan(0);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    if (i) expect.soft(box.y, 'Vertical gap before item ' + i + ' at ' + height).toBeGreaterThan(boxes[i - 1].y + boxes[i - 1].height);
+   }
+   expect(boxes[3].height).toBeGreaterThanOrEqual(44);
+   if (height > 152) {
+    expect(boxes[0].y).toBeGreaterThanOrEqual(0);
+    expect(boxes[3].y + boxes[3].height).toBeLessThanOrEqual(height);
+   }
+  }
+  await openDiagnostics.scrollIntoViewIfNeeded();
+  await expect(openDiagnostics).toBeInViewport({ratio:0.99});
+  await openDiagnostics.click();
+  await expect(page.getByRole('heading',{name:'开发者控制页'})).toBeVisible();
+  await page.getByRole('button',{name:'返回', exact:true}).click();
+  await expect(progress).toBeVisible();
+  expect(f.reads).toBe(0);
+  await page.evaluate(()=>(window as any).__sessionPlatform.settleRuntime());
+  await expect(page.getByRole('heading',{name:'Native home'})).toBeVisible();
+  expect(f.reads).toBe(1);
+  expect(await page.evaluate(()=>(window as any).__sessionPlatform.starts)).toBe(1);
+ });
+}
 
 test('pending startup leaves diagnostics interactive and shares one native initialization',async({page})=>{
  await page.setViewportSize({width:390,height:844});const f=facts.get(page)!;f.authenticated=true;

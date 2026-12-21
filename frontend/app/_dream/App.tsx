@@ -1,3 +1,7 @@
+// [Sync] 2026-12-20: Save edits to the prior diary before applying the first mood of a new day.
+// [Sync] 2026-12-20: Mount writable diary cells and tools only after the initial note belongs to this editor.
+// [Sync] 2026-12-20: Scope inline turns to the saved note and append completed replies to the live card.
+// [Sync] 2026-12-20: Bind Web Writing chat to the opened note and reuse the saved snapshot check from the native document.
 // [Sync] 2026-12-20: Identify each writing paragraph independently of its text or placeholder.
 // [Sync] 2026-12-19: Scope Calendar and voice sources to the account. Catalog ownership is independent of preference response order.
 // [Sync] 2026-12-18: Keep pending writing jumps and source reads with their visible page, account and unchanged editor.
@@ -314,6 +318,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     activeAccount.current === account && account.sessionScope === getBrowserCsrfToken(), [account]);
   useLayoutEffect(() => {
     activeAccount.current = account;
+    setWritingChatSource(null);
     setMobileMoreOpen(false);
     setShowCalendarPopup(false);
     migrationBusy.current = false;
@@ -420,7 +425,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   const handleStoryWorkspaceRouteChange = useCallback((route: StoryWorkspaceRoute) => {
     setWritingRouteActive(route === 'writing');
     setChatRouteActive(route === 'chat');
-    if (route !== 'writing') setWritingChatPanelOpen(false);
+    if (route !== 'writing') setWritingChatSource(null);
     setShowNotionConnectorDetail(false);
     const query = new URLSearchParams(window.location.search);
     const serverName = route === 'settings-work' && query.get('tab') === 'resources'
@@ -444,6 +449,8 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     draft.cells.some(cell => composingTextCells.current.has(cell.id)), []);
   const {
     engineRef,
+    diaryReady,
+    isPendingBlank,
     state,
     setState,
     currentSessionLabels,
@@ -461,11 +468,27 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     confirmStartFresh
   } = useSessionLifecycle({
     hasPendingInput,
-    isAuthenticated,
+    account,
     browserTimezone,
     setVoiceConfigs: setPreferredVoices,
     setStateConfig
   });
+
+  const savedWritingSnapshot = useCallback(async (sessionId: string) => {
+    const engine = engineRef.current;
+    const current = engine?.getState();
+    if (!stillCurrent() || !isAuthenticated || !sessionId || !current || current.id !== sessionId || hasPendingInput(current)) {
+      throw new Error('Writing Session unavailable');
+    }
+    const snapshot = JSON.parse(JSON.stringify(current)) as EditorState;
+    await ensureSessionPersistedForAgent(sessionId);
+    const live = engineRef.current?.getState();
+    if (!stillCurrent() || engine !== engineRef.current || !live || live.id !== sessionId || hasPendingInput(live)
+      || getEditorStatePersistenceSignature(live) !== getEditorStatePersistenceSignature(snapshot)) {
+      throw new Error('Writing Session changed during preparation');
+    }
+    return snapshot as unknown as Record<string, unknown>;
+  }, [engineRef, ensureSessionPersistedForAgent, hasPendingInput, isAuthenticated, stillCurrent]);
 
   useEffect(() => {
     const request = writingHost.current?.contextRequest;
@@ -473,27 +496,19 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     let cancelled = false;
     void (async () => {
       try {
-        const current = engineRef.current?.getState();
-        if (!isAuthenticated || current?.id !== request.sessionId) throw new Error('Writing Session unavailable');
-        const snapshot = JSON.parse(JSON.stringify(current)) as EditorState;
-        await ensureSessionPersistedForAgent(request.sessionId);
-        const live = engineRef.current?.getState();
-        if (live?.id !== request.sessionId || getEditorStatePersistenceSignature(live) !== getEditorStatePersistenceSignature(snapshot)) {
-          throw new Error('Writing Session changed during preparation');
-        }
-        if (!cancelled) writingHost.current?.onContextResult?.({...request,type:'chat-context',editorState:snapshot as unknown as Record<string,unknown>});
+        const editorState = await savedWritingSnapshot(request.sessionId);
+        if (!cancelled) writingHost.current?.onContextResult?.({...request,type:'chat-context',editorState});
       } catch {
         if (!cancelled) writingHost.current?.onContextResult?.({...request,type:'chat-context-error',code:engineRef.current?.getState().id===request.sessionId?'save-failed':'session-changed'});
       }
     })();
     return () => { cancelled = true; };
-  }, [writingDocument?.contextRequest?.requestId, engineRef, ensureSessionPersistedForAgent, isAuthenticated]);
+  }, [writingDocument?.contextRequest?.requestId, engineRef, savedWritingSnapshot]);
 
   // @@@ Chat widget state
   const [dropdownVisible, setDropdownVisible] = useState(false);
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
   const [dropdownTriggerCellId, setDropdownTriggerCellId] = useState<string | null>(null);
-  const [chatProcessing, setChatProcessing] = useState<Set<string>>(new Set());
   /** Per-widget streaming state: text response + reasoning/thinking deltas. */
   const [chatStreaming, setChatStreaming] = useState<Map<string, { text: string; reasoning: string; reasoningDone: boolean }>>(new Map());
   /** @@@ Thread to open in ChatView (set when navigating from Deck or editor widget). */
@@ -509,7 +524,14 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   const [requestedChatInput, setRequestedChatInput] = useState<{ input: string; nonce: number } | undefined>(undefined);
   /** @@@ Active deck voice shown in ChatView top-right badge; carries system prompt forwarded to the agent. */
   const [activeChatVoice, setActiveChatVoice] = useState<ActiveChatVoice | undefined>(undefined);
-  const [writingChatPanelOpen, setWritingChatPanelOpen] = useState(false);
+  const [writingChatSource, setWritingChatSource] = useState<{threadId: string; sessionId?: string; trigger?: HTMLButtonElement} | null>(null);
+  const prepareWritingContext = useCallback(async () => {
+    if (!writingChatSource?.sessionId || writingChatSource.sessionId !== state?.id
+      || writingChatSource.threadId !== requestedChatThreadId) {
+      throw new Error('Writing chat source changed');
+    }
+    return savedWritingSnapshot(writingChatSource.sessionId);
+  }, [writingChatSource, state?.id, requestedChatThreadId, savedWritingSnapshot]);
 
   // @@@ Warning dialog state
   const [showWarning, setShowWarning] = useState(false);
@@ -845,7 +867,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
 
   // Desktop retains blank-cell autofocus; mobile focuses only after an explicit editor action.
   useEffect(() => {
-    if (mobileWriting || !state) return;
+    if (mobileWriting || !diaryReady || !state) return;
 
     const textCells = state.cells.filter(c => c.type === 'text') as TextCell[];
     if (textCells.length !== 1) return;
@@ -870,7 +892,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
 
     const timer = window.setTimeout(focusEditor, 0);
     return () => window.clearTimeout(timer);
-  }, [state, refsReady, mobileWriting]);
+  }, [state, refsReady, mobileWriting, diaryReady]);
 
   const handleConfirmStartFresh = useCallback(() => {
     setShowWarning(false);
@@ -970,8 +992,25 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     const sequence = ++choiceSequence.current;
     setChoiceSaveError(null);
     const todayKey = getTodayKeyInTimezone(userTimezone);
-    const {createdAt} = engine.getState();
+    const {createdAt, id} = engine.getState();
     if (createdAt && getLocalDayKey(createdAt, userTimezone) !== todayKey) {
+      const signature = getEditorStatePersistenceSignature(engine.getState());
+      const original = () => stillCurrent() && engineRef.current === engine
+        && choiceSequence.current === sequence && engine.getState().id === id;
+      const unchanged = () => !hasPendingInput(engine.getState())
+        && getEditorStatePersistenceSignature(engine.getState()) === signature;
+      setWritingNotice(null);
+      try {
+        if (isAuthenticated && unchanged()) await ensureSessionPersistedForAgent(id);
+      } catch {
+        if (original()) setWritingNotice({key: unchanged() ? 'saveFailed' : 'openChanged', sequence: ++saveSequence.current});
+        return;
+      }
+      if (!original()) return;
+      if (!unchanged()) {
+        setWritingNotice({key: 'openChanged', sequence: ++saveSequence.current});
+        return;
+      }
       const freshId = await startDetachedBlankSession(true);
       if (!freshId || !stillCurrent() || engineRef.current !== engine || engine.getState().id !== freshId
         || choiceSequence.current !== sequence) return;
@@ -987,7 +1026,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
       localStorage.setItem(STORAGE_KEYS.SELECTED_STATE, stateId);
       localStorage.setItem('selected-state-date', todayKey);
     }
-  }, [engineRef, isAuthenticated, saveChosenPreference, setSelectedState, setState, startDetachedBlankSession, stillCurrent, userTimezone]);
+  }, [engineRef, ensureSessionPersistedForAgent, hasPendingInput, isAuthenticated, saveChosenPreference, setSelectedState, setState, startDetachedBlankSession, stillCurrent, userTimezone]);
 
   // @@@ Insert @ character at the end of last text cell
   const handleInsertAgent = useCallback(() => {
@@ -1115,7 +1154,8 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
       if (target.editorSessionId && target.editorSessionId !== originalId) {
         if (!isAuthenticated) return failed();
         try {
-          await ensureSessionPersistedForAgent(originalId);
+          // The new day's empty record is already being created. Only edits need a second save before a jump.
+          if (!isPendingBlank(engine, originalId, signature)) await ensureSessionPersistedForAgent(originalId);
           if (!current() || !unchanged()) return failed();
           const session = await getSession(target.editorSessionId);
           if (!current() || !unchanged() || session.id !== target.editorSessionId || !session.editor_state) return failed();
@@ -1148,7 +1188,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [account, engineRef, ensureSessionPersistedForAgent, hasPendingInput, isAuthenticated, loadPersistedEditorSession,
+  }, [account, engineRef, ensureSessionPersistedForAgent, hasPendingInput, isAuthenticated, isPendingBlank, loadPersistedEditorSession,
     pendingJump, selectedStateLoading, stillCurrent, textareaRefs, writingVisible]);
 
   const handleMigrateData = useCallback(async () => {
@@ -1266,13 +1306,13 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
   useEffect(() => {setNoteShare(null);}, [state?.id, user?.id, writingRouteActive, writingDocument?.active]);
 
   // Writing keeps its canvas visible while the canonical Thread Chat expands on the right.
-  const handleOpenWritingChatThread = useCallback((threadId: string, voiceInfo?: ActiveChatVoice) => {
+  const handleOpenWritingChatThread = useCallback((threadId: string, voiceInfo?: ActiveChatVoice, trigger?: HTMLButtonElement) => {
     if(writingDocument){writingDocument.onOpenThread(threadId,engineRef.current?.getState().id);return;}
     setRequestedChatThreadId(threadId);
     setRequestedChatThreadNonce((value) => value + 1);
     setRequestedChatDeck(undefined);
     setActiveChatVoice(voiceInfo);
-    setWritingChatPanelOpen(true);
+    setWritingChatSource({threadId, sessionId: engineRef.current?.getState().id, trigger});
   }, [writingDocument, engineRef]);
 
   // Dream owns its presentation protocol, but its source thread remains a
@@ -1284,7 +1324,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     setRequestedChatDeck(undefined);
     setRequestedChatInput(undefined);
     setActiveChatVoice(undefined);
-    setWritingChatPanelOpen(false);
+    setWritingChatSource(null);
   }, []);
 
   const handleCalendarTaskThreadRequest = useCallback((threadId: string) => {
@@ -1318,7 +1358,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     setRequestedChatDeck(undefined);
     setRequestedChatInput({ input, nonce: Date.now() });
     setActiveChatVoice(undefined);
-    setWritingChatPanelOpen(false);
+    setWritingChatSource(null);
     setShowCalendarPopup(false);
     window.history.pushState({ inkDreamView: 'story-workspace' }, '', STORY_WORKSPACE_PATHS.chat);
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -1363,6 +1403,8 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     />
   );
 
+  const [cardLinks, setCardLinks] = useState(new Map<string, 'creating' | 'failed'>());
+
   // @@@ Handle agent selection from dropdown — creates a Claude-agent thread and inserts an Agent Link widget.
   const handleAgentSelect = useCallback((voiceName: string, voiceConfig: VoiceConfig) => {
     setDropdownVisible(false);
@@ -1394,26 +1436,42 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     const updatedCells = engineRef.current.getState().cells;
     const newWidget = updatedCells.find(c => c.type === 'widget' && !beforeWidgetIds.has(c.id));
 
-    // Create the Claude-agent thread, persist the writing-cell link, then open
-    // the same canonical Thread Chat in the right-side workbench panel.
+    if (!newWidget) return;
+    const owner = engineRef.current;
+    const originalId = chatWidget.getData().id;
+    const readCard = () => {
+      if (!stillCurrent() || engineRef.current !== owner) return;
+      const live = owner.getState();
+      if (live.id !== sourceSessionId) return;
+      const linked = live.cells.find(item => item.id === newWidget.id);
+      if (linked?.type !== 'widget' || linked.widgetType !== 'chat') return;
+      const data = linked.data as ChatWidgetData;
+      if (data.id === originalId && !data.threadId) return data;
+    };
+    setCardLinks(previous => new Map(previous).set(originalId, 'creating'));
     void (async () => {
+      let threadId: string;
       try {
-        const threadId = await ensureVoiceThread(voiceName, voiceConfig.thread_id);
-        const liveState = engineRef.current?.getState();
-        if (liveState?.id !== sourceSessionId || !liveState.cells.some(cell => cell.id === newWidget?.id && cell.type === 'widget' && cell.widgetType === 'chat')) return;
-        if (newWidget && engineRef.current) {
-          const widgetWithThread = new ChatWidget(voiceName, voiceConfig, threadId);
-          engineRef.current.updateWidgetData(newWidget.id, widgetWithThread.getData());
-        }
-        handleOpenWritingChatThread(threadId, {
-          name: voiceConfig.name,
-          systemPrompt: voiceConfig.systemPrompt,
-          icon: voiceConfig.icon,
-          color: voiceConfig.color,
-        });
-      } catch (err) {
-        console.error('Failed to create Claude-agent thread for voice:', err);
+        threadId = await ensureVoiceThread(voiceName, voiceConfig.thread_id);
+      } catch {
+        if (readCard()) setCardLinks(previous => new Map(previous).set(originalId, 'failed'));
+        return;
       }
+      const card = readCard();
+      if (!card) return;
+      // Keep the mounted draft and any folding changes made during creation.
+      owner.updateWidgetData(newWidget.id, {...card, threadId});
+      setCardLinks(previous => {
+        const next = new Map(previous);
+        next.delete(originalId);
+        return next;
+      });
+      handleOpenWritingChatThread(threadId, {
+        name: voiceConfig.name,
+        systemPrompt: voiceConfig.systemPrompt,
+        icon: voiceConfig.icon,
+        color: voiceConfig.color,
+      });
     })();
 
     // Focus the text cell immediately after the newly inserted widget
@@ -1434,7 +1492,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
         }, 0);
       }
     }
-  }, [dropdownTriggerCellId, handleOpenWritingChatThread]);
+  }, [dropdownTriggerCellId, engineRef, handleOpenWritingChatThread, stillCurrent]);
 
   // @@@ Handle deleting chat widget
   const handleChatDelete = useCallback((widgetId: string) => {
@@ -1450,108 +1508,87 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
     engineRef.current.updateWidgetData(widgetId, updated);
   }, [state]);
 
-  // @@@ Handle sending chat message — streams via Claude-agent SSE
-  const handleChatSend = useCallback(async (widgetId: string, message: string) => {
-    if (!engineRef.current || !state) return;
+  // Keep transient state with the originating note, even when two notes reuse a cell ID.
+  const inlineTurns = useRef(new Map<string, symbol>());
+  useLayoutEffect(() => {
+    inlineTurns.current.clear();
+    setCardLinks(previous => previous.size ? new Map() : previous);
+    setChatStreaming(previous => previous.size ? new Map() : previous);
+  }, [account, state?.id]);
 
-    const widgetCell = state.cells.find(c => c.type === 'widget' && c.id === widgetId);
-    if (!widgetCell || widgetCell.type !== 'widget') return;
-
-    const rawData = widgetCell.data as Partial<ChatWidgetData>;
-    // Guard against malformed or old-format widget data
-    const widgetData: ChatWidgetData = {
-      id: rawData.id ?? widgetId,
-      voiceName: rawData.voiceName ?? '',
-      voiceConfig: rawData.voiceConfig ?? { name: 'Agent', tagline: '', icon: 'brain', color: 'blue' },
-      threadId: rawData.threadId,
-      messages: rawData.messages ?? [],
-      createdAt: rawData.createdAt ?? Date.now(),
+  const handleChatSend = useCallback(async (widgetId: string, message: string): Promise<'done' | 'unsent' | 'unknown'> => {
+    const engine = engineRef.current;
+    const sessionId = state?.id;
+    const cell = state?.cells.find(item => item.id === widgetId);
+    if (!engine || !sessionId || cell?.type !== 'widget' || cell.widgetType !== 'chat'
+        || inlineTurns.current.has(widgetId)) return 'unsent';
+    const original = cell.data as ChatWidgetData;
+    const token = Symbol();
+    let threadId = original.threadId;
+    inlineTurns.current.set(widgetId, token);
+    const currentCard = () => {
+      if (!stillCurrent() || engineRef.current !== engine || inlineTurns.current.get(widgetId) !== token) return;
+      const live = engine.getState();
+      if (live.id !== sessionId) return;
+      const current = live.cells.find(item => item.id === widgetId);
+      if (current?.type !== 'widget' || current.widgetType !== 'chat') return;
+      const data = current.data as ChatWidgetData;
+      if (data.id === original.id && data.threadId === threadId) return data;
     };
-    const chatWidget = ChatWidget.fromData(widgetData);
-
-    // Optimistically add user message
-    chatWidget.addUserMessage(message);
-    engineRef.current.updateWidgetData(widgetId, chatWidget.getData());
-
-    setChatProcessing(prev => new Set(prev).add(widgetId));
-    setChatStreaming(prev => { const m = new Map(prev); m.set(widgetId, { text: '', reasoning: '', reasoningDone: false }); return m; });
-
-    // Ensure the widget has a thread_id before sending
-    let threadId = widgetData.threadId;
-    if (!threadId) {
-      try {
-        threadId = await ensureVoiceThread(widgetData.voiceName, undefined);
-        // Persist thread_id back into widget data
-        chatWidget.getData().threadId = threadId;
-        engineRef.current.updateWidgetData(widgetId, chatWidget.getData());
-      } catch (err) {
-        console.error('Failed to create thread for widget:', err);
-        chatWidget.addAssistantMessage('Sorry, I could not start a session.');
-        engineRef.current.updateWidgetData(widgetId, chatWidget.getData());
-        setChatProcessing(prev => { const s = new Set(prev); s.delete(widgetId); return s; });
-        setChatStreaming(prev => { const m = new Map(prev); m.delete(widgetId); return m; });
-        return;
+    const stream = {text: '', reasoning: '', reasoningDone: false};
+    const renderStream = () => {
+      if (!currentCard()) return;
+      const value = {...stream};
+      setChatStreaming(previous => new Map(previous).set(widgetId, value));
+    };
+    let dispatched = false;
+    let completed = false;
+    try {
+      if (!currentCard()) return 'unsent';
+      renderStream();
+      if (!threadId) {
+        const created = await ensureVoiceThread(original.voiceName, undefined);
+        const card = currentCard();
+        if (!card || !created) return 'unsent';
+        threadId = created;
+        engine.updateWidgetData(widgetId, {...card, threadId});
+      }
+      const editorState = await savedWritingSnapshot(sessionId);
+      const card = currentCard();
+      if (!card) return 'unsent';
+      dispatched = true;
+      await chatWithVoiceSSE({
+        threadId, message, editorState, systemPrompt: card.voiceConfig?.tagline ?? '',
+        onDelta: delta => { stream.text += delta; renderStream(); },
+        onReasoningDelta: delta => { stream.reasoning += delta; renderStream(); },
+        onReasoningEnd: () => { stream.reasoningDone = true; renderStream(); },
+        onComplete: (text, reasoning) => {
+          const live = currentCard();
+          if (!live || !text) return;
+          // Append to a copy of the live card. Never mutate the saved request snapshot.
+          const widget = ChatWidget.fromData({...live, messages: [...(live.messages ?? [])]});
+          widget.addUserMessage(message);
+          widget.addAssistantMessage(text, reasoning);
+          engine.updateWidgetData(widgetId, widget.getData());
+          completed = true;
+        },
+        // The transport resolves after both error and finish. Only finish confirms a reply.
+        onError: () => { completed = false; },
+      });
+      return completed ? 'done' : 'unknown';
+    } catch {
+      return dispatched ? 'unknown' : 'unsent';
+    } finally {
+      if (inlineTurns.current.get(widgetId) === token) {
+        inlineTurns.current.delete(widgetId);
+        setChatStreaming(previous => {
+          const next = new Map(previous);
+          next.delete(widgetId);
+          return next;
+        });
       }
     }
-
-    const systemPrompt = widgetData.voiceConfig.tagline || '';
-
-    if (state) {
-      await ensureSessionPersistedForAgent();
-    }
-    await chatWithVoiceSSE({
-      threadId,
-      message,
-      systemPrompt,
-      editorState: state ? (state as unknown as Record<string, unknown>) : null,
-      onDelta: (delta) => {
-        setChatStreaming(prev => {
-          const m = new Map(prev);
-          const cur = m.get(widgetId) ?? { text: '', reasoning: '', reasoningDone: false };
-          m.set(widgetId, { ...cur, text: cur.text + delta });
-          return m;
-        });
-      },
-      onReasoningDelta: (delta) => {
-        setChatStreaming(prev => {
-          const m = new Map(prev);
-          const cur = m.get(widgetId) ?? { text: '', reasoning: '', reasoningDone: false };
-          m.set(widgetId, { ...cur, reasoning: cur.reasoning + delta });
-          return m;
-        });
-      },
-      onReasoningEnd: () => {
-        setChatStreaming(prev => {
-          const m = new Map(prev);
-          const cur = m.get(widgetId);
-          if (cur) m.set(widgetId, { ...cur, reasoningDone: true });
-          return m;
-        });
-      },
-      onComplete: (fullText, reasoning) => {
-        const currentCell = engineRef.current?.getState()?.cells.find(c => c.id === widgetId);
-        const finalWidget = currentCell?.type === 'widget'
-          ? ChatWidget.fromData(currentCell.data as ChatWidgetData)
-          : chatWidget;
-        finalWidget.addAssistantMessage(fullText || 'Sorry, I could not respond.', reasoning);
-        engineRef.current?.updateWidgetData(widgetId, finalWidget.getData());
-        setChatProcessing(prev => { const s = new Set(prev); s.delete(widgetId); return s; });
-        setChatStreaming(prev => { const m = new Map(prev); m.delete(widgetId); return m; });
-      },
-      onError: (error) => {
-        console.error('Chat SSE failed:', error);
-        const currentCell = engineRef.current?.getState()?.cells.find(c => c.id === widgetId);
-        const finalWidget = currentCell?.type === 'widget'
-          ? ChatWidget.fromData(currentCell.data as ChatWidgetData)
-          : chatWidget;
-        finalWidget.addAssistantMessage('Sorry, I encountered an error.');
-        engineRef.current?.updateWidgetData(widgetId, finalWidget.getData());
-        setChatProcessing(prev => { const s = new Set(prev); s.delete(widgetId); return s; });
-        setChatStreaming(prev => { const m = new Map(prev); m.delete(widgetId); return m; });
-      },
-    });
-  }, [ensureSessionPersistedForAgent, state]);
-
+  }, [engineRef, savedWritingSnapshot, state, stillCurrent]);
 
   // @@@ Helper to get watercolor background
   const getWatercolorBg = (color: string) => {
@@ -1795,8 +1832,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
           chat={(
             <ChatView
               activeVoice={activeChatVoice}
-              editorState={state ? (state as unknown as Record<string, unknown>) : null}
-              ensureEditorSessionPersisted={ensureSessionPersistedForAgent}
+              prepareWritingContext={prepareWritingContext}
               isMobile={mobileWriting}
               landingTab="history"
               onEditorWriteConfirmed={handleEditorWriteConfirmed}
@@ -1804,9 +1840,17 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
               requestedThreadNonce={requestedChatThreadNonce}
             />
           )}
-          chatOpen={!writingDocument && writingChatPanelOpen && Boolean(requestedChatThreadId)}
+          chatOpen={!writingDocument && Boolean(writingChatSource && requestedChatThreadId)}
           isMobile={mobileWriting}
-          onCloseChat={() => setWritingChatPanelOpen(false)}
+          onCloseChat={() => {
+            const source = writingChatSource;
+            setWritingChatSource(null);
+            if (source?.trigger) requestAnimationFrame(() => {
+              if (stillCurrent() && source.sessionId === engineRef.current?.getState().id && source.trigger?.isConnected) {
+                source.trigger.focus({preventScroll: true});
+              }
+            });
+          }}
         >
         <div className="writing-page" data-mobile-layout={mobileWriting ? 'true' : undefined} style={{
           display: 'flex',
@@ -1832,7 +1876,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
             <div ref={setChooserNavigation} className="writing-page-header__chooser" />
           </header> : null}
           {/* New Session "+" button - top left (desktop only) */}
-          {!mobileWriting && (
+          {diaryReady && !mobileWriting && (
             <button
               onClick={handleNewSessionClick}
               title="New Session"
@@ -1870,7 +1914,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
           )}
 
           {/* Left toolbar - floating on top (desktop only) */}
-          {!mobileWriting && (
+          {diaryReady && !mobileWriting && (
             <div style={{
               position: 'fixed',
               left: 'calc(var(--story-workspace-sidebar-width, 240px) + 12px)',
@@ -1892,7 +1936,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
           )}
 
           {/* @@@ Mobile floating toolbar - top right corner */}
-          {mobileWriting && (
+          {diaryReady && mobileWriting && (
             <div className="writing-mobile-tools" inert={chooserExpanded ? true : undefined} style={{
               position: 'fixed',
               top: 'calc(10px + env(safe-area-inset-top, 0px))',
@@ -1992,6 +2036,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
 
           <div
             className="writing-editor-viewport"
+            aria-busy={!diaryReady}
             style={{
               flex: 1,
               minHeight: 0,
@@ -2029,16 +2074,16 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                       openNonce={writingDocument?.openChooserNonce}
                       onViewChange={handleChooserView}
                       stateConfig={stateConfig}
-                      selectedState={state?.selectedState ?? selectedState}
+                      selectedState={diaryReady ? state?.selectedState ?? selectedState : null}
                       selectedStateLoading={selectedStateLoading}
-                      createdAt={state?.createdAt}
-                      sessionLabels={currentSessionLabels}
+                      createdAt={diaryReady ? state?.createdAt : undefined}
+                      sessionLabels={diaryReady ? currentSessionLabels : []}
                       onChoose={handleStateChoose}
                     />
                   </div>
 
                   {/* Render cells sequentially with per-cell highlights */}
-                  {state.cells.map((cell, idx) => {
+                  {diaryReady && state.cells.map((cell, idx) => {
                     if (cell.type === 'text') {
                       const textCell = cell as TextCell;
                       // Use local text if available, otherwise use engine state
@@ -2142,22 +2187,23 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                     } else if (cell.type === 'widget' && cell.widgetType === 'chat') {
                       return (
                         <ChatWidgetUI
-                          key={cell.id}
+                          key={JSON.stringify([account.id, state.id, cell.id, (cell.data as ChatWidgetData).id])}
                           isMobile={mobileWriting}
                           data={cell.data as ChatWidgetData}
                           onSendMessage={(msg) => handleChatSend(cell.id, msg)}
-                          onOpenChat={(cell.data as ChatWidgetData).threadId ? (threadId) => {
+                          onOpenChat={(cell.data as ChatWidgetData).threadId ? (threadId, trigger) => {
                             const d = cell.data as ChatWidgetData;
                             handleOpenWritingChatThread(threadId, {
                               name: d.voiceConfig.name,
                               systemPrompt: d.voiceConfig.tagline,
                               icon: d.voiceConfig.icon,
                               color: d.voiceConfig.color,
-                            });
+                            }, trigger);
                           } : undefined}
                           onDelete={() => handleChatDelete(cell.id)}
                           onToggleCollapse={(collapsed) => handleChatToggleCollapse(cell.id, collapsed)}
-                          isProcessing={chatProcessing.has(cell.id)}
+                          linkState={(cell.data as ChatWidgetData).threadId ? undefined : cardLinks.get((cell.data as ChatWidgetData).id)}
+                          isProcessing={chatStreaming.has(cell.id)}
                           streamingText={chatStreaming.get(cell.id)?.text}
                           streamingReasoning={chatStreaming.get(cell.id)?.reasoning}
                           isReasoningDone={chatStreaming.get(cell.id)?.reasoningDone}
@@ -2170,7 +2216,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                 </div>
 
                 {/* Comments layer (absolute positioned) - hide on mobile */}
-                {!mobileWriting && (() => {
+                {diaryReady && !mobileWriting && (() => {
                   // @@@ Calculate global max line width across all groups for alignment
                   const globalMaxLineWidth = Math.max(
                     0,
@@ -2251,7 +2297,7 @@ export default function App({writingDocument}:{writingDocument?:WritingDocumentH
                 })()}
 
                 {/* @@@ Mobile comment popup - show when cursor is in highlighted area */}
-                {mobileWriting && mobileActiveComment && (
+                {diaryReady && mobileWriting && mobileActiveComment && (
                   <div style={{
                     position: 'fixed',
                     bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',

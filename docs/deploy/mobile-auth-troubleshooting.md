@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: 补充 iOS 密码回读成功后授权续接被拒的排查和重开步骤。 -->
 <!-- [Sync] 2026-11-08: 区分41回调校验现场与Google密码／短信后再次要求通行密钥，空fragment候选及真实闭环单列。 -->
 <!-- [Sync] 2026-11-08: Google成功后未返回主界面先分辨callback目标校验与本人验证，原URI及会话校验保持。 -->
 <!-- [Sync] 2026-11-02: Google网页后invalid_code先检查Admin独立出口，新增Docker代理与真机工具信任边界。 -->
@@ -58,6 +59,7 @@
 | 安装失败、Developer Mode关闭、Team/profile问题 | 当前签名、配对、设备状态 | 按设备手册处理原Team与描述文件；设备使用者完成系统授权与解锁 |
 | launch成功、出现工作区暂时无法打开 | SessionGate的ensureStarted与/auth/session | 两类异常共用此反馈；分别取得运行时就绪与会话结果 |
 | 登录按钮打开Admin后台登录页、invalid_redirect | /auth/options、原表单action、/auth/start、精确redirect_uri | 核对产品入口与已登记回调；保留当前有效密码回调，停止盲目替换 |
+| iOS 密码提交后显示“登录未完成” | 分别核对密码回读、授权续接和回调 | 按[密码登录排查](#31-密码网页登录)定位失败请求。按提示关闭窗口，返回应用重新登录 |
 | IOS_ADMIN_HTTP_CONFIGURATION_INVALID | Admin适配初始化与Native绑定方法 | 核对原env格式、adminHTTP/cancelAdminHTTP、Native二进制与Worker资源版本 |
 | IOS_NEXT_ORIGIN_INVALID / IOS_BACKEND_ORIGIN_INVALID | host.cjs本机Origin校验 | App本机地址沿原loopback绑定，Admin公网目标沿原后通道字段 |
 | IOS_NOTION_CLI_PATH_INVALID | 运行时初始化与原ntn资源 | 先取得真实启动错误，核对规范化容器路径、manifest与权限；版本/帮助执行与授权业务分项验收 |
@@ -160,6 +162,13 @@ Swift/C++/Objective-C变更需要对应原生目标重新构建。RN源码有变
 5. UIKit dismiss完成后presentLogin才resolve；SessionGate再次读取原会话，再显示RN主页面。配置和历史随后按原HTTP接口读取。
 
 手机号/邮箱、密码、验证码、授权码和Cookie正文不进入回执。协议级表单调用、可见表单键入、弹窗关闭、真实业务读取分别验收。
+
+#### iOS 密码回读成功后续接被拒
+
+1. 按同一次操作的时间和请求路径排列结果。`GET /auth/dream/password` 返回 204 表示当时回读到本次签发的 Admin 会话。`POST /api/auth/oauth2/continue` 返回 409 表示授权续接被拒。此时先核对本次会话与签名交易，保留服务端拒绝结果。
+2. 隔离测试已复现同名 Admin Cookie 在不同路径生效，回读时命中一份，续接时命中两份。真机原因待核实。只记录路径、状态码、同名项数量和校验是否通过，排除 Cookie 值、续接凭据和完整查询参数。
+3. 核对安装版本和[窗口存储范围](../design/multi-platform/mobile-ios-interaction.md#密码登录窗口与账户核对)。每次重开都应使用新的非持久网页存储，探针与登录页使用同一份存储，双向只复制本机 Dream 会话和交易 Cookie。保留默认网页存储和应用数据。
+4. 按提示关闭窗口，返回应用重新登录。禁止自动重发密码或重放旧授权。依次核对新授权续接、本机回调、会话检查、弹窗关闭、主页账户和重启后的会话。取消 Google 系统授权时应返回原表单。
 
 ### 3.2 Google与三类回调
 

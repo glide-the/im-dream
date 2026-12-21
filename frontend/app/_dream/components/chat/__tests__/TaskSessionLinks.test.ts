@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Check task origin, persisted question and launch status before showing a reply notice.
 // [Input] Production task-session link adapter and authenticated Browser request helpers.
 // [Output] Verify strict relation/status parsing, read-only transport and malformed-response failure.
 // [Pos] Provider-free task-session navigation transport regression.
@@ -7,7 +8,7 @@
 // [Sync] 2026-11-19: verify active reads share one request while a post-write read starts independently.
 
 import { expect, test } from '@playwright/test';
-import { fetchTaskSessionDetail, fetchTaskSessionLinks, TaskSessionLinksError } from '../taskSessionLinks';
+import { fetchTaskSessionDetail, fetchTaskSessionLinks, firstTaskReplyNotice, TaskSessionLinksError } from '../taskSessionLinks';
 
 const link = {
   task_id: 'task-one', source_thread_id: 'source-thread', thread_id: 'child-thread',
@@ -117,4 +118,25 @@ test('task detail presents the server completed status without exposing result b
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('a first reply notice belongs only to the saved question of its own child conversation', () => {
+  const source = {...link, source_title: 'Outline'};
+  const first = {id: 'question', role: 'user'};
+  const saved = new Set([first.id]);
+  const id = source.thread_id;
+  for (const [launch_status, expected] of [
+    ['starting', 'firstReplyUnknown'], ['pending', 'firstReplyPending'], ['failed', 'firstReplyFailed'],
+  ] as const) {
+    expect(firstTaskReplyNotice(id, {...source, launch_status}, [first], saved))
+      .toBe('chat.taskSessionNavigation.' + expected);
+  }
+  expect(firstTaskReplyNotice(id, null, [first], saved)).toBeNull();
+  expect(firstTaskReplyNotice('other', source, [first], saved)).toBeNull();
+  expect(firstTaskReplyNotice(id, {...source, source_thread_id: id}, [first], saved)).toBeNull();
+  expect(firstTaskReplyNotice(id, source, [first], new Set())).toBeNull();
+  expect(firstTaskReplyNotice(id, source, [], saved)).toBeNull();
+  expect(firstTaskReplyNotice(id, source, [{...first, role: 'assistant'}], saved)).toBeNull();
+  expect(firstTaskReplyNotice(id, source, [first, {id: 'next', role: 'user'}], saved)).toBeNull();
+  expect(firstTaskReplyNotice(id, source, [first, {id: 'reply', role: 'assistant'}], saved)).toBeNull();
 });

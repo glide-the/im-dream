@@ -7,6 +7,7 @@
 // [Sync] 2026-10-31: recover one pre-header connection loss for fixed read-only authentication calls within the original deadline.
 // [Sync] 2026-11-01: retire failed Admin pools for later requests while draining existing tasks; preserve caller timeout classification.
 // [Sync] 2026-10-30: settle account login after dismissing its navigation sheet; close cancels, navigation completion rechecks the original session.
+// [Sync] 2026-12-21: seed each isolated login window with the local BFF cookies before loading or probing it.
 // [Sync] 2026-10-31: retain the login document during operation-bound system account authorization; pause Cookie observation through BFF handoff.
 // [Sync] 2026-10-29: bind MCP resource authorization to its operation and exact packaged callback through ASWebAuthenticationSession.
 // [Sync] 2026-10-29: project only Content-Type/Retry-After response metadata; Cookie/credential response headers stay native.
@@ -530,10 +531,8 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
                 reject("LOGIN_UNAVAILABLE", "登录页面暂时无法打开。", nil); return
             }
             while let presented = presenter.presentedViewController { presenter = presented }
-            let controller = MobileHostViewController(), navigation = UINavigationController()
-            controller.reactNativeHost = true
+            let controller = MobileHostViewController.accountLogin(), navigation = UINavigationController()
             controller.edgesForExtendedLayout = []
-            navigation.setViewControllers([controller], animated: false)
             let language = UserDefaults.standard.string(forKey: "ink-language") ?? Locale.preferredLanguages.first ?? "en"
             controller.title = language.hasPrefix("zh") ? "登录" : "Login"
             let closeTitle = language.hasPrefix("zh") ? "关闭" : "Close"
@@ -554,7 +553,7 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
                 navigation?.overrideUserInterfaceStyle = style
             }
             self.login = navigation; self.loginResolve = resolve; self.loginReject = reject; self.loginFinishing = false
-            let probe = NativeLoginSessionProbe(origin: origin) { [weak self, weak navigation] in
+            let probe = NativeLoginSessionProbe(origin: origin, store: controller.websiteDataStore.httpCookieStore) { [weak self, weak navigation] in
                 guard let self, let navigation, self.login === navigation else { return }
                 self.finishLogin(authenticated: true)
             }
@@ -576,8 +575,21 @@ final class InkRuntime: RCTEventEmitter, UIAdaptivePresentationControllerDelegat
                 if let error = state["authError"] as? [String: Any] { self?.sendEvent(withName: "InkAccountError", body: error) }
                 if state["authenticated"] as? Bool == true || state["loading"] as? Bool == false { probe.check() }
             }
-            presenter.present(navigation, animated: true) { probe.check() }
-            navigation.presentationController?.delegate = self
+            probe.prepareWindow { [weak self, weak presenter] in
+                guard let self, self.login === navigation, self.loginProbe === probe, !self.loginFinishing else { return }
+                guard let presenter, presenter.viewIfLoaded?.window?.windowScene === scene,
+                      scene.activationState == .foregroundActive, presenter.presentedViewController == nil else {
+                    self.finishLogin(authenticated: false, alreadyDismissed: true)
+                    return
+                }
+                navigation.setViewControllers([controller], animated: false)
+                presenter.present(navigation, animated: true) { [weak self] in
+                    guard let self, self.login === navigation, self.loginProbe === probe,
+                          !self.loginFinishing, !account.isHandlingNavigation else { return }
+                    probe.resume()
+                }
+                navigation.presentationController?.delegate = self
+            }
         }
     }
     private func finishLogin(authenticated: Bool, alreadyDismissed: Bool = false) {
@@ -771,13 +783,24 @@ final class NativeLoginSessionProbe: NSObject, WKHTTPCookieStoreObserver {
     private var checking = false
     private var changed = false
     private var task: URLSessionDataTask?
-    init(origin: URL, store: WKHTTPCookieStore = WKWebsiteDataStore.default().httpCookieStore,
+    init(origin: URL, store: WKHTTPCookieStore,
          session: URLSession = .shared, cookieStorage: HTTPCookieStorage = .shared, completed: @escaping () -> Void) {
         self.origin = origin; self.store = store; self.session = session; self.cookieStorage = cookieStorage; self.completed = completed
         super.init(); store.add(self)
     }
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { check() }
-    private func matches(_ cookie: HTTPCookie) -> Bool { cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == origin.host }
+    // Mirror BffLoginBoundary's host, path and protocol-specific handle and transaction names.
+    private func matches(_ cookie: HTTPCookie) -> Bool {
+        guard cookie.domain == origin.host, cookie.path == "/" else { return false }
+        let prefix = origin.scheme == "https" ? "__Host-" : ""
+        return cookie.name == prefix + "ink-dream-browser" || cookie.name == prefix + "ink-dream-login"
+    }
+    func prepareWindow(_ ready: @escaping () -> Void) {
+        // A change notification from the initial copy must never replace the native
+        // session with an empty or partially populated WebKit store.
+        pause()
+        copyNativeCookies(ready)
+    }
     func pause() { guard !stopped else { return }; paused = true; generation = UUID(); checking = false; changed = false; task?.cancel(); task = nil }
     func resume() { guard !stopped else { return }; paused = false; check() }
     func copyWebCookies(_ completed: @escaping () -> Void) {

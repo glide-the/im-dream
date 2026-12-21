@@ -1,3 +1,4 @@
+// [Sync] 2026-12-20: Supply the idle native task snapshot, source failures and refresh callback consumed by App.
 // [Sync] 2026-12-19: Prebundle the App projection once and bind the native artwork and optional view imports to the shared Web boundaries.
 // [Input] Actual App deletion callback, native history/session/activity hooks and explicit HTTP/Alert/visual-leaf fixtures.
 // [Output] Confirmation, cancellation, single DELETE, failure retry, selection race, account retirement and browser-reopen assertions.
@@ -39,7 +40,10 @@ import React,{useState} from 'react';export default function Gate({children}){co
   files:`export const createWorkspaceResources=()=>({});export const createMessageFileResources=()=>({});`,
   upload:`export const releaseNativeFiles=()=>{};`,
   close:`export const closeToolResultDocuments=async()=>{window.__appDeleteFixture.closures++;};`,
-  task:`export default function activity(){return {data:{links:{}}};}`,
+  task:`export default function activity(threadId){return {
+    threadId:threadId??'',data:{links:{source:null,created:[]}},failed:new Set(),
+    loading:false,revision:0,foreground:true,refresh(){},transport:(...args)=>window.fetch(...args)
+  };}`,
   top:`import React from 'react';import {View,Pressable,Text} from 'react-native';export default function Top({onToggleActivity,onNewChat}){return <View style={{flexDirection:'row'}}><Pressable accessibilityRole="button" onPress={onToggleActivity}><Text>Activity fixture</Text></Pressable><Pressable accessibilityRole="button" onPress={onNewChat}><Text>New fixture Chat</Text></Pressable></View>;}`,
   composer:`import React,{forwardRef,useState} from 'react';import {View,Text,TextInput} from 'react-native';export default forwardRef(function Composer({threadId},ref){const [draft,setDraft]=useState('');return <View><Text testID="fixture-selected-thread">{threadId||'none'}</Text><TextInput accessibilityLabel="Fixture unsent draft" value={draft} onChangeText={setDraft}/></View>;});`,
   messages:`import React from 'react';import {Text} from 'react-native';export default function Messages({messages}){return <Text>{messages.flatMap(message=>message.parts.filter(part=>part.type==='text').map(part=>part.text)).join(' ')}</Text>;}`,
