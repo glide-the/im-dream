@@ -1,3 +1,7 @@
+<!-- [Input] Dream binding, shared Chat execution and Gateway request identity. -->
+<!-- [Output] Runtime ownership and workflow lifecycle contracts. -->
+<!-- [Pos] Dream Agent architecture. -->
+<!-- [Sync] 2026-12-21: Document the non-replayable transport policy for keyed Gateway streams. -->
 # Dream Agent architecture
 
 ## Decision
@@ -73,12 +77,14 @@ Workflow activation execute the same production path in every deployment.
 Missing secrets, schema capabilities, plugin evidence or actor authority fail
 at their owning boundary; no broad environment gate substitutes for them.
 
-Claude Code transport retries are configured once in the shared SDK option
-assembly: `CLAUDE_CODE_MAX_RETRIES=3`. This retries a transient HTTP request
-inside the same canonical turn; it does not create a new Workflow Run, replay a
-user message, emit another terminal event or bypass Gateway quota decisions.
-Non-transient quota errors such as a daily Token limit remain terminal for that
-turn after Claude Code exhausts its transport policy.
+The shared SDK option assembly defaults to `CLAUDE_CODE_MAX_RETRIES=3`.
+For Gateway streams carrying a validated turn idempotency key,
+`apply_gateway_sdk_env_to_options` sets `CLAUDE_CODE_MAX_RETRIES=0`.
+The Gateway consumes each request body under the same turn root once.
+The first HTTP failure reaches the existing terminal event handler, including
+rate limits and connection failures. A subsequent tool step has a distinct
+body. A new user message has a distinct turn root. See the
+[Chat recovery flow](../claude-agent/claude-agent-streaming-thread-queue.md#首条消息与网关错误恢复).
 
 During `ClaudeAgentService.assemble_context`, a server-resolved Dream binding
 causes `ClaudeAgentContextBuilder` to append the normative `# Run-isolated

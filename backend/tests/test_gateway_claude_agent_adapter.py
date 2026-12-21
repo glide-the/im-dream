@@ -1,3 +1,7 @@
+# [Input] Gateway delegation, turn headers and SDK options.
+# [Output] Isolated credential and HTTP retry contracts.
+# [Pos] Admin Gateway adapter regression tests.
+# [Sync] 2026-12-21: Verify keyed streams preserve the first provider failure after SDK defaults are reapplied.
 from __future__ import annotations
 
 import json
@@ -79,7 +83,7 @@ def test_gateway_credentials_survive_the_sdk_runtime_defaults_reapply(tmp_path):
     """The SDK's second env merge must not restore a direct Provider token."""
 
     values = configured_environment()
-    options = Options()
+    options = Options(env={"CLAUDE_CODE_MAX_RETRIES": "3"})
     apply_gateway_sdk_env_to_options(
         options,
         DELEGATION_TOKEN,
@@ -92,6 +96,7 @@ def test_gateway_credentials_survive_the_sdk_runtime_defaults_reapply(tmp_path):
             (
                 "ANTHROPIC_AUTH_TOKEN=direct-provider-token-must-not-return",
                 "ANTHROPIC_BASE_URL=https://provider-bypass.example.test",
+                "CLAUDE_CODE_MAX_RETRIES=2",
             )
         ),
         encoding="utf-8",
@@ -103,9 +108,18 @@ def test_gateway_credentials_survive_the_sdk_runtime_defaults_reapply(tmp_path):
     assert options.env["ANTHROPIC_AUTH_TOKEN"] == DELEGATION_TOKEN
     assert options.env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
     assert options.env["ANTHROPIC_BASE_URL"] == values["INK_GATEWAY_BASE_URL"]
+    assert options.env["CLAUDE_CODE_MAX_RETRIES"] == "0"
     assert options.env["ANTHROPIC_CUSTOM_HEADERS"].startswith(
         "x-ink-turn-idempotency-key:"
     )
+
+
+def test_without_a_turn_key_gateway_preserves_transport_retry_policy():
+    options = Options(env={"CLAUDE_CODE_MAX_RETRIES": "2"})
+    apply_gateway_sdk_env_to_options(
+        options, DELEGATION_TOKEN, environment=configured_environment(),
+    )
+    assert options.env["CLAUDE_CODE_MAX_RETRIES"] == "2"
 
 
 def test_gateway_tombstones_parent_process_credentials_on_sdk_reapply(

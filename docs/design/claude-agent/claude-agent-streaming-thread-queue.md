@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-21: 记录网关流式请求的重试边界、对话错误提示及订阅入口。 -->
 <!-- [Input] Dream public Chat, ThreadFactory, Service, Runner, Admin Chat operations; Claude Agent SDK documentation rechecked 2026-09-27 and restored source inspected 2026-09-26. -->
 <!-- [Output] Thread input queue design, evidence boundaries, target flows, failure handling, and implementation review. -->
 <!-- [Pos] Current design for receiving input while a Dream Agent turn runs; task-session-tools.md owns independent task Tools. -->
@@ -240,6 +241,75 @@ stateDiagram-v2
 ```
 
 验收覆盖错误后读取唯一终态、只发送一次错误回调、缺少终态时保留待核对状态、后续恢复原 Claude 会话时按[原生转录规则](../multi-platform/cross-platform-chat-continuation.md#模型接口错误与原会话恢复)验证历史。历史待核对记录继续依赖原始回执。
+
+### 首条消息与网关错误恢复
+
+新对话的首条消息和后续消息共用发送入口。Admin Gateway 按轮次标识与完整请求体生成请求级幂等键。原流已受理后，重复提交相同请求体会得到 HTTP 409，首次连接失败信息可能被覆盖。更换幂等键会创建独立的模型请求和用量预留。选择保留原键，并在 `apply_gateway_sdk_env_to_options` 验证轮次标识后设置 `CLAUDE_CODE_MAX_RETRIES=0`。此设置仅控制带轮次标识的网关请求在命令行客户端内的传输重试，覆盖同类请求的限流重试。工具返回后的下一步保留独立请求体，用户主动发送新消息使用新的轮次标识。未绑定轮次的调用保留原重试设置。
+
+| 网关响应 | 对话事件中的 errorCode | 网页对话窗口 |
+| --- | --- | --- |
+| 503 PROVIDER_NETWORK_ERROR 或 502 UPSTREAM_CONNECTION_ERROR | GATEWAY_PROVIDER_UNREACHABLE | 说明暂时无法连接模型服务，保留已发送内容 |
+| 409 STREAM_REPLAY_NOT_SUPPORTED、REQUEST_IN_PROGRESS、REQUEST_ALREADY_COMPLETED | GATEWAY_STREAM_REPLAY_BLOCKED | 提示暂时无法获取本次回复，先重新加载核对。该状态未确认订阅额度或原请求结算结果 |
+| SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED | GATEWAY_TOKEN_ALLOWANCE_EXHAUSTED | 提示当前订阅周期可用额度不足 |
+
+以上错误沿用 `retryable=false`。客户端按结构化错误码选择文案，保留原消息、附件和已显示的部分回复。限流响应和未识别的 409、502、503 响应使用通用提示。请求标识、结算摘要、工作区路径和诊断文本留在服务端。网页错误卡中的“查看订阅与用量”在新标签页打开 `/story-workspace/subscription`，原对话保持打开。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant P as ChatPanel
+    participant S as ClaudeAgentService
+    participant R as ClaudeAgentRunner
+    participant G as Admin Gateway
+    U->>P: 新建对话并发送首条消息
+    P->>S: 提交消息与消息标识
+    S->>R: 使用已保存消息的轮次标识
+    R->>G: 请求流式回复
+    G-->>R: 返回内容与结束事件
+    R-->>S: 返回回复和唯一终态
+    S-->>P: 保存回复并结束本轮
+    P-->>U: 在原对话显示回复
+```
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant G as Admin Gateway
+    participant R as ClaudeAgentRunner
+    participant S as ClaudeAgentService
+    participant L as ChatMessageList
+    participant P as ChatPanel
+    G-->>R: 返回连接错误、流冲突或额度不足
+    R-->>S: 报告原始错误及终态接收情况
+    S-->>L: 发送安全错误码并结束本轮
+    L-->>U: 展示对应提示和两个操作
+    opt 查看订阅与用量
+        U->>L: 打开订阅页
+        L-->>U: 在新标签页查看当前用量
+    end
+    U->>P: 重新加载对话
+    P->>P: 读取历史和执行状态
+    alt 读取成功
+        P-->>U: 展示最新回复或失败状态
+    else 读取失败
+        P-->>U: 保留错误提示与重新加载入口
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: 提交消息
+    Waiting --> Ready: 回复完成
+    Waiting --> Alert: 模型请求失败或回复无法重放
+    Alert --> Alert: 新标签页查看订阅
+    Alert --> Checking: 重新加载对话
+    Checking --> Alert: 读取失败
+    Checking --> Waiting: 原轮次仍在执行
+    Checking --> Ready: 读取完成且对话空闲
+    Ready --> Waiting: 用户主动发送新消息
+```
+
+验收核对一次受理后的失败只产生一次传输请求、一次错误反馈和一个结束事件。模拟网关直接返回 409 时，错误卡显示回复核对指引。连接错误与额度不足分别显示对应原因。查看订阅和重新加载均无新增消息请求。下一条新对话可以独立完成首轮。
 
 ### 历史轮次摘要
 
