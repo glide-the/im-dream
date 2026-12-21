@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: Distinguish Gateway failures and open subscription details without leaving the conversation.
 // [Sync] 2026-12-20: Offer a history read for a saved first task question without an observed reply.
 // [Sync] 2026-12-18: Use per-card clipboard results and fixed dark-surface foregrounds for tool output.
 // [Sync] 2026-11-18: present existing Notion Read results outside loaded process disclosures with on-demand reading.
@@ -104,9 +105,34 @@ import { isNavigableUserMessage } from './chatTurnNavigationModel';
 import ScheduledTaskMarkerList from './ScheduledTaskMarker';
 import { decodeScheduledTaskMarker, type ScheduledTaskMarkerSnapshot } from './scheduledTaskMarkerModel';
 import { parseReflectionAnalysisPreview } from './reflectionAnalysisPreview';
-import type { StoryWorkspaceAnalysisSection } from '../../router/storyWorkspacePath';
+import { STORY_WORKSPACE_PATHS, type StoryWorkspaceAnalysisSection } from '../../router/storyWorkspacePath';
 
 import {getToolStatus,getToolOutputText,getEditorWriteOutput,parseTerminalOutput,isBuiltInWriteTool,readToolInput,resolveWriteInput,WRITE_PREVIEW_COLLAPSE_CHAR_LIMIT,WRITE_PREVIEW_COLLAPSE_LINE_LIMIT} from './toolPartPresentation';
+
+function gatewayTurnError(code: string | null) {
+  switch (code) {
+    case 'GATEWAY_STREAM_REPLAY_BLOCKED':
+      return {
+        kind: 'gateway-stream-replay-blocked',
+        title: 'chat.turnError.replyUnavailableTitle',
+        description: 'chat.turnError.replyUnavailableDescription',
+      };
+    case 'GATEWAY_PROVIDER_UNREACHABLE':
+      return {
+        kind: 'gateway-provider-unreachable',
+        title: 'chat.turnError.providerUnreachableTitle',
+        description: 'chat.turnError.providerUnreachableDescription',
+      };
+    case 'GATEWAY_TOKEN_ALLOWANCE_EXHAUSTED':
+      return {
+        kind: 'gateway-token-allowance-exhausted',
+        title: 'chat.turnError.allowanceExhaustedTitle',
+        description: 'chat.turnError.allowanceExhaustedDescription',
+      };
+    default:
+      return null;
+  }
+}
 
 interface ChatMessageListProps {
   messages: UIMessage[];
@@ -267,9 +293,7 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
   const isDreamArtifactSyncFailure = (
     errorCode === 'DREAM_ARTIFACT_SYNC_FAILED_AFTER_COMMIT'
   );
-  const isGatewayAllowanceExhausted = (
-    errorCode === 'GATEWAY_TOKEN_ALLOWANCE_EXHAUSTED'
-  );
+  const gatewayFailure = gatewayTurnError(errorCode);
   const isGatewayModelSelectionFailure = (
     errorCode === 'GATEWAY_MODEL_SELECTION_STALE'
     || errorCode === 'GATEWAY_MODEL_SELECTION_CONFLICT'
@@ -805,8 +829,8 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                 ? 'dream-auto-repair-failed'
                 : isDreamArtifactSyncFailure
                   ? 'dream-artifact-sync-failed'
-                  : isGatewayAllowanceExhausted
-                    ? 'gateway-token-allowance-exhausted'
+                  : gatewayFailure
+                    ? gatewayFailure.kind
                     : isGatewayModelSelectionFailure
                       ? 'gateway-model-selection-failed'
                       : 'generic'
@@ -832,8 +856,8 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                   ? 'chat.turnError.autoRepairFailedTitle'
                   : isDreamArtifactSyncFailure
                     ? 'chat.turnError.artifactSyncFailedTitle'
-                    : isGatewayAllowanceExhausted
-                      ? 'chat.turnError.allowanceExhaustedTitle'
+                    : gatewayFailure
+                      ? gatewayFailure.title
                       : isGatewayModelSelectionFailure
                         ? 'chat.turnError.modelSelectionFailedTitle'
                         : 'chat.turnError.genericTitle',
@@ -847,8 +871,8 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                   ? 'chat.turnError.autoRepairFailedDescription'
                   : isDreamArtifactSyncFailure
                     ? 'chat.turnError.artifactSyncFailedDescription'
-                    : isGatewayAllowanceExhausted
-                      ? 'chat.turnError.allowanceExhaustedDescription'
+                    : gatewayFailure
+                      ? gatewayFailure.description
                       : isGatewayModelSelectionFailure
                         ? 'chat.turnError.modelSelectionFailedDescription'
                         : 'chat.turnError.genericDescription',
@@ -873,6 +897,22 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
             >
               {t(isReloadingAfterError ? 'chat.turnError.reloading' : 'chat.turnError.reload')}
             </button>
+          ) : null}
+          {gatewayFailure ? (
+            <a
+              href={STORY_WORKSPACE_PATHS.subscription}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-block',
+                margin: '0.75rem 0.75rem 0',
+                color: 'var(--color-action-link)',
+                textDecoration: 'underline',
+                textUnderlineOffset: '0.2em',
+              }}
+            >
+              {t('chat.turnError.viewSubscription')}
+            </a>
           ) : null}
         </div>
       ) : null}

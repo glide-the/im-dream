@@ -1,3 +1,4 @@
+# [Sync] 2026-12-21: Separate Gateway stream conflicts and connection errors from allowance rejections.
 # [Sync] 2026-12-18: Checkpoint the native ordinary turn identity before claim and arm, clearing only after settlement.
 # [Sync] 2026-11-27: notify the local display when the pending confirmation set changes.
 # [Sync] 2026-11-27: 绑定可续期执行授权并依据已中断输入恢复原会话。
@@ -1401,14 +1402,42 @@ def _format_exception_for_sse(exc: BaseException | None) -> str:
 def _error_event_payload(exc: BaseException | None) -> dict[str, Any]:
     """Map known provider failures to stable public errors and redact internals."""
 
-    formatted = _format_exception_for_sse(exc)
-    if "SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED" in formatted:
+    # Parse only the SDK's provider envelope. Exception notes can include
+    # arbitrary stderr, paths and identifiers that must not influence the code.
+    _, _, detail = str(exc).partition(" | provider_detail: API Error: ")
+    status, _, body = detail.partition(" ")
+    if status in {"409", "429", "502", "503"}:
+        try:
+            envelope = json.loads(body)
+        except (ValueError, RecursionError):
+            envelope = None
+        error = envelope.get("error") if isinstance(envelope, dict) else None
+        code = error.get("code") if isinstance(error, dict) else body.strip()
+        if status == "409" and code in (
+            "STREAM_REPLAY_NOT_SUPPORTED", "REQUEST_IN_PROGRESS", "REQUEST_ALREADY_COMPLETED",
+        ):
+            return {
+                "errorText": "Reload the conversation to check the original reply before sending again.",
+                "errorCode": "GATEWAY_STREAM_REPLAY_BLOCKED",
+                "retryable": False,
+            }
+        if (status, code) in (
+            ("503", "PROVIDER_NETWORK_ERROR"), ("502", "UPSTREAM_CONNECTION_ERROR"),
+        ):
+            return {
+                "errorText": "The model service could not be reached.",
+                "errorCode": "GATEWAY_PROVIDER_UNREACHABLE",
+                "retryable": False,
+            }
+        return {"errorText": "The model request could not be completed.", "retryable": False}
+
+    if "SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED" in str(exc):
         return {
             "errorText": "The current subscription-period Token allowance is insufficient.",
             "errorCode": "GATEWAY_TOKEN_ALLOWANCE_EXHAUSTED",
             "retryable": False,
         }
-    return {"errorText": formatted}
+    return {"errorText": _format_exception_for_sse(exc)}
 
 
 def _attach_story_workspace_dream_assistant_source(

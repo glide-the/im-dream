@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: Explain Gateway reply recovery, model connection failures and the subscription link.
 // [Sync] 2026-12-20: Distinguish unsent card drafts from unconfirmed replies and label card removal.
 // [Sync] 2026-12-19: Name earlier-day loading and its pending state in the timeline.
 // [Sync] 2026-12-19: Provide a compact native preview and draft-management hint.
@@ -1205,6 +1206,11 @@ const resources = {
           autoRepairFailedDescription: 'The one automatic repair attempt did not pass the final workspace validation. Reload the conversation to review the retained repair message and latest state.',
           artifactSyncFailedTitle: 'Reply saved; workbench sync incomplete',
           artifactSyncFailedDescription: 'The Agent reply remains in this conversation, but Dream did not finish synchronizing the workbench. Reload the conversation to reconcile its latest persisted state; this will not resend your message.',
+          replyUnavailableTitle: 'Could not retrieve this reply (409)',
+          replyUnavailableDescription: 'Your message was saved. Reload the conversation to check for a reply before sending again.',
+          providerUnreachableTitle: 'Could not connect to the model service',
+          providerUnreachableDescription: 'Your message was saved. Reload the conversation to check for a reply. If none appears, try sending again later.',
+          viewSubscription: 'View subscription and usage',
           allowanceExhaustedTitle: 'Subscription Token allowance is insufficient',
           allowanceExhaustedDescription: 'Your message was saved, but the model could not complete a reply because this subscription period does not have enough available Tokens. Adjust the subscription allowance or model configuration, then reload the conversation before deciding whether to send again.',
           genericTitle: 'The message was not processed',
@@ -2520,6 +2526,11 @@ const resources = {
           autoRepairFailedDescription: '唯一一次自动修正未通过最终工作区校验。请重新加载对话，查看已保留的修正消息和最新状态。',
           artifactSyncFailedTitle: '回复已保存，工作台同步未完成',
           artifactSyncFailedDescription: 'Agent 回复已保留在当前对话中，但 Dream 未完成工作台同步。请重新加载对话以核对最新持久化状态；这不会重新发送消息。',
+          replyUnavailableTitle: '暂时无法获取本次回复（409）',
+          replyUnavailableDescription: '你的消息已保存。请重新加载对话，查看是否已有回复，再决定是否重新发送。',
+          providerUnreachableTitle: '暂时无法连接模型服务',
+          providerUnreachableDescription: '你的消息已保存。请重新加载对话查看回复。如果仍未收到回复，请稍后再发送。',
+          viewSubscription: '查看订阅与用量',
           allowanceExhaustedTitle: '当前订阅周期 Token 不足',
           allowanceExhaustedDescription: '你的消息已经保存，但当前订阅周期没有足够的可用 Token，模型未能完成回复。请调整订阅额度或模型配置，然后重新加载对话，再决定是否重新发送。',
           genericTitle: '消息处理未完成',

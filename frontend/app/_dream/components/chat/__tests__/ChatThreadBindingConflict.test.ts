@@ -1,3 +1,4 @@
+// [Sync] 2026-12-21: Verify the first reply error, read-only recovery and subscription navigation.
 // [Sync] 2026-11-27: 验证竞争拒绝、草稿保留、自动解锁及新输入提交。
 // [Sync] 2026-11-26: cover an unreconciled dispatch, rejected draft, and read-only status check.
 // [Input] Structured Dream binding-conflict SSE, a persisted user text/file message, and ChatPanel authoritative recovery callback.
@@ -25,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 
-test.use({ channel: 'chromium', viewport: { width: 390, height: 844 } });
+test.use({ channel: 'chrome', viewport: { width: 390, height: 844 } });
 
 async function reserveEphemeralPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -159,7 +160,7 @@ test('binding conflict keeps the submitted text and attachment while reload stay
 
   let agentPostCount = 0;
   let agentPostFinishedCount = 0;
-  let errorMode: 'binding' | 'auto-repair' | 'sync' | 'allowance' | 'reconciliation' = 'binding';
+  let errorMode: 'binding' | 'auto-repair' | 'sync' | 'allowance' | 'reconciliation' | 'replay' | 'network' = 'binding';
   let queueStatus: 'dispatching' | 'failed' | null = null;
   const diagnostics: string[] = [];
   page.on('console', (message) => {
@@ -219,6 +220,12 @@ test('binding conflict keeps the submitted text and attachment while reload stay
             type: 'error',
             errorText: 'Agent 回复已保存，但 Dream 工作区同步未完成。请重新加载对话核对工作台状态，无需重发消息。',
             errorCode: 'DREAM_ARTIFACT_SYNC_FAILED_AFTER_COMMIT',
+            retryable: false,
+          }
+        : errorMode === 'replay' || errorMode === 'network' ? {
+            type: 'error',
+            errorText: 'private provider_detail: req_fixture',
+            errorCode: errorMode === 'replay' ? 'GATEWAY_STREAM_REPLAY_BLOCKED' : 'GATEWAY_PROVIDER_UNREACHABLE',
             retryable: false,
           }
         : {
@@ -355,6 +362,8 @@ test('binding conflict keeps the submitted text and attachment while reload stay
     await expect(allowanceAlert).toContainText('模型未能完成回复');
     await expect(allowanceAlert).not.toContainText('SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED');
     await expect(allowanceAlert).not.toContainText('provider_detail');
+    const subscription = alert.getByRole('link', { name: '查看订阅与用量' });
+    await expect(subscription).toHaveAttribute('href', '/story-workspace/subscription');
 
     await expect.poll(() => agentPostFinishedCount).toBe(4);
     expect(diagnostics).toEqual([]);
@@ -380,6 +389,36 @@ test('binding conflict keeps the submitted text and attachment while reload stay
     expect(agentPostCount).toBe(5);
     await send.click();
     await expect.poll(() => agentPostCount).toBe(6);
+    await expect.poll(() => agentPostFinishedCount).toBe(6);
+
+    await page.context().route('**/story-workspace/subscription', route =>
+      route.fulfill({ contentType: 'text/html', body: '<title>Subscription</title>' }));
+    for (const [mode, title, posts] of [
+      ['replay', '暂时无法获取本次回复（409）', 7],
+      ['network', '暂时无法连接模型服务', 8],
+    ] as const) {
+      errorMode = mode;
+      await page.goto(`http://127.0.0.1:${harnessPort}/chat-thread-binding-conflict?${mode}`);
+      await expect(alert).toContainText(title);
+      await expect(alert).toContainText('你的消息已保存');
+      await expect(alert).not.toContainText(/不足|provider_detail|req_fixture|GATEWAY_/);
+      await expect(page.getByText('请根据附件重新梳理人物关系。')).toBeVisible();
+      await expect(page.getByText('人物关系分析.txt')).toBeVisible();
+      await expect.poll(() => agentPostFinishedCount).toBe(posts);
+      await expect(subscription).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      if (mode === 'replay') {
+        const popup = page.waitForEvent('popup');
+        await subscription.click();
+        const tab = await popup;
+        await expect(tab).toHaveURL(`http://127.0.0.1:${harnessPort}/story-workspace/subscription`);
+        await tab.close();
+        await expect(alert).toBeVisible();
+      }
+      await alert.getByRole('button', { name: '重新加载对话' }).click();
+      await expect(alert).toHaveCount(0);
+      expect(agentPostCount).toBe(posts);
+    }
     expect(diagnostics.filter((message) => !message.startsWith(
       'Failed to load resource: the server responded with a status of 409',
     ))).toEqual([]);

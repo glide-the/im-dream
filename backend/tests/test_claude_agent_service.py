@@ -1,3 +1,4 @@
+# [Sync] 2026-12-21: Verify safe stream replay, network and unknown Gateway error feedback.
 # [Sync] 2026-11-25: verify the projected Notion snapshot Read example uses only file_path.
 # [Sync] 2026-11-13: verify selected and empty Chat MCP snapshots independently of global connections.
 # [Sync] 2026-11-04: inject explicit continuation fixtures for legacy Service unit contracts.
@@ -3125,6 +3126,45 @@ class TestClaudeAgentServiceErrorFormatting(unittest.TestCase):
         self.assertEqual(frame["type"], "error")
         self.assertIn("Command failed with exit code 1", frame["errorText"])
         self.assertIn("sandbox_hint", frame["errorText"])
+
+    def test_make_error_cb_classifies_gateway_errors_without_exposing_the_request(self):
+        async def scenario(status, body):
+            queue = asyncio.Queue()
+            error = RuntimeError(
+                "Claude SDK AssistantMessage error: unknown | provider_detail: "
+                f"API Error: {status} {body}"
+            )
+            error.add_note("cwd=/private/fixture SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED")
+            await ClaudeAgentService._make_error_cb(queue)(error)
+            return _parse_sse(queue.get_nowait())
+
+        for status, code, expected in (
+            (409, "STREAM_REPLAY_NOT_SUPPORTED", "GATEWAY_STREAM_REPLAY_BLOCKED"),
+            (409, "REQUEST_IN_PROGRESS", "GATEWAY_STREAM_REPLAY_BLOCKED"),
+            (409, "REQUEST_ALREADY_COMPLETED", "GATEWAY_STREAM_REPLAY_BLOCKED"),
+            (503, "PROVIDER_NETWORK_ERROR", "GATEWAY_PROVIDER_UNREACHABLE"),
+            (502, "UPSTREAM_CONNECTION_ERROR", "GATEWAY_PROVIDER_UNREACHABLE"),
+            (409, "OTHER_CONFLICT", None),
+            (429, "REQUEST_RATE_LIMIT_EXCEEDED", None),
+            (503, "STREAM_REPLAY_NOT_SUPPORTED", None),
+            (409, ["STREAM_REPLAY_NOT_SUPPORTED"], None),
+        ):
+            with self.subTest(status=status, code=code):
+                body = json.dumps({
+                    "type": "error",
+                    "error": {"code": code, "message": "private STREAM_REPLAY_NOT_SUPPORTED"},
+                    "request_id": "req_fixture",
+                    "request": {"status": "settlement_failed", "outcome": "failed",
+                                "response_summary": {"usageKnown": False}},
+                })
+                frame = _run(scenario(status, body))
+                self.assertEqual(frame["type"], "error")
+                self.assertEqual(frame.get("errorCode"), expected)
+                self.assertIs(frame["retryable"], False)
+                self.assertNotRegex(frame["errorText"], "private|req_fixture|settlement|provider_detail")
+        truncated = _run(scenario(409, '{"error":{"code":"STREAM_REPLAY_NOT_SUPPORTED"'))
+        self.assertNotIn("errorCode", truncated)
+        self.assertNotIn("STREAM_REPLAY", truncated["errorText"])
 
     def test_make_error_cb_redacts_gateway_allowance_details(self):
         async def scenario():

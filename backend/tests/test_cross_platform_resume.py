@@ -1,3 +1,4 @@
+# [Sync] 2026-12-21: Verify first-turn Gateway failures and a fresh session with the installed Runtime.
 # [Sync] 2026-11-27: 覆盖同端与异端对孤立工具调用的历史恢复。
 # [Sync] 2026-11-26: restore stopped tool history and a confirmed failed user input through the installed Runtime.
 # [Sync] 2026-11-25: verify a synthetic API error leaves the native transcript intact and out of reply comparison.
@@ -336,6 +337,87 @@ class PreparationFailureContract(unittest.IsolatedAsyncioTestCase):
 
 
 class InstalledRuntimeContract(unittest.TestCase):
+    def test_failed_gateway_stream_is_not_replayed_and_new_chat_completes(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from claude_agent.service import ClaudeAgentService
+        from libs.claude_agent_kit import AgentRunOptions, AgentStreamingCallbacks
+        from libs.claude_agent_kit.server.agent_runner import ClaudeAgentRunner
+        from tests.fixtures.claude_agent_sandbox_fake_provider import _response
+
+        keys = [f"dream-turn-{char * 64}" for char in "abc"]
+        received = []
+
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["content-length"]))
+                key = self.headers.get("x-ink-turn-idempotency-key")
+                received.append(key)
+                if key == keys[2]:
+                    status = 200
+                    payload = _response(request_number=len(received), use_tool=False, final_text="Received")
+                else:
+                    # The first key fails before a reply. Reusing it would
+                    # replace the original 503 with the Gateway replay error.
+                    status = 503 if key == keys[0] and received.count(key) == 1 else 409
+                    code = "PROVIDER_NETWORK_ERROR" if status == 503 else "STREAM_REPLAY_NOT_SUPPORTED"
+                    payload = json.dumps({
+                        "type": "error", "request_id": "req_fixture",
+                        "error": {"type": "upstream_error" if status == 503 else "invalid_request_error",
+                                  "code": code, "message": "fixture failure"},
+                    }).encode()
+                self.send_response(status)
+                self.send_header("content-type", "text/event-stream" if status == 200 else "application/json")
+                self.send_header("content-length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        async def send(cwd, key):
+            cwd.mkdir()
+            errors = asyncio.Queue()
+            options = AgentRunOptions(
+                thread_id=None, user_message="Please reply with Received.", model="fixture-model",
+                cwd=str(cwd), claude_config_home=str(cwd / ".claude-home"),
+                claude_tmp_workspace=str(cwd), tool_choice="none", max_turns=1,
+                gateway_access_token="idg_" + "d" * 43, gateway_idempotency_key=key,
+            )
+            callbacks = AgentStreamingCallbacks(
+                on_text_delta=lambda _: None, on_error=ClaudeAgentService._make_error_cb(errors),
+            )
+            async with asyncio.timeout(45):
+                result = await ClaudeAgentRunner().run_streaming(options, callbacks)
+            self.assertTrue(result.sdk_terminal_received)
+            if key == keys[2]:
+                self.assertTrue(result.success)
+                self.assertEqual(result.full_text, "Received")
+                self.assertTrue(errors.empty())
+            else:
+                self.assertFalse(result.success)
+                self.assertEqual(errors.qsize(), 1)
+                event = errors.get_nowait()
+                expected = "GATEWAY_PROVIDER_UNREACHABLE" if key == keys[0] else "GATEWAY_STREAM_REPLAY_BLOCKED"
+                self.assertEqual(event.data["errorCode"], expected)
+                self.assertNotIn("req_fixture", event.data["errorText"])
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server, tempfile.TemporaryDirectory(
+            prefix="ink-fresh-gateway-",
+        ) as tmp, patch.dict(os.environ, {
+            "INK_GATEWAY_ENABLED": "1", "INK_GATEWAY_SERVICE_KEY": "gw_" + "x" * 43,
+            "INK_GATEWAY_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "INK_LOAD_DATABASE_URL_FROM_ENV_FILE": "0",
+        }):
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for index, key in enumerate(keys):
+                    asyncio.run(send(Path(tmp).resolve() / str(index), key))
+                    self.assertEqual(received, keys[:index + 1])
+            finally:
+                server.shutdown()
+                worker.join(5)
+
     def test_parallel_meta_and_saved_stopped_text_resume_without_replay(self):
         self._resume(False, stopped_text=True)
     def test_text_resume(self):

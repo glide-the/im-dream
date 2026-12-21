@@ -1,3 +1,4 @@
+# [Sync] 2026-12-21: Keep the first HTTP failure for non-replayable Gateway streams.
 # [Sync] 2026-10-10: bind image operation/model ownership and preserve real call identity through original authorization, files and history.
 # [Input] SDK options, an Admin-issued entity delegation and server-owned Gateway routing.
 # [Output] Force Claude Code through Admin Gateway with an entity-bound opaque bearer.
@@ -75,8 +76,10 @@ def apply_gateway_sdk_env_to_options(
             raise AdminGatewayConfigurationError(
                 "Gateway turn idempotency key is invalid"
             )
-        # The Gateway derives request-level keys from the stable turn root and
-        # exact body, so a multi-step tool loop remains distinct and retryable.
+        # The Gateway consumes a key derived from this root and the exact body.
+        # A transport retry cannot replay that stream and masks its first error
+        # with 409. Distinct tool steps still have their own request bodies.
+        env["CLAUDE_CODE_MAX_RETRIES"] = "0"
         headers.append(f"x-ink-turn-idempotency-key: {gateway_idempotency_key}")
     if gateway_image_turn_key is not None:
         if re.fullmatch(r"dream-turn-[0-9a-f]{64}", gateway_image_turn_key) is None:
