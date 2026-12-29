@@ -1,8 +1,9 @@
+// [Sync] 2026-12-27: Check token navigation, one-time display and cleanup through the native back action.
 // [Sync] 2026-12-20: Check MCP directory failures and recovery after an unavailable capability check.
 // [Sync] 2026-12-20: Distinguish unknown, last-read and empty Notion summaries across retry and AppState changes.
 // [Sync] 2026-11-03: assert Kastention / 卡片结构 display names; preserve fixture-owned names, IDs, routes and business payloads.
 // [Input] Production Settings/resource-owner composition, original DTOs and explicit native module/HTTP fixtures.
-// [Output] Six-category/Work/Calendar navigation, retained Chat state and account-scoped OAuth/read lifecycles.
+// [Output] Settings category/Work/Calendar navigation, retained Chat state and account-scoped OAuth/read lifecycles.
 // [Pos] Provider-free technical qualification; actual system browser, native build and real business remain separate acceptance.
 // [Sync] 2026-11-01: use the shared fixture's published Memory/Product export names.
 import {expect,test,type Page} from '@playwright/test';
@@ -24,6 +25,11 @@ const operation=id=>({id,server_name:'original-mcp',state:'exchanging_code',auth
 async function transport(input,init={}){
  const path=new URL(String(input),'http://fixture.invalid').pathname,method=init.method||'GET',body=init.body?JSON.parse(init.body):null;f.calls.push({path,method,body,headers:Object.fromEntries(new Headers(init.headers))});
  if(f.holdReads&&method==='GET')return new Promise((resolve,reject)=>{const abort=()=>{f.readAborted++;reject(Error('fixture read aborted'));};init.signal?.addEventListener('abort',abort,{once:true});if(init.signal?.aborted)abort();});
+ if(path==='/api/settings/tokens'){
+  if(method==='GET')return Response.json({items:f.tokenItem?[f.tokenItem]:[]});
+  f.tokenItem={id:'779a1937-62e4-451e-b63c-93e8e7a0207e',label:body.label,permission:body.permission,created_at:'2026-12-26T00:00:00Z',expires_at:'2030-01-01T00:00:00Z',revoked_at:null,last_used_at:null};
+  return Response.json({item:f.tokenItem,token:'dpt_'+'b'.repeat(43)});
+ }
  if(path==='/api/system-config'){if(method==='PUT')Object.assign(config,body);return Response.json(config);}
  if(path==='/api/gateway/models')return Response.json({defaultModelAlias:'chat-a',data:[{modelAlias:'chat-a',displayName:'Original Chat',protocol:'openai',capabilities:{chat:true,tools:true},contextWindow:null,maxOutputTokens:null,enabled:true,callable:true,availability:'included',requiredPlanCode:null,upgradeHint:null,images:off,responsesImage:off}]});
  if(path==='/api/memory/behavior')return Response.json(initial);
@@ -51,11 +57,34 @@ test.beforeEach(async({page})=>{const errors:string[]=[];failures.set(page,error
 test.afterEach(async({page})=>{expect(failures.get(page)).toEqual([]);});
 const facts=(page:Page)=>page.evaluate(()=>{const f=(window as any).__settingsNav,p=(window as any).__resourcePlatform;return {calls:f.calls,results:f.results,pending:f.pending(),prompts:p.prompts.map((value:any)=>value.operationId),cancelled:p.cancelled,expired:f.expired};});
 async function owner(page:Page){await page.goto(base+'?owner=1');await expect(page.getByText('Resource owner fixture ready',{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).__settingsNav.makeOwner('a','7'));}
-test('native Settings opens all six categories and preserves the original Chat draft',async({page})=>{
- await page.goto(base);await expect(page.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();for(const name of ['General','Subscription','Work','Memory responses','AI models','About'])await expect(page.getByRole('button',{name,exact:true})).toBeVisible();
+test('native Settings opens its categories and preserves the original Chat draft',async({page})=>{
+ await page.goto(base);await expect(page.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();for(const name of ['General','Subscription','Work','Memory responses','AI models','Token distribution','About'])await expect(page.getByRole('button',{name,exact:true})).toBeVisible();
  for(const name of ['General','Subscription','Memory responses','AI models','About']){await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('button',{name:/back/i}).first()).toBeVisible();await page.getByRole('button',{name:/back/i}).first().click();await expect(page.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();}
  await page.getByRole('button',{name:'Work',exact:true}).click();await expect(page.getByRole('tablist',{name:'Work management categories',exact:true}).getByRole('tab')).toHaveText(["Kastention",'Resource links','Plugins']);await page.getByRole('tab',{name:'Plugins',exact:true}).click();await expect.poll(async()=>((await facts(page)).calls.filter((call:any)=>call.path==='/api/claude-plugins/installations').length)).toBe(1);await page.getByRole('button',{name:'Back',exact:true}).click();
  await page.evaluate(()=>(window as any).__settingsNav.logoutFails=true);await page.getByRole('button',{name:'Logout',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('退出失败，请重试。');await expect(page.getByRole('textbox',{name:'Existing Chat draft'})).toHaveValue('Original unsent Chat draft');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('native Token distribution opens directly and discards its one-time value on exit',async({page})=>{
+ await page.goto(base);
+ const button=(name:string)=>page.getByRole('button',{name,exact:true});
+ const tokens=button('Token distribution');
+ await expect(tokens).toBeVisible();
+ const menu=await page.getByRole('button').allTextContents();
+ expect(menu.slice(menu.indexOf('AI models'),menu.indexOf('AI models')+3)).toEqual(['AI models','Token distribution','About']);
+ await button('General').click();
+ await expect(tokens).toBeHidden();
+ await button('Back').first().click();
+ expect((await facts(page)).calls.filter((c:any)=>c.path==='/api/settings/tokens')).toHaveLength(0);
+ await page.getByRole('textbox',{name:'Search settings',exact:true}).fill('Quest');
+ await tokens.click();
+ await page.getByRole('textbox',{name:'Name',exact:true}).fill('Test client');
+ await button('Create token').click();
+ const secret=page.getByText('dpt_'+'b'.repeat(43),{exact:true});
+ await expect(secret).toBeVisible();
+ await button('Back').first().click();
+ await expect(secret).toHaveCount(0);
+ await tokens.click();
+ await expect(page.getByText('Test client · Read only · Active',{exact:true})).toBeVisible();
+ await expect(secret).toHaveCount(0);
 });
 test('native Settings search and Calendar resources intent reach the original resources pages',async({page})=>{
  await page.goto(base);await page.getByRole('textbox',{name:'Search settings',exact:true}).fill('notion');await page.getByRole('button',{name:'Resource links',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();await page.getByRole('button',{name:'Notion',exact:true}).click();await expect(page.getByRole('heading',{name:'Notion CLI',exact:true})).toBeVisible();await expect(page.getByRole('tab')).toHaveCount(0);await page.getByRole('button',{name:'← 资源',exact:true}).click();await expect(page.getByRole('heading',{name:'资源链接',exact:true})).toBeVisible();

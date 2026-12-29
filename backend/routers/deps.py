@@ -1,3 +1,4 @@
+# [Sync] 2026-12-26: restrict personal Bearer credentials to explicit Agent routes before exchange.
 # [Sync] 2026-11-18: time authentication across the original threadpool and Admin boundary.
 # [Sync] 2026-10-13: allow an original caller request ID at the existing Admin operation boundary.
 #!/usr/bin/env python3
@@ -77,7 +78,16 @@ async def get_admin_current_user(
     required_scopes = frozenset({"dream:read" if request.method in {"GET", "HEAD", "OPTIONS"} else "dream:write"})
     try:
         with span("dream.authentication"):
-            actor = await run_in_threadpool(owner.authenticate, credentials.credentials, request_id, required_scopes=required_scopes)
+            authenticate = owner.authenticate
+            if credentials.credentials.startswith("dpt_"):
+                from services.admin_data.personal_tokens import PERSONAL_ROUTES
+                if not re.fullmatch(r"dpt_[A-Za-z0-9_-]{43}", credentials.credentials):
+                    raise HTTPException(status_code=401, detail="PERSONAL_TOKEN_INVALID")
+                template = getattr(request.scope.get("route"), "path", None)
+                if template not in PERSONAL_ROUTES.get(request.method, ()):
+                    raise HTTPException(status_code=403, detail="PERSONAL_TOKEN_DENIED")
+                authenticate = owner.authenticate_personal
+            actor = await run_in_threadpool(authenticate, credentials.credentials, request_id, required_scopes=required_scopes)
     except AdminDataError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from None
     request.state.admin_request_actor = actor

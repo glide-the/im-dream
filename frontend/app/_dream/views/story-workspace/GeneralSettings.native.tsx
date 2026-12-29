@@ -1,3 +1,5 @@
+// [Sync] 2026-12-27: Keep token controls in the dedicated Settings category.
+// [Sync] 2026-12-26: unmount one-time credentials when leaving General.
 // [Sync] 2026-12-18: Serialize General theme saves per session and retry the failed selection in place.
 // [Input] Original General settings fields, theme preference and authenticated HTTP.
 // [Output] Native language, appearance and Energy Bar controls with the original persistence scopes.

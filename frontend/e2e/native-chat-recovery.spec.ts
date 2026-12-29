@@ -1,3 +1,4 @@
+// [Sync] 2026-12-22: Verify model connection errors against the original failed input before offering a manual send.
 // [Sync] 2026-12-18: verify failed user-only dispatch, retained draft, explicit follow-up and conflicting receipts.
 // [Sync] 2026-11-27: Validate iOS recovery against the submitted message, active turn, input receipt and saved assistant outcome.
 // [Input] Production native Chat hook, original composer state, iOS Settings adapter and public HTTP/SSE DTOs.
@@ -65,6 +66,13 @@ async function stream(path,init={}) {
  let release;const wait=new Promise(resolve=>release=resolve),reader={release,cancelled:false};f.readers.push(reader);
  return {status:200,cancel(){reader.cancelled=true;if(!f.holdCancelled)release();},chunks:(async function*(){
    yield frame({type:'message-metadata',turnId});
+   if(f.providerFailure){
+    const mode=f.providerFailure;f.providerFailure=null;
+    if(mode==='missing')f.loseLocalRuntime();else f.interrupt(mode==='conflict');
+    yield frame({type:'error',errorCode:'GATEWAY_PROVIDER_UNREACHABLE',errorText:'The model service could not be reached.',retryable:false});
+    yield frame({type:'finish',finishReason:'error'});
+    return;
+   }
    yield frame({type:'text-delta',delta:'Live partial reply'});
    await wait;
    yield frame({type:'text-delta',delta:' STALE READER'});
@@ -146,6 +154,25 @@ test('reopening after local runtime loss reads a user-only tail without inventin
  await expect.poll(async()=>{const current=await state(page);return {id:current.threadId,running:current.running,unknown:current.unknown,outcome:current.recoveryOutcome};}).toEqual({id:'app04-thread',running:false,unknown:true,outcome:'unknown'});
  expect((await state(page)).messages.map((message:any)=>message.role)).toEqual(['user']);await expect(page.getByLabel('Draft',{exact:true})).toHaveValue('Keep a separate unsent draft');expect(await agentPosts(page)).toHaveLength(1);expect((await calls(page)).filter(call=>call.path.endsWith('/stream')&&call.method==='GET')).toHaveLength(0);
 });
+for(const mode of ['matched','missing','conflict'])test('model connection failure with '+mode+' input receipt',async({page})=>{
+ await page.evaluate(mode=>{(window as any).__recoveryFixture.providerFailure=mode;},mode);
+ await send(page);
+ await expect.poll(async()=>(await state(page)).recoveryOutcome).toBe(mode==='matched'?'providerUnreachable':'unknown');
+ expect((await state(page)).unknown).toBe(mode!=='matched');
+ await expect(page.getByLabel('Draft',{exact:true})).toHaveValue('One explicit submission');
+ expect(await agentPosts(page)).toHaveLength(1);
+ if(mode!=='matched')return;
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect.poll(async()=>(await agentPosts(page)).length).toBe(2);
+ const [first,second]=await agentPosts(page);
+ expect(second.body.message.id).not.toBe(first.body.message.id);
+ expect(second.body.message.parts).toEqual(first.body.message.parts);
+ expect((await state(page)).recoveryOutcome).toBeNull();
+ await page.evaluate(()=>{const f=(window as any).__recoveryFixture;f.complete();f.releaseReaders();});
+ await expect.poll(async()=>(await state(page)).recoveryOutcome).toBe('completed');
+ expect(await agentPosts(page)).toHaveLength(2);
+});
+
 test('failed dispatch after process death releases the original composer for one new message',async({page})=>{
  await send(page);await page.getByLabel('Draft',{exact:true}).fill('Send this after restart');
  await expect.poll(()=>page.evaluate(()=>(window as any).__recoveryFixture.readSettings())).toContain('Send this after restart');

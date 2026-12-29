@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [Sync] 2026-12-26: mount authenticated personal token settings.
 # [Input] Typed Admin current-user identity and legacy localStorage import requests.
 # [Output] Current profile, Registry101 import/first-login routes and retired local-auth responses.
 # [Pos] Auth product adapter; Admin/BFF alone execute login, account creation and session revocation.
@@ -39,7 +40,10 @@ class _AuthRoute(SafeRequestValidationRoute):
     validation_error_detail = "Invalid authentication request"
 
 
+from .personal_tokens import router as personal_tokens_router
+
 router = APIRouter(route_class=_AuthRoute)
+router.include_router(personal_tokens_router)
 logger = logging.getLogger(__name__)
 _MAX_SAFE_INTEGER = 9_007_199_254_740_991
 ParsedT = TypeVar("ParsedT")
@@ -360,7 +364,7 @@ async def get_current_user_info(
     """
     Get current user info from token.
 
-    Requires an Admin OAuth bearer; browser BFF injects it after handle resolution.
+    Accepts an Admin login or a scoped Dream personal access token.
     """
     return await run_in_threadpool(_get_current_user_info, current_user, owner, request.state.admin_request_id)
 

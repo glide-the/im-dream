@@ -1,3 +1,4 @@
+// [Sync] 2026-12-22: Show confirmed model connection failures beside the editable draft.
 // [Sync] 2026-12-20: Keep only the foremost chat accessible and offer an idle history read without dispatching a turn.
 // [Sync] 2026-12-20: Position the side-chat keyboard relative to its sheet and keep Close opposite the default overlay.
 // [Sync] 2026-12-20: Limit editor avoidance to the uncovered Chat viewport, including the active side conversation.
@@ -160,6 +161,7 @@ function Business({ownerId,logout,refreshSession,initialThreadId,onClose,initial
     :session.error?'会话状态待核对，请重试读取。':null;
   const settlement=session.recovering?'正在核实上次任务'
     :session.recoveryOutcome==='completed'?'任务已完成'
+    :session.recoveryOutcome==='providerUnreachable'?t('chat.turnError.providerUnreachableRetry')
     :session.recoveryOutcome==='interrupted'?'任务已中断'
     :session.backgroundDenied&&session.running?'请保持应用打开以继续处理':null;
   const colors=useInkColors();

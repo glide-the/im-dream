@@ -1,3 +1,4 @@
+// [Sync] 2026-12-27: Keep Token distribution inside the Settings shell and preserve its return target.
 // [Sync] 2026-12-18: Preserve the current account's stable route when moving through Settings and returning to the app.
 // [Sync] 2026-11-12: render external links inside the existing Settings shell.
 // [Sync] 2026-11-03: retain the visited Chat subtree during authenticated route navigation.
@@ -216,6 +217,7 @@ function renderStoryWorkspaceRoute(
     case 'settings-external-links':
     case 'settings-behavior':
     case 'settings-model':
+    case 'settings-tokens':
     case 'settings-about':
       return renderSettings
         ? renderSettings(storyWorkspaceSettingsSectionForRoute(match.route), onNavigate, onBackToApp)
@@ -459,6 +461,7 @@ export function StoryWorkspaceRouter({
     || activeRoute === 'settings-external-links'
     || activeRoute === 'settings-behavior'
     || activeRoute === 'settings-model'
+    || activeRoute === 'settings-tokens'
     || activeRoute === 'settings-about'
     || activeRoute === 'subscription';
   const { user } = useAuth();

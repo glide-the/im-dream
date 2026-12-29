@@ -1,3 +1,5 @@
+// [Sync] 2026-12-27: Check direct issuance after AI models, search, exit and deep-link reload.
+// [Sync] 2026-12-26: test token lifecycle in the mounted General settings and authenticated transport.
 // [Sync] 2026-12-19: Verify the mounted Web host, root theme listener and full-height paper after system changes.
 // [Sync] 2026-12-19: Match authenticated default Voice and bulk Deck catalog reads across login, reload and migration.
 // [Sync] 2026-12-18: Exercise rejected device writes, ordered General PUTs, explicit retry and persistence on reload.
@@ -315,4 +317,103 @@ test('Web application frame follows system appearance through a reload without o
   await page.emulateMedia({colorScheme:'light'});
   expect(await appearance('light')).toBe(light);
   expect(state.diagnostics).toEqual([]);
+});
+
+test('Personal tokens show the secret once, extend and revoke on narrow and wide screens', async ({page}) => {
+  await fixture(page);
+  await page.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {value: {
+      writeText: async (value: string) => {copied = value;},
+      readText: async () => copied,
+    }});
+  });
+  const id = '68f906b0-9d09-4c4c-ad64-f7d93a49586e';
+  const secret = 'dpt_' + 'a'.repeat(43);
+  let item = {id, label: 'Quest', permission: 'agent', created_at: '2026-01-01T00:00:00Z',
+    expires_at: '2030-01-01T00:00:00Z', revoked_at: null as string | null, last_used_at: null};
+  let created = false;
+  let failFirstRenewal = true;
+  let reads = 0;
+  await page.route('**/api/settings/tokens**', async route => {
+    const req = route.request();
+    expect((await req.allHeaders()).authorization).toBe('Bearer language-access');
+    if (req.method() === 'GET') {
+      reads++;
+      return route.fulfill({json: {items: created ? [item] : []}});
+    }
+    if (req.url().endsWith('/renew')) {
+      expect(req.postDataJSON()).toEqual({days: 7});
+      if (failFirstRenewal) {
+        failFirstRenewal = false;
+        return route.fulfill({status: 503, json: {}});
+      }
+      item = {...item, expires_at: '2030-01-08T00:00:00Z'};
+    } else if (req.url().endsWith('/revoke')) {
+      item = {...item, revoked_at: '2026-01-02T00:00:00Z'};
+    } else {
+      expect(req.postDataJSON()).toEqual({label:'Quest',permission:'agent',days:7});
+      created = true;
+      return route.fulfill({json:{item, token: secret}});
+    }
+    return route.fulfill({json: {item}});
+  });
+  await page.goto(SETTINGS_URL);
+  await login(page);
+  const card = page.locator('.dream-tokens');
+  const click = (name: string) => card.getByRole('button', {name,exact:true}).click();
+  const nav = page.getByRole('navigation', {name:'Settings categories navigation'});
+  const section = nav.getByRole('button', {name:'Token distribution',exact:true});
+  const names = await nav.getByRole('button').allTextContents();
+  expect(names.slice(-3)).toEqual(['AI models','Token distribution','About']);
+  expect(reads).toBe(0);
+  await expect(card).toHaveCount(0);
+  const search = page.getByRole('searchbox', {name:'Search settings'});
+  for (const alias of ['令牌', 'Quest', 'Token 分发']) {
+    await search.fill(alias);
+    await expect(nav.getByRole('button')).toHaveCount(1);
+    await expect(section).toBeVisible();
+  }
+  await search.clear();
+  await section.click();
+  await expect(page).toHaveURL(SETTINGS_URL + '/tokens');
+  await expect(section).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('heading', {name:'Token distribution'})).toBeVisible();
+  await expect(card.getByRole('combobox', {name:'Access',exact:true})).toHaveValue('read');
+  await expect(card.getByRole('combobox', {name:'Create or extend by'})).toHaveValue('30');
+  await expect(card.getByRole('button', {name:'Create token'})).toBeDisabled();
+  await card.getByLabel('Name', {exact:true}).fill('Quest');
+  await card.getByRole('combobox', {name:'Access',exact:true}).selectOption('agent');
+  await card.getByRole('combobox', {name:'Create or extend by'}).selectOption('7');
+  await click('Create token');
+  await expect(card.getByLabel('New token')).toHaveValue(secret);
+  await page.setViewportSize({width:375,height:812});
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await click('Copy token');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
+  await click('Done and hide');
+  await expect(card.getByLabel('New token')).toHaveCount(0);
+  expect(await page.evaluate(v=>JSON.stringify([localStorage,sessionStorage]).includes(v),secret)).toBe(false);
+  await click('Extend by 7 days');
+  await expect(card.getByRole('alert')).toContainText('Refresh');
+  await expect(card.getByRole('button', {name:'Extend by 7 days'})).toHaveCount(0);
+  await click('Refresh');
+  await click('Extend by 7 days');
+  await expect(card.getByText('Expiration extended.')).toBeVisible();
+  await click('Revoke');
+  await click('Cancel');
+  await click('Revoke');
+  await click('Confirm revocation');
+  await expect(card.getByText('Run Agent · Revoked')).toBeVisible();
+  await nav.getByRole('button', {name:'General', exact:true}).click();
+  await expect(card).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(SETTINGS_URL + '/tokens');
+  await page.reload();
+  await expect(section).toHaveAttribute('aria-current','page');
+  await expect(card.getByText('Run Agent · Revoked')).toBeVisible();
+  await click('Refresh');
+  await expect(card.getByLabel('New token')).toHaveCount(0);
+  await expect(card.getByRole('button',{name:'Revoke',exact:true})).toHaveCount(0);
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });

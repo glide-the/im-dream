@@ -1,3 +1,4 @@
+// [Sync] 2026-12-22: Identify a model connection failure only after reconciling its own failed input.
 // [Sync] 2026-12-20: Report an unconfirmed launch separately from an explicit task failure.
 // [Sync] 2026-12-18: accept a matched failed dispatch with a user-only history tail after iOS process loss.
 // [Sync] 2026-11-27: share one input snapshot for iOS submission receipts and cross-device queue ownership.
@@ -46,7 +47,7 @@ import {confirmToolCall,resolvePendingToolConfirmation,resolveToolName,resolveSa
 import type {NativeChatRecovery,NativeChatSubmission} from './nativeChatRecovery.native';
 
 const iosRecovery=Platform.OS==='ios';
-type RecoveryOutcome='completed'|'interrupted'|'unknown';
+type RecoveryOutcome='completed'|'interrupted'|'providerUnreachable'|'unknown';
 const empty=()=>({threadId:null as string|null,thread:undefined as ClaudeThreadRecord|undefined,messages:[] as UIMessage[],historicalMessageIds:new Set<string>() as ReadonlySet<string>,running:false,posting:false,preparing:false,recovering:false,stopping:false,previewing:false,unknown:false,error:null as string|null,
   recoveryOutcome:null as RecoveryOutcome|null,backgroundDenied:false,
   nextCursor:null as string|null,hasMore:false,loadingOlder:false,queue:[] as ThreadInputEntry[],localOwner:false,remoteRunning:false,queueError:null as string|null,queueChecking:false,editDraftRecovery:null as {id:string;text:string}|null,editRetrying:false,settled:new Set<string>() as ReadonlySet<string>,runtimePending:new Set<string>() as ReadonlySet<string>});
@@ -69,6 +70,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
   const listeners=new Set<()=>void>();
   let queueReader:ReturnType<typeof createThreadInputReader>|undefined;
   let observing=options.visible!==false, anchor:NativeChatSubmission|undefined, stoppedMessageId:string|undefined;
+  let unreachableMessageId:string|undefined;
   let submitted:ClaudeThreadSubmission|undefined;
   function setState(patch:typeof state|((value:typeof state)=>typeof state)) {
     state=typeof patch==='function'?patch(state):patch;current.current=state;snapshotCache=undefined;
@@ -134,8 +136,21 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       const events:BackendEvent[]=[];
       for(const event of coalesceClaudeAgentSseEvents(parseClaudeAgentSseBuffer(frames))) {
         if(submission)observeClaudeThreadSubmission(submission,event.type==='finish'?'terminal':'accepted');
+        if(event.type==='message-metadata' && typeof event.turnId==='string' && event.turnId &&
+          submission && active(id,version) && anchor?.messageId===submission.messageId && !anchor.turnId){
+          anchor={...anchor,turnId:event.turnId};
+          recovery?.rememberSubmission(id,anchor);
+        }
         if(!submission && event.type==='data-continuation' && event.state==='ready' && active(id,version))refreshQueueInBackground(id);
-        if(event.type==='error'){submissionFailed=true;remoteConflict=event.errorCode==='CHAT_CONTINUATION_BUSY';if(event.retryable===true||remoteConflict)preparationRejected=true;}
+        if(event.type==='error'){
+          submissionFailed=true;
+          remoteConflict=event.errorCode==='CHAT_CONTINUATION_BUSY';
+          if(event.retryable===true||remoteConflict)preparationRejected=true;
+          if(event.errorCode==='GATEWAY_PROVIDER_UNREACHABLE' && active(id,version) && anchor &&
+            (submission ? submission.messageId===anchor.messageId : replayTurnId && replayTurnId===anchor.turnId)){
+            unreachableMessageId=anchor.messageId;
+          }
+        }
         events.push(event);
         if(event.type==='finish'){terminal=true;break;}
       }
@@ -220,10 +235,14 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
         else if(matching&&entry?.status==='failed'&&!unresolvedTool&&!savedWaiting&&
           (facts?.turnStatus==='cancelled'||stoppedMessageId===anchor.messageId||
             (!snapshot.running&&snapshot.status!==null&&!result&&
-              snapshot.messages.some(message=>message.role==='user'&&message.id===entry.message_id))))outcome='interrupted';
+              snapshot.messages.some(message=>message.role==='user'&&message.id===entry.message_id)))){
+          outcome=!result && unreachableMessageId===anchor.messageId && stoppedMessageId!==anchor.messageId
+            ? 'providerUnreachable' : 'interrupted';
+        }
         else outcome='unknown';
         if(outcome!=='unknown'){
           recovery?.settleSubmission(id,anchor.messageId);
+          unreachableMessageId=undefined;
           anchor=undefined;
         }
       }
@@ -255,7 +274,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       return;
     }
     selectionEpoch.current++;epoch.current++;closeReader();queueIds.current.clear();livePresentedTurnIds.current.clear();const version=epoch.current;
-    anchor=undefined;stoppedMessageId=undefined;
+    anchor=undefined;stoppedMessageId=undefined;unreachableMessageId=undefined;
     recovery?.selectThread(id);
     const preview=historyPreview.current?.read(id);
     current.current={...empty(),threadId:id,recovering:true,previewing:true,unknown:true,messages:threadHistoryPreviewMessages(preview)};setState(current.current);
@@ -318,6 +337,7 @@ function createNativeChatThreadSession(options:NativeChatThreadOptions,initialId
       const body=buildClaudeChatRequest({id,message,context:selected,attachments:files.map(toAttachment),toolChoice:effective});
       if(iosRecovery){
         const dispatch={messageId:message.id};
+        unreachableMessageId=undefined;
         recovery?.rememberSubmission(id,dispatch);
         anchor=dispatch;
       }

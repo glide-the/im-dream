@@ -1,3 +1,5 @@
+<!-- [Sync] 2026-12-27: 「Token 分发」独立列在「AI 模型」之后，进入页面直接创建或管理个人凭证。 -->
+<!-- [Sync] 2026-12-26: 常规设置支持创建、续期与撤销个人访问 Token。 -->
 <!-- [Sync] 2026-12-20: iOS 关于页首屏保留浮动诊断入口的空间。 -->
 <!-- [Sync] 2026-12-19: 关于页 Links 提供四个 GitHub 仓库的同级导航入口。 -->
 <!-- [Sync] 2026-12-19: 关于页项目介绍按语言说明卡片结构、现有工具和协作规划。 -->
@@ -45,6 +47,7 @@ Settings 是应用的全局配置页面，作为 Story Workspace 侧边栏和移
 - 界面展示选项（如能量条开关）
 - **资源链接**（Notion、飞书、本地 CLI 执行器占位）
 - **AI 模型配置**（主题、模型选择、系统提示词、工作区模式、沙箱网络、IM 审批模式）
+- **Token 分发**（个人访问凭证、权限、期限与撤销）
 - **用户 API 配置**（Anthropic API 密钥、自定义端点、默认模型等 env 变量）
 - 关于 Kastention（`AboutView`）
 
@@ -81,6 +84,7 @@ SettingsView（position: fixed，overflow: auto）
     │       ├── ANTHROPIC_BASE_URL 输入框
     │       ├── ANTHROPIC_MODEL 输入框（可选）
     │       └── 保存按钮
+    ├── Token 分发（创建凭证、管理本人已有凭证）
     └── AboutSection
         └── AboutView
 ```
@@ -279,6 +283,50 @@ SettingsView（position: fixed，overflow: auto）
 - 用户点击"恢复默认"后，清空三个输入框并立即保存（`env_vars` 中移除这三个 key）。
 - 保存成功后 `dirty` 置 `false`，按钮恢复禁用态。
 
+### Token 分发（个人访问 Token）
+
+**背景与问题**　用户希望 Quest 等应用能够以自己的身份读取 Dream 会话或调用 Agent，并能随时停止某个应用的访问。把网页登录信息交给外部应用会让不同应用共用一次登录，难以独立撤销。
+
+**目标与边界**　「设置 → Token 分发」位于「AI 模型」下方、「关于」上方。用户可为每个应用单独创建凭证。用户先登录 Dream。这里管理 Dream 对外授权，模型供应商密钥仍在「用户 API 配置」中管理。外部应用需要自行提供凭证保管和连接入口。
+
+**概念与规则**　初始没有任何个人 Token。进入栏目时读取本人的列表，读取成功后直接显示创建表单和已有记录。在设置中搜索「令牌」「鉴权」或「Quest」可找到该栏目。输入便于辨识的名称，选择权限与期限后创建。默认只读、30 天，期限可选 7、30 或 90 天。只读允许读取自己的个人资料和 Agent 会话。选择「调用 Agent」还可以发起对话、使用工具并消耗该账号的额度，只交给可信应用。权限变化需重新创建并撤销原凭证。
+
+- 创建成功后只显示一次完整值。网页支持复制，App 支持长按复制。保存后隐藏，离开栏目或切换账号后无法从列表找回。遗失时撤销并重新创建。
+- 「我的 Token」展示名称、权限、到期时间、上次使用和状态。续期从当前到期时间追加所选天数，应用沿用原值。撤销前在原行确认，取消不产生变更。撤销对后续请求生效，执行中的任务需单独停止。
+- 页面以服务器确认的记录为准。用户选择只影响待提交的操作。每条记录以独立编号区分，同名也能分别撤销。续期后的到期时间与撤销时间用于核对变更。已过期和已撤销的记录只能查看。
+- 未收到明确的操作结果时先刷新列表。若新建成功却未取得完整值，撤销该条再重建。登录失效时先重新登录，权限不足时提示拒绝。
+
+**桌面页面骨架**
+
+```text
+设置目录           Token 分发（纵向滚动）
+  搜索 Token       每个应用单独授权
+  AI 模型          名称 [                ]   权限 [只读 ▾]   天数 [30 ▾]
+› Token 分发       权限说明                             [创建 Token]
+  关于             创建成功 → 仅此次显示的值            [复制] [已保存，隐藏]
+                   我的 Token                           [刷新]
+                   名称 · 权限 · 状态                    [续期] [撤销]
+                   到期时间 · 上次使用         行内确认 → [取消] [确认撤销]
+```
+
+**窄屏页面骨架**
+
+```text
+网页横向栏目或 App 设置列表 → AI 模型 / Token 分发 / 关于
+  [返回]  Token 分发
+  ↕ 单列内容滚动
+  名称 [                        ]
+  [只读] [调用 Agent]   权限说明
+  [7 天] [30 天] [90 天]   [创建 Token]
+  创建后替换表单和列表 → 复制后隐藏
+  [刷新列表]
+  名称 · 权限 · 状态
+  到期时间 / 上次使用
+  [续期] [撤销] → 原地 [取消] [确认撤销]
+```
+
+网页可通过 /story-workspace/settings/tokens 直达。窄屏网页横向滚动栏目，App 点返回回到设置列表。验证进入「常规」时不读取个人凭证。验收需覆盖凭证仅显示一次、切换账号、只读拒绝调用、续期后的新到期时间、撤销后新请求失败、过期不可恢复以及网络中断后刷新。详见[授权流程与异常处理](../design/web-bearer-auth.md#个人访问-token)。
+
 ### 4.4 ConnectorSettingsSection（资源链接）与 ConnectorNotionDetailPage（Notion 具体配置页面）
 
 > 关联实现：[`frontend/app/_dream/components/dashboard/ConnectorSettingsSection.tsx`](../../frontend/app/_dream/components/dashboard/ConnectorSettingsSection.tsx)、[`frontend/app/_dream/components/dashboard/ConnectorNotionDetailPage.tsx`](../../frontend/app/_dream/components/dashboard/ConnectorNotionDetailPage.tsx)
@@ -375,6 +423,8 @@ iOS 初次打开关于页时，字标和简介为右侧的开发者控制入口�
 
 ## 8. API 交互
 
+个人访问 Token 由独立的[授权接口](../../backend/API.md#个人访问-token)管理，进入「Token 分发」时读取。下列系统配置操作不保存个人 Token。
+
 - 页面挂载时调用 `GET /api/system-config` 加载当前配置。
 - Theme、Model、Workspace Mode 变更后立即调用 `PUT /api/system-config` 保存。
 - Workspace Mode 变更保存字段为 `workspace_enabled`；后端在下一次
@@ -406,6 +456,7 @@ Settings 页面通过以下入口访问：
 
 ## 11. 验收标准
 
+- AI 模型下方紧接 Token 分发。直接访问、刷新、搜索结果和返回操作应保持栏目定位。离开即清除一次性明文。
 - Settings 页面包含 AI 模型配置区域（主题、模型、系统提示词、工作区模式、沙箱网络、IM 审批模式）。
 - Settings 页面包含资源链接区域（Notion / 飞书 / 本地 CLI 执行器占位）；点击 Notion「管理」会导航到独立的 `ConnectorNotionDetailPage`（带「← 资源连接器 > Notion Connector」面包屑），而不是在资源链接卡片内原地展开。
 - Settings 页面包含用户 API 配置区域（API 密钥、API 端点、默认模型三个输入项）。

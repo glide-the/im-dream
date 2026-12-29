@@ -1,3 +1,5 @@
+// [Sync] 2026-12-27: Label Token distribution in both Settings menus.
+// [Sync] 2026-12-22: Distinguish a confirmed mobile model connection failure from pending recovery.
 // [Sync] 2026-12-21: Explain Gateway reply recovery, model connection failures and the subscription link.
 // [Sync] 2026-12-20: Distinguish unsent card drafts from unconfirmed replies and label card removal.
 // [Sync] 2026-12-19: Name earlier-day loading and its pending state in the timeline.
@@ -245,6 +247,7 @@ const resources = {
             subscription: 'Subscription',
             work: 'Work',
             model: 'AI models',
+            tokens: 'Token distribution',
             about: 'About'
           },
           preferences: { back: 'Back', retry: 'Retry', saveUnconfirmed: 'Appearance is applied on this device. The account save could not be confirmed.', localSaveFailed: 'Display preference could not be saved. Please try again.' },
@@ -1209,6 +1212,7 @@ const resources = {
           replyUnavailableTitle: 'Could not retrieve this reply (409)',
           replyUnavailableDescription: 'Your message was saved. Reload the conversation to check for a reply before sending again.',
           providerUnreachableTitle: 'Could not connect to the model service',
+          providerUnreachableRetry: 'Could not connect to the model service. Try sending again later.',
           providerUnreachableDescription: 'Your message was saved. Reload the conversation to check for a reply. If none appears, try sending again later.',
           viewSubscription: 'View subscription and usage',
           allowanceExhaustedTitle: 'Subscription Token allowance is insufficient',
@@ -1568,6 +1572,7 @@ const resources = {
             subscription: '订阅',
             work: '工作台',
             model: 'AI 模型',
+            tokens: 'Token 分发',
             about: '关于'
           },
           preferences: { back: '返回', retry: '重试', saveUnconfirmed: '当前设备已应用外观，账户保存结果待确认。', localSaveFailed: '显示偏好保存失败，请重试。' },
@@ -2529,6 +2534,7 @@ const resources = {
           replyUnavailableTitle: '暂时无法获取本次回复（409）',
           replyUnavailableDescription: '你的消息已保存。请重新加载对话，查看是否已有回复，再决定是否重新发送。',
           providerUnreachableTitle: '暂时无法连接模型服务',
+          providerUnreachableRetry: '暂时无法连接模型服务，请稍后重新发送。',
           providerUnreachableDescription: '你的消息已保存。请重新加载对话查看回复。如果仍未收到回复，请稍后再发送。',
           viewSubscription: '查看订阅与用量',
           allowanceExhaustedTitle: '当前订阅周期 Token 不足',

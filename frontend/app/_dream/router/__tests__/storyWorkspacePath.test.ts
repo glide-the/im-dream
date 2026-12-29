@@ -1,3 +1,4 @@
+// [Sync] 2026-12-27: Resolve the Token distribution URL as Settings without legacy panels.
 // [Input] Synthetic pathnames / search strings (Playwright node-side runner).
 // [Output] Contract tests for the story-workspace state-router path seams
 //          (Task 5 Step 0, C10): parameterized segment matching for
@@ -106,6 +107,12 @@ test('static routes resolve inside the Story Workspace shell', () => {
     canonicalPath: STORY_WORKSPACE_PATHS['settings-model'],
     route: 'settings-model',
   });
+  const tokens = resolveStoryWorkspacePath('/story-workspace/settings/tokens');
+  expect(tokens).toMatchObject({
+    canonicalPath: STORY_WORKSPACE_PATHS['settings-tokens'],
+    route: 'settings-tokens',
+  });
+  expect(tokens && storyWorkspaceAllowsLegacyReviewPanel(tokens)).toBe(false);
 });
 
 test('run-bound character and scene routes target their Dream file stages', () => {
