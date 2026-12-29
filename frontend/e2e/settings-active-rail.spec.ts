@@ -1,3 +1,4 @@
+// [Sync] 2026-12-27: Exercise the dedicated Token distribution category on narrow displays.
 // [Input] Isolated Next Web shell, production Settings routes and intercepted session, catalog and plugin HTTP responses.
 // [Output] Active category and Work tab bounds, keyboard activation, search results and vertical reading position.
 // [Pos] Provider-free Settings regression. No Project, Episode, Artifact, Run, Hook, model or database writes.
@@ -28,6 +29,8 @@ async function openSettings(page: Page, path: string, width: 320 | 390) {
   });
   await page.routeWebSocket(url => url.host !== new URL(base).host, socket => socket.close());
   await installReflectionFixtures(page);
+  await page.route(base + '/api/settings/tokens', route =>
+    route.request().method() === 'GET' ? route.fulfill({json:{items:[]}}) : route.abort());
   const pluginData = {
     installations: { installations: [], permissions: { can_manage_shared_plugins: true } },
     operations: { operations: [] },
@@ -66,6 +69,7 @@ async function expectCurrent(rail: Locator, label: string) {
 const links = [
   ['settings-about', 'About'],
   ['settings-model', 'AI models'],
+  ['settings-tokens', 'Token distribution'],
   ['settings-behavior', 'Memory responses'],
   ['settings-external-links', 'External links'],
   ['settings-plugins', 'Work'],

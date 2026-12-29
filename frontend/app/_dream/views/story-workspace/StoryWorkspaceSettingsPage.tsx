@@ -1,7 +1,10 @@
+// [Sync] 2026-12-27: Place Token distribution directly after AI models and isolate it from General.
+// [Sync] 2026-12-26: add personal tokens below General preferences.
 // [Sync] 2026-12-20: Reveal the current category and Work tab inside their own horizontal rails, preserving search focus and page scroll.
 // [Sync] 2026-12-18: Keep source navigation bound to the currently visible list.
 // [Sync] 2026-12-18: Return to the originating route and connector, support keyboard tab movement and retry ordered theme saves.
 // [Sync] 2026-11-12: add external links using the original navigation, search and content surface.
+import PersonalTokenSettings from './PersonalTokenSettings';
 import ExternalLinksSettings from '../../components/sharing/ExternalLinksSettings';
 import type {OpenShareSource} from '../../hooks/useExternalLinks';
 // [Sync] 2026-10-15: add one owner memory behavior section.
@@ -19,7 +22,7 @@ import { useAppearancePreference } from './useAppearancePreference';
 // [Sync] 2026-09-17: expose Deck Workflow and Claude Code plugin managers together under Work / Plugins.
 /* eslint-disable react-refresh/only-export-components -- route metadata helpers intentionally share this page module. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FaArrowLeft, FaBriefcase, FaCog, FaCoins, FaDatabase, FaInfoCircle, FaPuzzlePiece, FaRobot, FaSearch } from 'react-icons/fa';
+import { FaArrowLeft, FaBriefcase, FaCog, FaCoins, FaDatabase, FaInfoCircle, FaKey, FaPuzzlePiece, FaRobot, FaSearch } from 'react-icons/fa';
 import { useTranslation } from 'react-i18next';
 import MemoryBehaviorSettings from './MemoryBehaviorSettings';
 import AboutView from '../../components/AboutView';
@@ -50,6 +53,7 @@ export type StoryWorkspaceSettingsSection =
   | 'settings-external-links'
   | 'settings-behavior'
   | 'settings-model'
+  | 'settings-tokens'
   | 'settings-about'
   | 'settings-subscription';
 
@@ -259,6 +263,11 @@ export function StoryWorkspaceSettingsPage({
       searchKeys: [...STORY_WORKSPACE_SETTINGS_STATIC_SEARCH_KEYS['settings-model'], t('settings.workspace.navigation.model'), t('settings.workspace.model.title'), t('settings.workspace.model.description')],
     },
     {
+      id: 'settings-tokens', label: t('settings.workspace.navigation.tokens'), icon: FaKey,
+      path: '/story-workspace/settings/tokens',
+      searchKeys: [...STORY_WORKSPACE_SETTINGS_STATIC_SEARCH_KEYS['settings-tokens'], t('settings.workspace.navigation.tokens')],
+    },
+    {
       id: 'settings-about', label: t('settings.workspace.navigation.about'), icon: FaInfoCircle,
       path: '/story-workspace/settings/about',
       searchKeys: [...STORY_WORKSPACE_SETTINGS_STATIC_SEARCH_KEYS['settings-about'], t('settings.workspace.navigation.about'), t('settings.workspace.about.title'), t('settings.workspace.about.description')],
@@ -369,6 +378,10 @@ export function StoryWorkspaceSettingsPage({
       description={t('settings.workspace.model.description')}
     >
       <div className="story-workspace-settings__card"><ModelConfigSection /></div>
+    </SettingsSection>
+  ) : activeSection === 'settings-tokens' ? (
+    <SettingsSection id="settings-tokens" title={t('settings.workspace.navigation.tokens')}>
+      <PersonalTokenSettings />
     </SettingsSection>
   ) : activeSection === 'settings-external-links' ? (
     <ExternalLinksSettings onOpenSource={onOpenShareSource}/>
@@ -495,6 +508,7 @@ export function storyWorkspaceSettingsSectionForRoute(route: StoryWorkspaceStati
     || route === 'settings-external-links'
     || route === 'settings-behavior'
     || route === 'settings-model'
+    || route === 'settings-tokens'
     || route === 'settings-about'
     || route === 'subscription'
     ? route === 'subscription' ? 'settings-subscription' : route

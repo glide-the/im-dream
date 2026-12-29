@@ -1,3 +1,5 @@
+// [Sync] 2026-12-27: Mount Token distribution only while its own category is visible.
+// [Sync] 2026-12-26: scope token controls to the visible account and origin.
 // [Sync] 2026-12-20: Reserve body space for all three Work sections when their navigation wraps.
 // [Sync] 2026-12-20: Scroll the menu heading with search results and retain a 44-point field inside its border.
 // [Sync] 2026-12-19: Route native back to the visible category or the Settings menu, yielding to nested pages.
@@ -6,7 +8,7 @@
 import ExternalLinksSettings from './ExternalLinksSettings.native';
 import type {OpenShareSource} from '../../hooks/useExternalLinks';
 // [Input] Original Settings categories/search, App catalog/config callbacks and normal account actions.
-// [Output] Native seven-category Settings, Work tabs and original resource destinations with retained drafts.
+// [Output] Native eight-category Settings, Work tabs and original resource destinations with retained drafts.
 // [Pos] Settings navigation composition; BackendRuntimeManager, authentication and business APIs retain their owners.
 // [Sync] 2026-11-03: forward existing About visibility for diagnostics sampling cleanup; navigation and retained drafts stay unchanged.
 // [Sync] 2026-10-29: adopt existing native content and one account-scoped resource owner, without ordinary Settings WebViews.
@@ -20,6 +22,7 @@ import useInkColors from '../../../../src/components/useInkColors.native';
 import {clientFetch} from '../../../../src/platform/transport';
 import {createNativeSettingsResources} from '../../../../src/platform/settingsResources.native';
 import GeneralSettings from './GeneralSettings.native';
+import PersonalTokenControls from './PersonalTokenControls.native';
 import MemoryBehaviorSettings from './MemoryBehaviorSettings.native';
 import StoryWorkspaceSubscriptionPage from './StoryWorkspaceSubscriptionPage.native';
 import AboutView from '../../components/AboutView.native';
@@ -28,7 +31,7 @@ import DeckManager from '../../components/DeckManager.native';
 import ClaudePluginAdminPage from '../../components/claude-plugin-admin/ClaudePluginAdminPage.native';
 import ConnectorSettingsSection from '../../components/dashboard/ConnectorSettingsSection.native';
 import {filterStoryWorkspaceSettingsNavigation,STORY_WORKSPACE_SETTINGS_STATIC_SEARCH_KEYS as SEARCH} from './storyWorkspaceSettingsSearch';
-type Category='external-links'|'general'|'subscription'|'work'|'behavior'|'model'|'about';
+type Category='external-links'|'general'|'subscription'|'work'|'behavior'|'model'|'tokens'|'about';
 type WorkTab='deck'|'resources'|'plugins';
 export interface NativeSettingsNavigation {nonce:number;target:'menu'|'resources'}
 interface Props {onOpenShareSource?: OpenShareSource;ownerId:string;origin:string;active:boolean;navigation:NativeSettingsNavigation;decks:Deck[];loading:boolean;error?:string;onRefreshDecks:()=>Promise<Deck[]>;onTryDeck:(deck:Deck,voice:Voice,input?:string)=>void;onBack:()=>void;onSessionExpired:()=>void;onConfigSaved:()=>void;logout:()=>Promise<void>;transport?:typeof fetch}
@@ -53,6 +56,7 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
   {id:'external-links' as const,label:t('externalShare.title'),searchKeys:SEARCH['settings-external-links']},
   {id:'behavior' as const,label:t('settings.workspace.navigation.behavior',{defaultValue:i18n.language.startsWith('zh')?'记忆回应':'Memory responses'}),searchKeys:SEARCH['settings-behavior']},
   {id:'model' as const,label:t('settings.workspace.navigation.model'),searchKeys:SEARCH['settings-model']},
+  {id:'tokens' as const,label:t('settings.workspace.navigation.tokens'),searchKeys:SEARCH['settings-tokens']},
   {id:'about' as const,label:t('settings.workspace.navigation.about'),searchKeys:SEARCH['settings-about']},
  ];
  const searched=query.trim()?filterStoryWorkspaceSettingsNavigation([...items,{id:'work' as const,tab:'resources' as WorkTab,label:t('settings.workspace.work.tabs.resources'),searchKeys:SEARCH['settings-resources']},{id:'work' as const,tab:'plugins' as WorkTab,label:t('settings.workspace.work.tabs.plugins'),searchKeys:SEARCH['settings-plugins']}].map(item=>({...item,searchKeys:[...item.searchKeys,item.label]})),query):items;
@@ -76,6 +80,12 @@ export default function StoryWorkspaceSettingsPage({ownerId,origin,active,naviga
   {scene('external-links',<ExternalLinksSettings ownerId={ownerId} origin={origin} active={show('external-links')} transport={transport} onBack={root} onSessionExpired={onSessionExpired} onOpenSource={onOpenShareSource}/>)}
   {scene('behavior',<MemoryBehaviorSettings active={show('behavior')} onBack={root} transport={transport} onSessionExpired={onSessionExpired}/>)}
   {scene('model',<ModelConfigSection active={show('model')} onBack={root} transport={transport} onSessionExpired={onSessionExpired} onConfigSaved={onConfigSaved}/>)}
+  {show('tokens') && <View style={s.fill}>
+   <View style={s.header}>{button(t('settings.workspace.preferences.back'),root)}<InkLabel accessibilityRole="header" style={[text,s.title]}>{t('settings.workspace.navigation.tokens')}</InkLabel></View>
+   <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.content}>
+    <PersonalTokenControls key={JSON.stringify([ownerId,origin])} transport={transport}/>
+   </ScrollView>
+  </View>}
   {scene('about',<AboutView active={show('about')} onBack={root}/>)}
   {scene('work',<>
    <ScrollView style={[s.workNavigation,workTab==='resources'&&resourceDetail?s.hidden:undefined]} keyboardShouldPersistTaps="handled">

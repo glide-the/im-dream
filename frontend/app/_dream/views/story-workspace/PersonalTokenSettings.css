@@ -1,0 +1,25 @@
+/* [Input] Token distribution theme colors and the width available to the token card.
+   [Output] Responsive access, one-time reveal, and lifecycle controls.
+   [Pos] Dream Web settings. [Sync] 2026-12-27: format issuance and list in their own section. */
+.dream-tokens { min-width: 0; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.dream-tokens .dt-stack, .dream-tokens label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.dream-tokens .dt-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.dream-tokens h3 { margin: 0; font-size: 17px; }
+.dream-tokens details { color: var(--color-text-secondary); font-size: 14px; line-height: 1.6; }
+.dream-tokens summary { cursor: pointer; }
+.dream-tokens code { user-select: all; }
+.dream-tokens p { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--color-text-secondary); }
+.dream-tokens .dt-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(155px,100%), 1fr)); }
+.dream-tokens label { font-size: 14px; gap: 6px; }
+.dream-tokens :is(input, select, button) { background: var(--color-bg-paper); border: 1px solid var(--color-border-paper); color: inherit; font: inherit; border-radius: 10px; padding: 9px 14px; box-sizing: border-box; min-height: 44px; }
+.dream-tokens :is(input, select) { min-width: 0; width: 100%; font-size: 16px; }
+.dream-tokens button { cursor: pointer; justify-self: start; }
+.dream-tokens button:hover:not(:disabled) { background: var(--color-bg-hover); }
+.dream-tokens button:disabled { opacity: .52; cursor: default; }
+.dream-tokens .dt-primary { color: var(--color-bg-paper); background: var(--color-text-primary); }
+.dream-tokens .dt-primary:hover:not(:disabled) { background: var(--color-text-body); }
+.dream-tokens .dt-danger, .dream-tokens [role="alert"] { color: var(--color-state-error); }
+.dream-tokens .dt-entry, .dream-tokens form, .dream-tokens .dt-reveal { border-top: 1px solid var(--color-border-paper); padding-top: 16px; }
+.dream-tokens .dt-reveal input { font-family: monospace; }
+.dream-tokens [role="status"]:empty { display: none; }
+.dream-tokens :focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }

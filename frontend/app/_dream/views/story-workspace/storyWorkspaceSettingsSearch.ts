@@ -1,3 +1,5 @@
+// [Sync] 2026-12-27: Resolve authorization and token searches to Token distribution.
+// [Sync] 2026-12-26: find personal token management in General.
 // [Sync] 2026-11-12: index the owned external-share management section.
 // [Sync] 2026-11-03: make Kastention / 卡片结构 searchable while retaining legacy Deck aliases and routes.
 // [Sync] 2026-10-15: index memory response settings.
@@ -34,6 +36,10 @@ export const STORY_WORKSPACE_SETTINGS_STATIC_SEARCH_KEYS = {
   'settings-model': [
     'settings-model', 'model', 'ai', '/story-workspace/settings/model',
     '模型',
+  ],
+  'settings-tokens': [
+    'settings-tokens', '/story-workspace/settings/tokens',
+    'Token 分发 Token分发 个人访问 令牌 接口 鉴权 授权 密钥 Quest API bearer access tokens distribution',
   ],
   'settings-about': [
     'settings-about', 'about', 'version', 'release',

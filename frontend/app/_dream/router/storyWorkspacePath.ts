@@ -1,3 +1,4 @@
+// [Sync] 2026-12-27: Resolve the Token distribution deep link as a Settings route.
 // [Sync] 2026-11-12: register the canonical external-links Settings route.
 // [Sync] 2026-10-15: route owner memory response settings.
 // [Input] Browser pathname/search strings.
@@ -39,6 +40,7 @@ export type StoryWorkspaceStaticRoute =
   | 'settings-external-links'
   | 'settings-behavior'
   | 'settings-model'
+  | 'settings-tokens'
   | 'settings-about';
 
 export type StoryWorkspaceParameterizedRoute = 'episode-review' | 'run-execution' | 'dream-legacy';
@@ -64,6 +66,7 @@ export const STORY_WORKSPACE_PATHS: Record<StoryWorkspaceStaticRoute, string> = 
   'settings-external-links': '/story-workspace/settings/external-links',
   'settings-behavior': '/story-workspace/settings/behavior',
   'settings-model': '/story-workspace/settings/model',
+  'settings-tokens': '/story-workspace/settings/tokens',
   'settings-about': '/story-workspace/settings/about',
 };
 
@@ -380,6 +383,7 @@ export function storyWorkspaceAllowsLegacyReviewPanel(
     || match.route === 'settings-external-links'
     || match.route === 'settings-behavior'
     || match.route === 'settings-model'
+    || match.route === 'settings-tokens'
     || match.route === 'settings-about'
   ) return false;
   return storyWorkspaceDreamStageForRoute(match) === null;

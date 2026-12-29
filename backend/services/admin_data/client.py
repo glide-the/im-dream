@@ -1,3 +1,4 @@
+# [Sync] 2026-12-26: route typed personal credentials through existing dual authorization.
 # [Sync] 2026-11-16: invalidate catalog state only for explicit capability/schema failures; preserve business errors and unknown writes.
 # [Input] AdminDataConfig, confidential service-token source and exact Admin Pydantic DTO contracts.
 # [Output] No-retry HTTP consumer with separate service/user authentication and receipt recovery.
@@ -183,6 +184,14 @@ class AdminDataClient:
                     for requirement in schema_requirements
                 )
             )
+
+    def personal_tokens(self, command: RequestDTO, *, access_token: str):
+        from .personal_tokens import ListTokens, REPLIES
+        reply = REPLIES.get(type(command))
+        if reply is None:
+            raise AdminDataError("ADMIN_OPERATION_INPUT_INVALID", 400)
+        return self._request("POST", "/personal-tokens", command.request_id, reply,
+                             input_dto=command, access_token=access_token, write=not isinstance(command, ListTokens))
 
     def principal(self, access_token: str, request_id: str) -> PrincipalDTO:
         return self._request("GET", "/principal", request_id, PrincipalDTO, access_token=access_token)

@@ -1,3 +1,4 @@
+# [Sync] 2026-12-26: bind internal personal grants to one authentication path.
 # [Sync] 2026-11-27: 把本轮持久化授权的创建标识交给 Chat 执行端。
 # [Sync] 2026-11-16: use client-owned catalog readiness and invalidate only explicit capability failures across all four composition paths.
 # [Sync] 2026-11-12: register exact external-share operations; unavailable capabilities fail closed per request.
@@ -236,8 +237,20 @@ class AdminRequestAuth:
     def _ensure_capabilities(self, request_id: str) -> None:
         self.client.capabilities_snapshot(request_id)
 
+    def authenticate_personal(self, token: str, request_id: str, *, required_scopes: frozenset[str]) -> AdminRequestActor:
+        from .personal_tokens import Resolve
+        resolved = self.client.personal_tokens(
+            Resolve(request_id=request_id, write="dream:write" in required_scopes), access_token=token)
+        return self._authenticate(resolved.access_token, request_id, required_scopes, personal=True)
+
     def authenticate(self, access_token: str, request_id: str, *, required_scopes: frozenset[str]) -> AdminRequestActor:
+        return self._authenticate(access_token, request_id, required_scopes, personal=False)
+
+    def _authenticate(self, access_token: str, request_id: str, required_scopes: frozenset[str], *, personal: bool) -> AdminRequestActor:
         claims = self._verifier.verify(access_token, required_scopes=required_scopes)
+        # A short-lived grant from an internal exchange must never be a login credential.
+        if claims.token_id.startswith("dpt:") != personal:
+            raise AdminDataError("INVALID_ACCESS_TOKEN", 401, request_id)
         self._ensure_capabilities(request_id)
         principal = self.client.principal(access_token, request_id)
         if (

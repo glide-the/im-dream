@@ -1,3 +1,4 @@
+<!-- [Sync] 2026-12-26: 个人 Token 管理接口和允许使用的资源。 -->
 <!-- [Sync] 2026-11-12: 统一AI/笔记数据库快照、匿名阅读和当前用户失效管理接口。 -->
 <!-- [Sync] 2026-11-12: 记录认证笔记发布与独立匿名快照读取。 -->
 <!-- [Sync] 2026-11-03: Kastention产品需求目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
@@ -71,15 +72,27 @@
 
 ## Authentication
 
-All endpoints except `/api/register`, `/api/login`, Google OAuth entry/callback, Device Flow code issuance, and `/api/default-voices` require authentication.
+Dream uses `Authorization: Bearer <credential>`. Normal app requests carry the Admin OAuth access token. The settings endpoints below require a regular user login. The restricted personal Bearer routes accept a Dream personal token. Never send credentials in a URL.
 
-**Header:** `Authorization: Bearer <JWT_TOKEN>`
+### 个人访问 Token
 
-Browser clients may also authenticate with the backend-issued `access_token`
-HttpOnly cookie. Google `id_token` / `access_token` values are never accepted
-as business API credentials.
+Use a normal authenticated Dream session to manage the caller's credentials. Responses use `Cache-Control: no-store`. The body must omit user IDs, scopes and token values.
 
-JWT access token lifetime is configured by `JWT_EXPIRES_IN` and defaults to 1 hour in this project. Expiration is sliding: any authenticated request made while less than half of the lifetime remains receives a freshly signed token in the `X-New-Access-Token` response header (and a refreshed `access_token` cookie for cookie-based clients), so active sessions stay signed in indefinitely.
+| Method and path | JSON input | Successful JSON |
+| --- | --- | --- |
+| GET `/api/settings/tokens` | None | `{items: TokenMetadata[]}` |
+| POST `/api/settings/tokens` | `{"label":"Quest","permission":"read","days":30}` | `{item: TokenMetadata, token: string}` once |
+| POST `/api/settings/tokens/{token_id}/renew` | `{"days":7}` | `{item: TokenMetadata}` with days added to the current expiry |
+| POST `/api/settings/tokens/{token_id}/revoke` | None | `{item: TokenMetadata}` with a stable revocation time |
+
+`TokenMetadata` carries the UUID `id`, `label`, `permission`, `created_at`, `expires_at`, nullable `revoked_at` and nullable `last_used_at`. Timestamps include timezone information. Send a printable, nonblank label up to 64 characters, permission `read` or `agent`, and 7, 30 or 90 days. Use a fresh list after a transport failure. Never retry a create or renewal blindly. Revoke an issued credential whose secret was lost.
+
+External clients send the personal credential to the Dream backend over HTTPS using `Authorization: Bearer <personal-token>`. Check connectivity with `GET /api/me`. The token grants access to the following exact operations within the owner's existing permissions.
+
+- Both levels allow GET on `/api/me`, `/auth/me`, `/api/claude-agent/threads` and the `messages`, `status` and `stream` suffixes of `/api/claude-agent/threads/{thread_id}/`.
+- The agent level adds POST on `/api/claude-agent`, `/api/claude-agent/threads` and `/api/claude-agent/threads/{thread_id}/inputs`. Agent actions may use tools and incur costs.
+- Invalid or inactive credentials return 401. Disallowed methods on protected resources or insufficient permissions return 403. Management returns 404 for an unknown or unowned ID, 409 for inactive renewal and 422 for invalid input. Infrastructure failures must not grant access.
+- Dream calls Admin's internal `POST /api/internal/dream/v1/personal-tokens` with service and user credentials. The resolve operation returns a short-lived internal grant. External clients never receive it. See [authorization design](../docs/design/web-bearer-auth.md#个人访问-token).
 
 ---
 
@@ -201,8 +214,7 @@ Get current user info from token.
 
 ### GET `/auth/me`
 
-Alias of `/api/me` for OAuth-oriented clients. Accepts either
-`Authorization: Bearer <token>` or the backend-issued `access_token` cookie.
+Alias of `/api/me`. Accepts the same OAuth and personal Bearer credentials.
 
 ---
 

@@ -1,3 +1,5 @@
+<!-- [Sync] 2026-12-27: 设置一级栏目加载个人访问凭证，退出时注销视图状态。 -->
+<!-- [Sync] 2026-12-26: 个人 Token 通过受限路由换取短期内部凭证。 -->
 <!-- [Input] Web认证迁移需求、当前Admin公开OAuth客户端与Dream生产认证入口。 -->
 <!-- [Output] Web凭据、续期、退出、媒体访问及原生兼容的现行交互合同。 -->
 <!-- [Pos] Dream Web认证设计；Admin保持身份、签名、scope和资源归属所有权。 -->
@@ -154,3 +156,103 @@ stateDiagram-v2
 | 原生及Device | 原类型与Cookie合同通过；真实设备与账户采用单独留存 |
 
 技术验证见[迁移执行记录](../exec/web-bearer-auth-20261119.md)。隔离Admin/Python transport验证生产handler、OAuth边界和浏览器网络；真实Admin、账户、Google、模型及部署采用需要各自证据。协议参考[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)的PKCE与public client刷新凭据轮换要求。
+
+## 个人访问 Token
+
+### 背景与问题
+
+Quest 等外部应用需要独立的访问期限和撤销入口。复用 Web Refresh 会把用户登录会话交给外部应用。长期 JWT 的即时撤销还需额外状态。这里选用按应用签发的随机值，沿用 Admin 账户、签名和权限校验。每次外部请求增加一次 Admin 解析，服务故障时拒绝访问。
+
+### 目标与边界
+
+[设置中的 Token 分发](../prd/Settings.md)提供创建、查看元数据、续期和撤销。每次管理均校验原有登录与归属，读取需要 dream:read，变更需要 dream:write。签发、续期还要覆盖所选权限。外部应用只持有个人 Token。Dream 在匹配路由后逐次向 Admin 换取仅内部使用的短期凭证。Quest 的存储、调用与连接页单独交付。
+
+### 概念与规则
+
+- Web 路由为 /story-workspace/settings/tokens。原生设置仅在栏目可见时挂载表单，账号与来源共同标识当前视图。列表读取失败时保留刷新入口，切换栏目后放弃旧响应。
+- 默认只读 30 天。usePersonalTokens 保存表单选择，成功响应确定当前记录。按账号隔离页面状态，卸载取消未完成的响应处理并释放明文。刷新只取元数据。编号标识一条授权，expires_at 和 revoked_at 反映本次变更结果。服务端在行锁下检查有效性并更新，独立提交的续期分别累加。
+- Admin 0088 增加 identity.dream_personal_tokens 和能力 identity.dream-personal-token.v1。Admin 校验能力版本与摘要、服务、OAuth 客户端、活跃主体、资源权限和有效期。仅在创建响应返回随机值，凭证列保存 SHA-256 摘要，创建、续期和撤销在同一事务写审计，审计省略明文、摘要和名称。
+- 解析成功记录最后使用时间，该时间不代表模型调用成功。内部授权的 jti 以 `dpt:` 开头，最长 300 秒且不超过原授权到期时间。Dream 仅在个人 Token 解析路径接受该标记，并比对签名、资源、主体、客户端及权限。普通登录和个人凭证管理拒绝该标记。路由限制见[接口文档](../../backend/API.md#个人访问-token)。
+- 先用 Admin 专用迁移入口发布 0088 并核对鉴权角色授权，再更新 Admin、Dream 后端和客户端。缺能力时拒绝新功能。需要回退时先撤回使用入口和解析路径，保留新增表、审计及迁移历史。退出网页不会撤销外部凭证，撤销不会中断先前已授权的流或任务。
+
+### 正常业务时序
+
+```mermaid
+sequenceDiagram
+    actor User as 用户
+    participant UI as Dream Token 分发
+    participant API as Dream 后端
+    participant Auth as Admin 鉴权
+    participant App as 外部应用
+    User->>UI: 打开 AI 模型下方的 Token 分发
+    UI->>API: GET /api/settings/tokens
+    API-->>UI: 返回本人的凭证元数据
+    User->>UI: 选择名称、权限和天数
+    UI->>API: POST /api/settings/tokens
+    API->>Auth: create 携带服务与用户凭证
+    Auth->>Auth: 检查权限并写入摘要和审计
+    Auth-->>UI: 经 Dream 返回一次明文及元数据
+    UI-->>User: 复制后隐藏
+    User->>App: 安全保存此应用专属凭证
+    App->>API: GET /api/me 携带个人 Bearer
+    API->>API: 核对方法及路由模板
+    API->>Auth: resolve 校验归属、期限及权限
+    Auth-->>API: 短期内部授权
+    API->>Auth: 验签后核对主体并获取当前资料
+    Auth-->>API: 授权范围内的资料
+    API-->>App: 返回当前用户资料
+    User->>UI: 续期或确认撤销
+    UI->>API: 提交指定记录的操作
+    API->>Auth: renew 或 revoke
+    Auth-->>UI: 经 Dream 返回新元数据
+```
+
+### 异常与恢复时序
+
+```mermaid
+sequenceDiagram
+    actor User as 用户
+    participant UI as 设置
+    participant API as Dream 后端
+    participant Auth as Admin
+    participant App as 外部应用
+    UI->>API: 创建或续期
+    API->>Auth: 发起变更
+    alt 响应丢失
+        API--xUI: 操作结果未知
+        UI-->>User: 暂停写入并提示先刷新
+        User->>UI: 刷新本人列表
+        UI->>API: GET /api/settings/tokens
+        API-->>UI: 已确认的元数据
+        opt 已创建但未取得凭证
+            User->>UI: 撤销遗失项后重新创建
+        end
+    else 登录失效或权限不足
+        API-->>UI: 401 或 403
+        UI-->>User: 清空列表并提示重登或权限不足
+    end
+    App->>API: 提交个人 Token
+    alt 路由越权
+        API-->>App: 403
+    else 已过期或撤销
+        API->>Auth: resolve
+        Auth-->>API: 拒绝本次请求
+        API-->>App: 401
+    end
+```
+
+### 凭证状态
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: 授权成功
+    Active --> Active: 续期成功
+    Active --> Expired: 到达服务端截止时间
+    Active --> Revoked: 确认撤销
+    Expired --> [*]
+    Revoked --> [*]
+```
+
+### 验证边界
+
+已用隔离 PostgreSQL 和测试身份验证签发、摘要、审计、归属、撤销、续期与过期，并用 Dream 实际 JSON 解析和验签模块读取两种授权。Chrome 回归拦截 API，覆盖宽窄屏与失败恢复。以上验证未调用真实模型，未验证发布环境的个人 Token 或移动真机。
