@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: Wait for the Factory to settle the Chat input before closing the confirmation grant and acknowledging dispatch.
 # [Sync] 2026-10-25: resolve the application-owned original ThreadFactory at execution; server defaults and workflow behavior remain unchanged.
 # [Sync] 2026-10-26: compose current OAuth gateway runtime after the original exact claim and pass it into the existing Dream request.
 """Validate Dream files and deliver Admin-owned confirmation work to Runtime."""
@@ -261,7 +262,11 @@ def story_workspace_build_dream_confirmation_turn_dispatcher(
             if owner.gateway is not None:
                 await asyncio.to_thread(owner.gateway.start)
             await asyncio.to_thread(owner.persistence.start)
-            result = await drain_chat_agent_turn(selected_factory, request)
+            # The stream may finish before continuation-progress uses this
+            # grant to release the Thread for the next message.
+            result = await drain_chat_agent_turn(
+                selected_factory, request, wait_for_factory_owner=True,
+            )
             return result.completed
         except asyncio.CancelledError:
             raise

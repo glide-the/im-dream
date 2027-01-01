@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: Recheck native turns after metadata changes and require failed input receipts to trim interrupted tools.
 # [Sync] 2026-11-27: 匹配并归档已中断工具调用的本端尾部，按共享消息准备后续输入。
 # [Input] Owner-authorized canonical Chat history and server-owned Runtime cwd/config home.
 # [Output] Validated same-session JSONL, atomic checkpoints and a no-follow execution lock.
@@ -48,7 +49,7 @@ def _storage_boundary(method):
 
 def history_records(
     messages: list[dict], *, thread_id: str, session_id: str, cwd: str,
-    failed_input_ids: frozenset[str] = frozenset(),
+    failed_input_ids: frozenset[str] = frozenset(), parent: dict | None = None,
 ) -> list[dict]:
     """Restore verified historical content, including explicitly ended turns."""
     try:
@@ -59,7 +60,8 @@ def history_records(
     seen: set[str] = set()
     tools: set[str] = set()
     pending_user: str | None = None
-    last_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    last_time = (datetime.fromisoformat(parent["timestamp"].replace("Z", "+00:00"))
+                 if parent else datetime(1970, 1, 1, tzinfo=timezone.utc))
 
     def append(role, content, identity, timestamp, *, tool=False):
         nonlocal last_time
@@ -74,7 +76,8 @@ def history_records(
         message = {"role": role, "content": content}
         if role == "assistant":
             message.update(id=str(uuid5(NAMESPACE_URL, uid + "/message")), type="message", model="<synthetic>", stop_reason="tool_use" if tool else "end_turn", stop_sequence=None, usage={"input_tokens": 0, "output_tokens": 0}, container=None, context_management=None)
-        records.append({"parentUuid": records[-1]["uuid"] if records else None, "isSidechain": False, "type": role, "uuid": uid, "sessionId": session_id, "timestamp": last_time.isoformat(timespec="milliseconds"), "cwd": cwd, "version": DREAM_CLAUDE_CLI_VERSION, "message": message})
+        previous = records[-1] if records else parent
+        records.append({"parentUuid": previous["uuid"] if previous else None, "isSidechain": False, "type": role, "uuid": uid, "sessionId": session_id, "timestamp": last_time.isoformat(timespec="milliseconds"), "cwd": cwd, "version": DREAM_CLAUDE_CLI_VERSION, "message": message})
 
     for item in messages:
         identity = item.get("id")
@@ -321,6 +324,29 @@ def _matches_interrupted_tail(native, messages, failed_input_ids):
     return False
 
 
+def _prefix_before_failed_input(raw, checkpoint, session_id, messages, failed_input_ids):
+    """Keep a completed native conversation when only its interrupted suffix needs rebuilding."""
+    if not failed_input_ids or not checkpoint or checkpoint.get("session_id") != session_id:
+        return None
+    size = checkpoint.get("file_size", len(raw))
+    if type(size) is not int or not 0 < size <= len(raw):
+        return None
+    prefix = raw[:size]
+    if hashlib.sha256(prefix).hexdigest() != checkpoint.get("file_digest"):
+        return None
+    prior = validate_transcript(prefix, session_id, allow_user_tail=True)
+    if prior[-1]["uuid"] != checkpoint.get("leaf_uuid"):
+        return None
+    users = [index for index, row in enumerate(messages) if row.get("role") == "user"]
+    count = len(_projection(prior))
+    if not count or count >= len(users):
+        return None
+    boundary = users[count]
+    if messages[boundary].get("id") not in failed_input_ids or not _covers_history(prior, messages[:boundary]):
+        return None
+    return prefix, prior[-1], messages[boundary:]
+
+
 def _stopped_text_record(native, messages, *, thread_id, session_id, cwd):
     """Recover only saved text from the final confirmed stopped assistant."""
     if len(messages) < 2 or messages[-2].get("role") != "user" or messages[-1].get("role") != "assistant":
@@ -454,7 +480,8 @@ class ResumeTranscriptLease:
             return
         target = f"{self.session_id}.jsonl"
         raw = self._read(target)
-        expected = None
+        prefix = b""
+        parent = None
         marker = self._read(target + ".ink-continuation.json")
         try:
             checkpoint = json.loads(marker) if marker else None
@@ -465,14 +492,18 @@ class ResumeTranscriptLease:
         if raw is not None:
             native = validate_transcript(raw, self.session_id, allow_unsettled=True)
             digest = hashlib.sha256(raw).hexdigest()
-            if checkpoint and checkpoint.get("session_id") == self.session_id and checkpoint.get("file_digest") == digest:
-                if checkpoint.get("history_digest") == history_digest:
-                    return
-            else:
-                interrupted_tail = _matches_interrupted_tail(native, messages, failed_input_ids)
-                if not interrupted_tail and _covers_history(native, messages):
+            same_file = checkpoint and checkpoint.get("session_id") == self.session_id and checkpoint.get("file_digest") == digest
+            if same_file and checkpoint.get("history_digest") == history_digest:
+                if "file_size" not in checkpoint:
                     self.checkpoint(history_digest)
-                    return
+                return
+            # A confirmation ACK changes the Admin digest after the last SDK
+            # write. Compare the turns before attempting to rebuild them.
+            interrupted_tail = _matches_interrupted_tail(native, messages, failed_input_ids)
+            if not interrupted_tail and _covers_history(native, messages):
+                self.checkpoint(history_digest)
+                return
+            if not same_file:
                 stopped = _stopped_text_record(native, messages, thread_id=self.thread_id, session_id=self.session_id, cwd=self.cwd)
                 if stopped is not None:
                     candidate = raw + (b"" if raw.endswith(b"\n") else b"\n") + json.dumps(stopped, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
@@ -489,8 +520,15 @@ class ResumeTranscriptLease:
                         return
                 if not interrupted_tail:
                     _fail("CLAUDE_RESUME_HISTORY_DIVERGED")
-        expected = expected or history_records(messages, thread_id=self.thread_id, session_id=self.session_id,
-                                              cwd=self.cwd, failed_input_ids=failed_input_ids)
+            retained = _prefix_before_failed_input(raw, checkpoint, self.session_id, messages, failed_input_ids)
+            if retained is not None:
+                prefix, parent, messages = retained
+        expected = history_records(messages, thread_id=self.thread_id, session_id=self.session_id,
+                                   cwd=self.cwd, failed_input_ids=failed_input_ids, parent=parent)
+        if prefix and not prefix.endswith(b"\n"):
+            prefix += b"\n"
+        candidate = prefix + ("\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in expected) + "\n").encode()
+        validate_transcript(candidate, self.session_id, allow_user_tail=True)
         if raw is not None:
             archive = target + ".archive-" + hashlib.sha256(raw).hexdigest()
             saved = self._read(archive)
@@ -498,8 +536,6 @@ class ResumeTranscriptLease:
                 self._write(archive, raw)
             elif saved != raw:
                 _fail("CLAUDE_RESUME_INVALID_RECORD")
-        candidate = ("\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in expected) + "\n").encode()
-        validate_transcript(candidate, self.session_id, allow_user_tail=True)
         self._write(target, candidate)
         self.checkpoint(history_digest)
 
@@ -520,7 +556,7 @@ class ResumeTranscriptLease:
         if raw is None:
             _fail("CLAUDE_RESUME_TRANSCRIPT_UNAVAILABLE")
         records = validate_transcript(raw, self.session_id, allow_unsettled=True)
-        self._write(f"{self.session_id}.jsonl.ink-continuation.json", json.dumps({"format": FORMAT, "session_id": self.session_id, "history_digest": history_digest, "file_digest": hashlib.sha256(raw).hexdigest(), "leaf_uuid": records[-1]["uuid"]}).encode())
+        self._write(f"{self.session_id}.jsonl.ink-continuation.json", json.dumps({"format": FORMAT, "session_id": self.session_id, "history_digest": history_digest, "file_digest": hashlib.sha256(raw).hexdigest(), "file_size": len(raw), "leaf_uuid": records[-1]["uuid"]}).encode())
 
     def close(self):
         for key in ("project", "lock", "lock_dir"):

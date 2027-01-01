@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: 下架旧版剧本创作团队，仅保留历史副本识别。
 # [Sync] 2026-10-15: clause polarity guards exclude explicitly denied theoretical substitution from v2 classification.
 # [Sync] 2026-10-15: recognize current-task refusal clauses independently of frozen report-conversion rules.
 # [Sync] 2026-10-15: centralize memory worker polling as a technical operation setting.
@@ -86,15 +87,17 @@ def _csv_env(name: str, fallback: str) -> tuple[str, ...]:
     return tuple(values)
 
 
+LEGACY_SCREENPLAY_DECK_ID = "screenplay_creation_deck"
 DEFAULT_SYSTEM_DECK_ID = os.getenv(
     "INK_DEFAULT_SYSTEM_DECK_ID",
-    "screenplay_creation_deck",
+    LEGACY_SCREENPLAY_DECK_ID,
 ).strip()
 MUSIC_SYSTEM_DECK_ID = "music_creation_deck"
-RETIRED_SYSTEM_DECK_IDS = _csv_env(
+_CONFIGURED_RETIRED_DECK_IDS = _csv_env(
     "INK_RETIRED_SYSTEM_DECK_IDS",
     "introspection_deck,scholar_deck,philosophy_deck",
 )
+RETIRED_SYSTEM_DECK_IDS = tuple(dict.fromkeys((*_CONFIGURED_RETIRED_DECK_IDS, LEGACY_SCREENPLAY_DECK_ID)))
 DEFAULT_DECK_CLAUDE_PLUGIN_PACKAGE_NAME = os.getenv(
     "INK_DEFAULT_DECK_CLAUDE_PLUGIN_PACKAGE_NAME",
     "drama-forge",
@@ -221,10 +224,9 @@ MUSIC_DECK_TEMPLATE = {
     ),
 }
 
-SYSTEM_DECK_TEMPLATES = (
-    SCREENPLAY_DECK_TEMPLATE,
-    MUSIC_DECK_TEMPLATE,
-)
+SYSTEM_DECK_TEMPLATES = (MUSIC_DECK_TEMPLATE,)
+# Sharing still recognizes historical copies whose parent link was lost.
+LEGACY_SYSTEM_DECK_TEMPLATES = (SCREENPLAY_DECK_TEMPLATE,)
 
 # Runtime model routing and credentials are intentionally absent here. Every
 # inference entrypoint resolves an Admin-published alias through

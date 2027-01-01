@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: 覆盖剧本首发目标、五个源文件和派发成功与失败的执行顺序。
 # [Input] Public Dream launch request and strict Admin DTO persistence fakes.
 # [Output] Route, new/replay workflow, dispatch, failure and no-PostgreSQL boundary evidence.
 # [Pos] Provider-free launch business tests; all persistence crosses Admin operation DTOs.
@@ -356,8 +357,46 @@ async def test_claim_dispatches_dream_turn_then_finishes_in_admin():
     dispatcher._launch = launch
     assert await dispatcher(actor_id=ACTOR_ID, goal="目标", source=source, context=context(thread_id=source.thread_id))
     assert [name for name, _ in launch.calls] == [CLAIM_LAUNCH.capability.name, FINISH_LAUNCH.capability.name]
-    assert turns[0]["parts"][0]["text"].startswith("目标")
+    instruction = turns[0]["parts"][0]["text"]
+    assert instruction.startswith("目标\n\n本次目标是剧本创作")
+    assert instruction.count("首次 Dream 的最小工作台初始化") == 1
+    slug = launch_infrastructure.story_workspace_canonical_project_fallback_slug("目标")
+    for required in ("assets/characters/lead-a.md", "assets/characters/lead-b.md", "assets/scenes/terminal.md",
+        f"stories/{slug}/project.yaml", f"stories/{slug}/episodes/EP01/storyboard.yaml", "不要写 .dream",
+        "使用内建 Write", "total_shots", "total_duration_sec"):
+        assert required in instruction
     assert turns[0]["metadata"]["dispatchStatus"] == "dispatched"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [True, False])
+async def test_turn_waits_for_committed_launch_envelope(monkeypatch, finished):
+    source = DreamLaunchSource("11111111-1111-5111-8111-111111111111",
+        "22222222-2222-5222-8222-222222222222", datetime.now(UTC), "sha256:" + "a" * 64, True)
+    calls = []
+    tasks = []
+
+    async def drain(_factory, request, **_kwargs):
+        calls.append(request.message_id)
+        return SimpleNamespace(outcome="completed")
+
+    def schedule(**values):
+        tasks.append(DreamAgentTurnDispatcher(factory=object(), request_factory=SimpleNamespace)(**values))
+        return tasks[-1]
+
+    async def finish(_context, _source, _claim_id, accepted):
+        assert accepted
+        await asyncio.sleep(0)
+        assert not calls and not tasks[0].done()
+        return finished
+
+    monkeypatch.setattr(launch_infrastructure, "drain_chat_agent_turn", drain)
+    dispatcher = DreamLaunchEnvelopeDispatcher(object(), actor=actor(), workspace_id=WORKSPACE_ID, turn_dispatcher=schedule)
+    dispatcher._launch = FakeLaunchData()
+    monkeypatch.setattr(dispatcher, "_finish", finish)
+    assert await dispatcher(actor_id=ACTOR_ID, goal="雨夜", source=source, context=context(thread_id=source.thread_id)) is finished
+    await tasks[0]
+    assert calls == ([source.message_id] if finished else [])
 
 
 def test_launch_turn_request_carries_complete_admin_owner():

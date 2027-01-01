@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: Keep Stop available on an attached main turn even when its input queue belongs to another sender.
 // [Sync] 2026-12-20: Scope the saved Writing snapshot to its submission, rejecting stale panel or note changes.
 // [Sync] 2026-12-19: Reconcile idle task history through the existing turn checks without replacing its composer.
 // [Sync] 2026-11-27: 其他端仍在执行时保留草稿，释放后自动恢复历史与发送。
@@ -152,6 +153,7 @@ import {
   resolvePendingToolConfirmation,
   resolveSandboxNetworkRequest,
   resolveToolName,
+  runtimePendingToolCallIdsFromStatus,
   type PendingToolConfirmation,
 } from './toolConfirmation';
 
@@ -381,7 +383,8 @@ export default function ChatPanel({
     return () => { writingSource.current = {prepareWritingContext: undefined, writingRequest: undefined}; };
   }, [prepareWritingContext, writingRequest]);
   const [threadInputError, setThreadInputError] = useState<string | null>(null);
-  const [remoteRunning, setRemoteRunning] = useState(false);
+  const [inputBlock, setInputBlock] = useState<'check-runtime' | 'remote' | 'check-inputs' | null>(null);
+  const inputBlocked = inputBlock !== null;
   const [queueCheckPending, setQueueCheckPending] = useState(false);
   const [editDraftRecovery, setEditDraftRecovery] = useState<{ id: string; text: string } | null>(null);
   const pendingInputIdsRef = useRef(new Map<string, string>());
@@ -400,7 +403,8 @@ export default function ChatPanel({
     const reader = createThreadInputReader(threadId, (snapshot) => {
       setThreadInputs(snapshot.entries);
       setInputOwnerLocal(snapshot.local_owner);
-      setRemoteRunning(Boolean(snapshot.remote_running));
+      if (!snapshot.remote_running) setInputBlock(null);
+      else setInputBlock(current => current === 'remote' ? current : 'check-runtime');
     }, undefined, () => document.visibilityState === 'visible');
     inputReaderRef.current = reader;
     let wasVisible = false;
@@ -623,7 +627,7 @@ export default function ChatPanel({
     options: CoordinatedChatSendOptions<Attachment> = {},
   ) => {
     if (historyPending) throw new Error('CHAT_HISTORY_PENDING');
-    if (remoteRunning) throw new Error('CHAT_CONTINUATION_BUSY');
+    if (inputBlocked) throw new Error('CHAT_CONTINUATION_BUSY');
     if (claudeThreadStopPending(threadId)) throw new Error('CHAT_STOP_PENDING');
     let snapshot: Record<string, unknown> | undefined;
     const prepareNote = async () => {
@@ -664,7 +668,7 @@ export default function ChatPanel({
         continuationMessageIds.current.delete(identity);
       },
     });
-  }, [editorState, ensureEditorSessionPersisted, prepareWritingContext, writingRequest, historyPending, onConversationStart, remoteRunning, sendMessage, setMessages, threadId, threadInputs]);
+  }, [editorState, ensureEditorSessionPersisted, prepareWritingContext, writingRequest, historyPending, onConversationStart, inputBlocked, sendMessage, setMessages, threadId, threadInputs]);
 
   // Share/export — expose the live message snapshot to the chat-export registry so
   // ChatView's share dialog can render the current conversation as a long image
@@ -697,6 +701,7 @@ export default function ChatPanel({
     setSettledToolCallIds(new Set(initialSettledToolCallIds));
     setThreadInputs([]);
     setInputOwnerLocal(false);
+    setInputBlock(null);
     setRuntimePendingToolCallIds(new Set(initialRuntimePendingToolCallIds));
     setRuntimeRunning(initialRuntimeRunning);
     setToolConfirmationKnown(initialToolConfirmationKnown);
@@ -873,7 +878,12 @@ export default function ChatPanel({
         ? { ...currentPage, latestMessageId: recoveredPage.latestMessageId }
         : recoveredPage);
       snapshot.onApplied?.();
-      if (refreshInputs && document.visibilityState === 'visible') refreshThreadInputsInBackground();
+      if (refreshInputs) {
+        // An idle turn invalidates its old queue observation. Keep sending
+        // blocked until the next read without announcing a second device.
+        if (!snapshot.running) setInputBlock(current => current && 'check-inputs');
+        if (document.visibilityState === 'visible') refreshThreadInputsInBackground();
+      }
       if (!snapshot.running) onConversationSettledRef.current?.();
       return snapshot;
     } catch {
@@ -894,12 +904,6 @@ export default function ChatPanel({
       if (chatPanelMountedRef.current) setIsReloadingAfterError(false);
     }
   }, [clearError, isReloadingAfterError, recoverAuthoritativeHistory]);
-
-  const observedRemote = useRef(false);
-  useEffect(() => {
-    if (observedRemote.current && !remoteRunning) void recoverAuthoritativeHistory(false);
-    observedRemote.current = remoteRunning;
-  }, [remoteRunning, recoverAuthoritativeHistory]);
 
   const loadOlderHistory = useCallback(async () => {
     if (!historyPage.hasMore || !historyPage.nextCursor || olderHistoryAbortRef.current) return;
@@ -1148,6 +1152,41 @@ export default function ChatPanel({
   const canStopMainTurn = chatMainTurnCanStop(status, runtimeRunning, isReconnecting) || submissionStopPending;
   const agentBusy = canStopMainTurn || isStopping || submissionStopPending;
   const chatLoading = agentBusy || isLoading || historyPending;
+  // Server-dispatched Dream turns have no browser chat_client_id. The queue
+  // may block new input while /status and /stream still expose a live turn.
+  // Launch can start between the idle history sample and the first queue
+  // read. Verify that transition once, without creating another turn.
+  useEffect(() => {
+    if (inputBlock !== 'check-runtime' || agentBusy || !active || historyPending || isLoading) return;
+    let current = true;
+    void fetchClaudeThreadStatus(threadId).then(runtime => {
+      if (!current) return;
+      if (!runtime.running) {
+        setInputBlock('remote');
+        return;
+      }
+      setRuntimePendingToolCallIds(runtimePendingToolCallIdsFromStatus(runtime));
+      setToolConfirmationKnown(runtime.tool_confirmation_observation === 'known');
+      setRuntimeRunning(true);
+      setReconnectRetryNonce(value => value + 1);
+    }).catch(() => {
+      // Keep the queue locked and retry on its next observation.
+      if (current) setInputBlock('check-inputs');
+    });
+    return () => { current = false; };
+  }, [active, agentBusy, historyPending, inputBlock, isLoading, threadId]);
+
+  const waitingForRemote = inputBlock === 'remote' && !agentBusy;
+  const observedRemote = useRef<string | null>(null);
+  useEffect(() => {
+    // The queue can clear before the status check returns. Only an idle
+    // observer needs a history read here. Live readers recover on completion.
+    if (agentBusy) observedRemote.current = null;
+    else if (inputBlock === null) {
+      if (observedRemote.current === threadId) void recoverAuthoritativeHistory(false);
+      observedRemote.current = null;
+    } else if (inputBlock !== 'check-inputs') observedRemote.current = threadId;
+  }, [agentBusy, inputBlock, recoverAuthoritativeHistory, threadId]);
   const visibleTurnNavigation = useMemo(
     () => projectVisibleTurnNavigation(visibleMessages, agentBusy, threadInputs),
     [visibleMessages, agentBusy, threadInputs],
@@ -1200,7 +1239,7 @@ export default function ChatPanel({
   }, [active, historyPending, refreshTaskSessionLinks]);
 
   const observeIdleHistory = idleHistoryRefreshMs !== undefined && active && status === 'ready'
-    && !chatLoading && !remoteRunning && !isReloadingAfterError && !isLoadingOlderHistory
+    && !chatLoading && !inputBlocked && !isReloadingAfterError && !isLoadingOlderHistory
     && runtimePendingToolCallIds.size === 0;
   useEffect(() => {
     if (!observeIdleHistory || idleHistoryRefreshMs === undefined) return;
@@ -1712,7 +1751,7 @@ export default function ChatPanel({
         {continuationPreparing ? <div role="status" aria-live="polite" style={{ padding: '0.45rem 0.75rem', color: 'var(--color-text-secondary)' }}>
           {t('chat.continuation.preparing')}
         </div> : null}
-        {remoteRunning && <div role="status">{t('chat.continuation.busy')}</div>}
+        {waitingForRemote && <div role="status">{t('chat.continuation.busy')}</div>}
         {failedWritingRequest !== undefined && failedWritingRequest === writingRequest && prepareWritingContext ? (
           <div role="alert" style={{padding: '0.45rem 0.75rem', color: 'var(--color-state-danger)', fontSize: '0.875rem'}}>
             {t('chat.writingContextUnavailable')}
@@ -1761,14 +1800,14 @@ export default function ChatPanel({
             imageMaterial={imageMaterial?.threadId === threadId ? imageMaterial.file : undefined}
             onImageMaterialConsumed={() => setImageMaterial(null)}
             fullAccessEnabled={imFullAccessEnabled}
-            sendBlocked={remoteRunning}
+            sendBlocked={inputBlocked}
             onSendMessage={async (message, uploadedFiles = [], toolChoice = 'auto', tools = []) => {
               if (historyPending) throw new Error('CHAT_HISTORY_PENDING');
               if (isStopping || claudeThreadStopPending(threadId)) {
                 setThreadInputError(t('chat.inputDock.stopping'));
                 throw new Error('CHAT_STOP_PENDING');
               }
-              if (remoteRunning) throw new Error('CHAT_CONTINUATION_BUSY');
+              if (inputBlocked) throw new Error('CHAT_CONTINUATION_BUSY');
               if (agentBusy || inputOwnerLocal) {
                 if (uploadedFiles.length > 0) {
                   setThreadInputError(t('chat.inputQueue.textOnly'));
@@ -1812,9 +1851,9 @@ export default function ChatPanel({
               );
             }}
             placeholder={inputPlaceholder}
-            loading={chatLoading && !remoteRunning}
+            loading={chatLoading}
             loadingLabel={historyPending ? t('chat.historyTurn.loading') : undefined}
-            onStop={!historyPending && !remoteRunning && canStopMainTurn ? handleStop : undefined}
+            onStop={!historyPending && canStopMainTurn ? handleStop : undefined}
             stopPending={isStopping || submissionStopPending}
             workspaceSessionId={!historyPending && workspaceEnabled ? threadId : undefined}
             mode="full"

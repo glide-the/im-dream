@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 提示 Dream 首轮发送后进入剧本工作台。
 // [Sync] 2026-12-27: Label Token distribution in both Settings menus.
 // [Sync] 2026-12-22: Distinguish a confirmed mobile model connection failure from pending recovery.
 // [Sync] 2026-12-21: Explain Gateway reply recovery, model connection failures and the subscription link.
@@ -918,6 +919,7 @@ const resources = {
           activeDreams: 'Dreams ({{count}})'
         },
         dream: {
+          screenplayPlaceholder: 'Describe your story to open the Dream screenplay workspace…',
           selectAgent: 'Select an Agent in this Dream Kastention first.',
           openAcceptedRun: 'Dream started. Open the workbench',
           attachmentsUnsupported: 'Dream accepts text only. Remove attachments to send your goal.',
@@ -2242,6 +2244,7 @@ const resources = {
           activeDreams: 'Dream（{{count}}）'
         },
         dream: {
+          screenplayPlaceholder: '输入故事想法，发送后进入 Dream 剧本工作台…',
           selectAgent: '请先在 Dream 卡片结构中选择一个 Agent。',
           openAcceptedRun: 'Dream 已启动，打开工作台',
           attachmentsUnsupported: 'Dream 暂不支持附件。请移除附件后发送文字目标。',

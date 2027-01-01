@@ -1,3 +1,4 @@
+<!-- [Sync] 2027-01-01: 区分任务登记和实际执行，核对隐藏启动消息及运行中 Run。 -->
 <!-- [Sync] 2026-11-03: Kastention设计目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
 <!-- [Input] Admin Registry133 plus registered Runtime/source/Preflight/Run/dispatch/failure contracts and the Dream launch call graph. -->
 <!-- [Output] Current launch DTO/ORM ownership, normal/replay/failure flows, state rules and verification evidence. -->
@@ -59,13 +60,19 @@ sequenceDiagram
   ADM->>DB: typed Drizzle reads/writes and receipts
   API->>ADM: dispatch.claim
   ADM->>DB: commit claim and frozen context
-  API->>RT: execute initial Agent turn
+  API->>RT: register task and wait for dispatch.finish
   API->>ADM: dispatch.finish(accepted)
   ADM->>DB: commit dispatched state
+  ADM-->>API: finished
   API-->>UI: accepted Run context
+  API->>RT: release committed task
+  RT->>ADM: workflow-runtime.activate
+  RT->>ADM: chat-message.resume-snapshot and chat-input.claim-continuation
+  ADM->>DB: validate stored input and owned running Run under Thread lock
+  ADM-->>RT: one queue entry
 ```
 
-顺序固定为授权范围、replay lookup、Runtime 准备、source、Preflight、Run、claim、Dream Runtime、finish。新启动只有在 replay 为空时解析当前模型并消费新的 Preflight token。重放读取原 Preflight 和 Run；已消费 Preflight 不伪造或重新签发 token，也不按当前模型覆盖冻结配置。两个同内容、同业务 key 的并发新启动可能各自完成 Preflight，但 Run 唯一约束只提交一个；后到请求可接收先提交 Run 及其等价 Preflight ID，同时仍校验 source、binding、snapshot、actor 和 Workspace。
+顺序为授权范围、replay lookup、Runtime 准备、source、Preflight、Run、claim、后台任务登记、finish、执行首轮。新启动只有在 replay 为空时解析当前模型并消费新的 Preflight token。重放读取原 Preflight 和 Run；已消费 Preflight 不伪造或重新签发 token，也不按当前模型覆盖冻结配置。两个同内容、同业务 key 的并发新启动可能各自完成 Preflight，但 Run 唯一约束只提交一个；后到请求可接收先提交 Run 及其等价 Preflight ID，同时仍校验 source、binding、snapshot、actor 和 Workspace。
 
 ### 状态转换
 
@@ -74,11 +81,35 @@ sequenceDiagram
 | 无原 Run | source created/replayed → Preflight passed → Run queued | 调用 claim 并启动一次 Agent turn |
 | 有匹配原 Run | frozen Preflight/Run/source 重新校验 | 不创建新 PF/Run，不解析当前模型；继续幂等 claim |
 | claim 返回 `claimed=false` | 已派发、已有有效 claim 或状态不允许 | 不启动第二个 turn，返回原 Run context |
-| Runtime 接受 | finish `accepted=true` | Admin 固定写入 dispatched metadata |
+| 任务已登记 | finish `accepted=true` 且 `finished=true` | Admin 提交 dispatched metadata 后放行后台任务 |
+| 派发未提交 | finish 失败或 `finished=false` | 释放本次运行资源，跳过本次模型请求 |
+| 首次领取 | 已保存的隐藏消息和运行中的 Run 匹配 | 在原 Thread 锁内登记唯一队列项并沿用原调度状态转换 |
 | Runtime 拒绝或同步抛错 | finish `accepted=false` | 保留可恢复状态并返回稳定业务失败 |
 | Agent terminal error | Run fail committed → failure envelope | 背景错误不改写成功状态，不删除历史记录 |
 
 ### 失败与原请求恢复
+
+```mermaid
+sequenceDiagram
+  participant D as DreamLaunchEnvelopeDispatcher
+  participant A as Admin
+  participant R as DreamAgentTurnDispatcher
+  D->>R: 登记等待派发结果的任务
+  D->>A: dream-launch-dispatch.finish
+  alt 未确认提交或领取标识失效
+    D-->>R: 释放资源并停止本次任务
+  else 已提交
+    D-->>R: 执行任务
+    R->>A: 提交历史摘要、消息和领取身份
+    alt 来源或内容不匹配
+      A-->>R: 返回冲突并停止执行
+    else 相同输入已领取
+      A-->>R: 沿用队列去重与重试规则
+    end
+  end
+```
+
+`ChatContinuationRepository` 在已存消息的角色、正文和元数据逐项匹配后，复核首次派发的隐藏消息类型、版本、用户、工作区、对话、卡片、Agent、幂等键和运行上下文。运行中的 Run 必须引用该消息、对话、插件绑定、快照和插件锁。会话中已有其他规范历史消息时拒绝首次领取。查询沿用原 Thread 锁，读取 Run 时不额外加锁。
 
 每个非幂等写使用独立 request ID。客户端只发送一次；网络超时、坏回复或响应丢失标记 outcome unknown，并以同 operation 和原 request ID 读取 original receipt。只有 `committed` 且完整 DTO、actor、Workspace、Run/source 绑定重新校验通过时才继续；`absent`、`in_progress`、能力缺失或绑定错配都停止，不切回 Dream PostgreSQL。
 

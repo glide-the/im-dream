@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: Cover Dream confirmation ACK, legacy markers and receipt checks for interrupted tools.
 # [Sync] 2026-12-21: Verify first-turn Gateway failures and a fresh session with the installed Runtime.
 # [Sync] 2026-11-27: 覆盖同端与异端对孤立工具调用的历史恢复。
 # [Sync] 2026-11-26: restore stopped tool history and a confirmed failed user input through the installed Runtime.
@@ -210,6 +211,82 @@ class TranscriptContract(unittest.TestCase):
                 finally:
                     lease.close()
 
+    def test_dream_ack_preserves_native_history_and_rejects_tool_changes(self):
+        with tempfile.TemporaryDirectory(prefix="ink-dream-ack-") as tmp:
+            root = Path(tmp).resolve()
+            sid = str(uuid4())
+            lease = ResumeTranscriptLease(thread_id="thread", session_id=sid, cwd=str(root),
+                                          config_home=str(root / "home"), lock_root=str(root))
+            try:
+                records, shared = parallel_native_history(sid, str(root))
+                raw = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+                target = sid + ".jsonl"
+                lease._write(target, raw)
+                lease.checkpoint("before-ack")
+                shared[0]["metadata"] = {"kind": "story-workspace-dream-confirmation", "dispatch_status": "dispatched"}
+                lease.prepare(shared, "after-ack")
+                self.assertEqual(lease._read(target), raw)
+                marker = lease._read(target + ".ink-continuation.json")
+                self.assertEqual(json.loads(marker)["history_digest"], "after-ack")
+                self.assertFalse(list(root.rglob("*.archive-*")))
+                shared[1]["parts"][0]["output"] = "changed"
+                with self.assertRaises(ClaudeResumeStorageError):
+                    lease.prepare(shared, "different-answer")
+                self.assertEqual(lease._read(target), raw)
+                self.assertEqual(lease._read(target + ".ink-continuation.json"), marker)
+            finally:
+                lease.close()
+
+    def test_stop_after_dream_confirmation_preserves_completed_native_prefix(self):
+        for started in (False, True):
+            with self.subTest(started=started), tempfile.TemporaryDirectory(prefix="ink-dream-stop-") as tmp:
+                root = Path(tmp).resolve()
+                sid = str(uuid4())
+                args = dict(thread_id="thread", session_id=sid, cwd=str(root))
+                lease = ResumeTranscriptLease(**args, config_home=str(root / "home"), lock_root=str(root))
+                try:
+                    records, shared = parallel_native_history(sid, str(root))
+                    shared[0]["metadata"] = {"kind": "story-workspace-dream-launch", "dispatchStatus": "dispatched"}
+                    raw = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+                    target = sid + ".jsonl"
+                    lease._write(target, raw)
+                    lease.checkpoint("completed")
+                    if started:
+                        marker = target + ".ink-continuation.json"
+                        old = json.loads(lease._read(marker))
+                        del old["file_size"]
+                        lease._write(marker, json.dumps(old).encode())
+                        lease.prepare(shared, "completed")
+                        self.assertEqual(json.loads(lease._read(marker))["file_size"], len(raw))
+                    user, answer = history(True)
+                    user.update(id="new-input", created_at="2026-11-02T00:00:00Z")
+                    answer.update(id="new-reply", created_at="2026-11-02T00:00:01Z")
+                    answer["parts"][0]["toolCallId"] = "unfinished-tool"
+                    if started:
+                        tail = history_records([user, answer], **args)[:2]
+                        tail[0]["parentUuid"] = records[-1]["uuid"]
+                        lease._write(target, raw + b"".join(json.dumps(row).encode() + b"\n" for row in tail))
+                        answer["metadata"].update(turnStatus="cancelled", is_partial=True)
+                        answer["parts"] = [{**answer["parts"][0], "state": "partial-call", "input": {}}]
+                        del answer["parts"][0]["output"]
+                    # An unsaved reply cannot be dropped on another input's failure receipt.
+                    with self.assertRaises(ClaudeResumeStorageError):
+                        lease.prepare(shared + [user], "stopped", failed_input_ids=frozenset({"other"}))
+                    saved = shared + ([user, answer] if started else [user])
+                    # Service first tries without receipts. Trimming a native
+                    # call whose input was only partly saved requires one.
+                    with self.assertRaisesRegex(ClaudeResumeStorageError, "HISTORY_(UNSUPPORTED|DIVERGED)"):
+                        lease.prepare(saved, "stopped")
+                    lease.prepare(saved, "stopped", failed_input_ids=frozenset({user["id"]}))
+                    restored = lease._read(target)
+                    self.assertTrue(restored.startswith(raw))
+                    self.assertNotIn(b"unfinished-tool", restored)
+                    chain = validate_transcript(restored, sid, allow_user_tail=True)
+                    self.assertEqual(chain[-1]["message"]["content"], user["parts"])
+                    self.assertEqual(chain[-1]["parentUuid"], records[-1]["uuid"])
+                finally:
+                    lease.close()
+
     def test_atomic_reuse_archive_and_symlink(self):
         with tempfile.TemporaryDirectory(prefix="ink-cross-resume-contract-") as tmp:
             root = Path(tmp).resolve()
@@ -221,7 +298,8 @@ class TranscriptContract(unittest.TestCase):
                 with_lease.prepare(history(), "first")
                 with self.assertRaisesRegex(ClaudeResumeStorageError, "CHAT_CONTINUATION_BUSY"):
                     ResumeTranscriptLease(**kwargs)
-                with_lease.prepare(history(), "second")
+                extended = history() + [{**item, "id": "next-" + item["id"]} for item in history()]
+                with_lease.prepare(extended, "second")
                 self.assertEqual(len(list((root / "home" / "projects").glob("*/*.archive-*"))), 1)
             finally:
                 with_lease.close()
@@ -435,7 +513,10 @@ class InstalledRuntimeContract(unittest.TestCase):
     def test_interrupted_native_tail_resumes_without_tool_replay(self):
         self._resume(False, interrupted=True)
 
-    def _resume(self, tool, service=False, interrupted=False, stopped_text=False, ended=False):
+    def test_dream_confirmation_then_stopped_followup_resumes_same_session(self):
+        self._resume(True, service=True, dream=True)
+
+    def _resume(self, tool, service=False, interrupted=False, stopped_text=False, ended=False, dream=False):
         from http.server import ThreadingHTTPServer
         from libs.claude_agent_kit import AgentRunOptions, AgentStreamingCallbacks
         from libs.claude_agent_kit.server.agent_runner import ClaudeAgentRunner
@@ -488,6 +569,13 @@ class InstalledRuntimeContract(unittest.TestCase):
                             from services.admin_data.chat_models import ChatMessageDTO, ChatThreadDTO
                             events = []
                             saved_history = ended_turn_history() if ended else history()
+                            if dream:
+                                saved_history = history(True)
+                                saved_history[0]["metadata"] = {
+                                    "kind": "story-workspace-dream-confirmation", "dispatch_status": "dispatched",
+                                }
+                                lease.prepare(saved_history, "confirmation-ack")
+                                saved_history.append(ended_turn_history()[-1])
                             user = {"id": "current", "role": "user", "parts": [{"type": "text", "text": "Current message exactly once."}], "metadata": None, "created_at": "2026-11-02T00:00:00Z"}
                             def message(value):
                                 return ChatMessageDTO(**value, metadata_decode_error=False, history_final_text=None, history_process_available=False, history_projection_version=None)
@@ -525,7 +613,7 @@ class InstalledRuntimeContract(unittest.TestCase):
                             lease.close()
                             asyncio.run(ClaudeAgentService().execute_session(execution))
                             self.assertTrue(execution.user_response_committed)
-                            self.assertEqual(events, (["read_input_receipts"] if ended else []) + ["claim", "arm_query", "assistant_saved", "complete"])
+                            self.assertEqual(events, (["read_input_receipts"] if ended or dream else []) + ["claim", "arm_query", "assistant_saved", "complete"])
                             # An existing pre-upgrade transcript has no Ink marker.
                             # Reuse the real Runtime bytes through its UI projection.
                             lease = ResumeTranscriptLease(thread_id="original-thread", session_id=sid, cwd=str(cwd), config_home=home, lock_root=str(cwd))
@@ -548,6 +636,7 @@ class InstalledRuntimeContract(unittest.TestCase):
                         if ended:
                             self.assertIn("notion_fixture", first)
                             self.assertIn("fixture second result", first)
+                        if ended or dream:
                             self.assertIn("Historical failed input.", first)
                             self.assertEqual(len(requests), 1)
                         self.assertEqual(first.count("Current message exactly once."), 1)

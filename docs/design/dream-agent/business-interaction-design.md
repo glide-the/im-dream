@@ -1,14 +1,17 @@
+<!-- [Input] Chat 首发素材、卡片当前类型、Admin 运行与消息记录。 -->
+<!-- [Output] Dream 首轮剧本初始化、后续创作、同步和恢复时序。 -->
+<!-- [Pos] 工作台与主 Agent 交互设计。 -->
+<!-- [Sync] 2027-01-01: 明确首次派发、剧本源文件和界面跳转时机。 -->
 # Dream Agent 全业务交互设计
 
-> 本文描述当前业务目标。Dream 是共享 Chat thread 上的创作工作台，不是第二套 Agent
-> runtime，也不是按固定步骤推进的剧本生产状态机。
+> Dream 工作台与 Chat 共享对话和 Agent 运行环境。用户在初稿生成后选择后续创作任务。
 
 ## 1. 业务边界
 
 Dream 包含以下能力：
 
 1. 用户发起一个有权限、可审计的 Dream Run，并复用一个 Chat thread；
-2. 首次初始化默认引导 `/drama-init`；
+2. 首轮根据用户素材创建剧本项目、人物、场景和第一集分镜草稿。
 3. 此后用户可以任意、重复执行当前 Deck 实际安装的 Skill；
 4. 主 Agent turn 前后由宿主 Hook 检查 canonical 工作台并自动同步 `.dream`；
 5. Dream 和 Execution 页面只读展示已经构建的 Project/Episode 产物；
@@ -22,33 +25,68 @@ Dream 包含以下能力：
 ```mermaid
 sequenceDiagram
     actor U as 用户
-    participant D as Dream 发起页
-    participant API as Story Workspace API
-    participant DB as Run 与 Thread
+    participant C as ChatView
+    participant API as DreamLaunchEnvelopeDispatcher
+    participant DB as Admin
     participant S as ClaudeAgentService
     participant A as 主 Agent
     participant H as DreamArtifactTurnHook
-
-    U->>D: 选择 Deck/Agent，输入创作目标
-    D->>API: POST dream-runs/start
-    API->>DB: 校验用户、订阅、Deck、幂等并创建 Run/thread/message
-    API->>S: 通过标准 thread 启动首个 turn
-    S->>A: Dream 上下文 + 默认 /drama-init 初始化目标
-    API-->>D: workflowRunId + threadId
-    D-->>U: 显示同一 thread 的实时输出
-    A-->>S: 首轮根 turn 成功
-    S->>H: 同步实际工作台文件
-    opt 人物、场景、分镜三个初始化页面产物齐全
-        H->>DB: 记录一次性 pending_review readiness
-        D-->>U: 显示“确认并继续”
-        U->>D: 确认初始化结果
-        D->>DB: 记录 confirmed 并在同一 thread 继续
+    U->>C: 选择 Dream Agent 并发送故事素材
+    C->>C: 从当前目录复核卡片和角色
+    C->>API: POST /api/story-workspace/dream-runs/start
+    API->>DB: 创建或复用 Run、Thread 和隐藏首发消息
+    DB-->>API: 返回本次派发和冻结的运行上下文
+    API->>DB: 登记后台任务后完成派发
+    DB-->>API: 确认消息已保存为 dispatched
+    par 打开工作台
+        API-->>C: workflowRunId 和 threadId
+        C-->>U: 在本次工作台展开同一对话
+    and 执行首轮
+        API->>S: 允许已登记的任务启动
+        S->>DB: 激活 Run 并领取首发消息
+        DB-->>S: 返回唯一队列记录
+        S->>A: 用户素材和服务器分配的项目标识
+        A-->>S: 写入两个人物、场景、项目和首集分镜
+        S->>H: 根轮次成功后同步工作台
+        H->>DB: 提交通过检查的产物索引
     end
 ```
 
-浏览器不能提交工作区绝对路径、thread 所有权或 Claude session ID。首次初始化是默认产品
-行为，不代表后续 Skill 必须按表格顺序执行。`pending_review → confirmed` 只服务首次
-初始化确认；它不推导 Episode 下一步，也不在后续 Skill 之间流转。
+`_launch_instruction` 仅用于首次派发。服务端把原始目标与剧本任务合并，按目标的 UTF-8 字节分配项目标识。Agent 使用内建 Write 写入 `assets/characters/lead-a.md`、`assets/characters/lead-b.md`、`assets/scenes/terminal.md`、`stories/<project_slug>/project.yaml` 和 `stories/<project_slug>/episodes/EP01/storyboard.yaml`。项目文件中的 `project_id` 和 `project_slug` 取同一分配值。中文短标题用于显示。主轮成功后由宿主同步 `.dream`。首次确认沿用 `pending_review → confirmed`。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as ChatView
+    participant API as Dream 启动接口
+    participant DB as Admin
+    U->>C: 首次发送
+    alt 角色失效或仍有附件
+        C-->>U: 保留草稿并提示重新选择或移除附件
+    else 启动请求失败
+        C->>API: 提交素材和幂等键
+        API-->>C: 启动失败
+        C-->>U: 保留原文
+        U->>C: 原样重试
+        C->>API: 复用幂等键
+        API->>DB: 查询已有 Run 和派发状态
+    else 已受理但浏览器导航失败
+        C-->>U: 显示打开原工作台的链接
+        U->>C: 打开已受理的 Run
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> 编辑素材
+    编辑素材 --> 提交中: 发送
+    提交中 --> 编辑素材: 校验失败或请求失败
+    提交中 --> 已受理: 返回运行与对话标识
+    已受理 --> 工作台: 自动导航或打开备用链接
+    工作台 --> 阅读初稿: 源文件同步成功
+    工作台 --> 处理失败: 首轮执行失败
+    处理失败 --> 工作台: 打开原对话查看结果
+```
 
 ## 3. Chat 输入 `/` 与 Skill 推荐
 
@@ -93,7 +131,7 @@ Slash 菜单不读取 Episode 阶段，不排序“下一步”，不隐藏可�
 | `/drama-doctor` | 项目体检 | 一致性检查与修复建议 |
 | `/drama-payoff` | 爽点规划与审查 | 爽点蓝图、证据审查、债务审计 |
 
-除首次 `/drama-init` 外，表格顺序不表达依赖、阶段或推荐关系。
+后续创作由用户选择当前卡片已安装的 Skill。
 
 ## 5. 任意 Skill 的主 Agent turn
 

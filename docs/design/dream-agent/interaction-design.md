@@ -1,6 +1,7 @@
 <!-- [Input] Shared Chat Thread/SSE runtime, Dream authority, confirmations, Stop, reconnect, and Deck Agent selection. -->
 <!-- [Output] Canonical Dream Agent interaction contract without a parallel runtime or client-selected authority. -->
 <!-- [Pos] Dream Agent interaction source of truth. -->
+<!-- [Sync] 2027-01-01: 区分主轮次停止操作与排队权限，覆盖延迟启动、确认轮次结算、历史核对及普通聊天和工作空间的发送恢复。 -->
 <!-- [Sync] 2026-08-31: consume structured Thread binding errors and permit legal same-Deck current-Agent switching. -->
 
 # Dream Agent 共享交互设计
@@ -131,6 +132,147 @@ sequenceDiagram
 
 页面卸载或切换只断开当前 reader，不等同于 Stop。
 
+### 6.1 普通聊天和工作空间的运行提示与停止操作
+
+普通聊天的 `ChatView` 和工作空间面板、弹窗的 `StoryWorkspaceDreamThreadChat` 共用 `ChatPanel`。服务端派发的首轮和确认后的续写没有浏览器的 `chat_client_id`。输入队列可返回 `local_owner=false`、`remote_running=true`，同一 Thread 的 `status` 仍可返回 `running=true`。前者限制发送和排队，后者允许重连并停止主轮次。
+
+| 用户看到的状态 | 操作与反馈 |
+|---|---|
+| 主轮次运行中，当前浏览器可排队 | 空输入显示“停止生成”。有草稿时显示“发送消息”，发送后进入原队列。 |
+| 主轮次运行中，当前浏览器无法排队 | 保留“停止生成”，隐藏其他端提示。输入草稿和按回车均保留原文。 |
+| 本端空闲，输入队列报告占用 | 复查同一 Thread 的运行状态。确认空闲后显示其他端提示，保留草稿并停用发送。 |
+| 停止请求处理中 | 显示“正在停止”并停用重复操作。收到停止回执或确认空闲后恢复历史。 |
+| 已结束，等待新的队列结果 | 旧的占用记录仅限制发送。队列解除占用后恢复发送，草稿由用户自行提交。 |
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant D as StoryWorkspaceDreamThreadChat
+    participant P as ChatPanel
+    participant T as Thread API
+    U->>D: 打开面板或弹窗
+    D->>T: GET messages 和 status
+    T-->>D: 历史和 running=true
+    D->>P: 同一 Thread 的消息与重连请求
+    P->>T: GET stream 和 inputs
+    T-->>P: 实时消息，remote_running=true
+    P-->>U: 显示停止生成，保留可编辑草稿
+    U->>P: 点击停止生成
+    P->>T: POST stop
+    T-->>P: 当前 Thread 的停止回执
+    P->>D: 复查空闲后恢复历史
+    P->>T: GET inputs
+    T-->>P: remote_running=false
+    P-->>U: 保留草稿并恢复发送
+```
+
+```mermaid
+sequenceDiagram
+    participant P as ChatPanel
+    participant T as Thread API
+    actor U as 用户
+    T-->>P: 首次读取空闲，随后 inputs 报告占用
+    P->>T: GET status
+    alt 主轮次已启动
+        T-->>P: running=true
+        P->>T: GET stream
+        P-->>U: 展示运行中的回复和停止生成
+    else 本端仍空闲
+        T-->>P: running=false
+        P-->>U: 其他端正在处理，保留草稿
+        T-->>P: 后续 inputs 读取确认占用解除
+        P->>T: 恢复同一 Thread 的历史和状态
+    else 状态读取失败
+        P-->>U: 保留输入并停用发送
+        P->>T: 下次 inputs 仍报告占用时重查 status
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Running: 主轮次运行中
+    Idle --> Checking: 队列报告占用
+    Checking --> Running: 复查发现主轮次已启动
+    Checking --> Remote: 本端仍空闲
+    Checking --> Checking: 读取失败且队列仍占用
+    Checking --> Idle: 占用解除
+    Remote --> Idle: 占用解除后恢复历史
+    Running --> Stopping: 用户停止
+    Stopping --> Running: 停止未确认且主轮次仍运行
+    Stopping --> Refreshing: 已确认空闲
+    Running --> Refreshing: 自然结束
+    Refreshing --> Idle: 可发送
+    Refreshing --> Checking: 新队列结果仍报告占用
+```
+
+### 6.2 确认轮次结束后继续输入
+
+确认轮次可以先送达流结束事件，再写入输入队列终态。`dream_confirmation_service.py` 通过 `drain_chat_agent_turn` 等待 `owner_completion`，在此期间保留派发授权供 `ClaudeAgentService` 写入结果。正常完成后协调器提交确认回执。停止或读取流失败时沿用原有的派发恢复流程。
+
+```mermaid
+sequenceDiagram
+    participant D as Dream 确认派发器
+    participant F as ClaudeAgentThreadFactory
+    participant S as ClaudeAgentService
+    participant A as Admin
+    participant P as ChatPanel
+    D->>F: 在原对话执行确认轮次
+    F->>S: execute_session
+    S-->>D: 经事件流送达结束事件
+    D->>F: 等待 owner_completion
+    alt 已保存完整回复
+        S->>A: continuation-progress complete
+        A-->>S: consumed
+    else 已确认停止
+        S->>A: continuation-progress fail_after_query
+        A-->>S: failed
+    end
+    F-->>D: 后台任务结束
+    D->>D: 关闭授权
+    opt 确认轮次成功
+        D->>A: 提交派发确认回执
+    end
+    P->>A: 通过 Thread API 读取输入队列
+    A-->>P: 原输入已结算
+    P->>P: 清除占用提示，保留草稿，恢复发送
+```
+
+验收覆盖普通聊天和工作空间。用户在等待时可编辑草稿，队列解除占用后提示消失。用户点击发送后，原对话只收到一条新输入。队列仍有其他活动派发时继续保留草稿并等待。
+
+### 6.3 确认回执与原会话历史
+
+Admin 保存确认派发回执时更新原消息的元数据。历史摘要随之变化，本地会话文件可以保持原样。下一次发送时，`ResumeTranscriptLease.prepare` 核对原会话的用户输入、助手正文、工具调用和结果。匹配时仅更新检查点，沿用原生会话文件与原会话标识。
+
+旧检查点缺少文件长度时，在文件摘要和历史摘要均匹配后补记字节数。用户停止后，若当前输入有对应的失败回执，且本端检查点所记录的字节长度、文件摘要、末条记录和已完成历史均匹配，恢复流程保留这部分原始记录。重建中断部分时，未闭合的工具调用保留聊天过程展示，从重建记录中排除。后续输入按[已结束轮次恢复规则](../multi-platform/cross-platform-chat-continuation.md#已结束轮次缺少本端转录)处理。文件替换前校验消息链并归档原文件。历史中的启动指令、确认动作和工具均不重新执行。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant P as ChatPanel
+    participant S as ClaudeAgentService
+    participant A as Admin
+    participant L as ResumeTranscriptLease
+    U->>P: 在原对话发送后续消息
+    P->>S: 继续原会话
+    S->>A: 读取当前历史及摘要
+    S->>L: 核对本地会话
+    alt 回执变化且原会话内容匹配
+        L-->>S: 保留原文件，更新检查点
+    else 存在中断的输入
+        S->>A: 核对原派发及失败回执
+        S->>L: 传入已结束的消息标识
+        L-->>S: 保留已核对记录，恢复中断部分
+    end
+    alt 恢复成功
+        S->>A: 使用当前摘要认领新消息
+        S-->>P: 在原会话生成一次回复
+    else 缺少必要回执或历史无法安全恢复
+        S-->>P: 返回恢复错误，保留草稿
+        P-->>U: 提示检查后重试
+    end
+```
+
 ## 7. 输出前失败与部分输出后失败
 
 ```mermaid
@@ -251,6 +393,7 @@ Hook 以文件事实工作，不判断 `/drama-*` 的执行顺序，不写 compl
 - 普通文本、Unicode、换行、JSON 控制正文和工具消息不被 Dream 额外过滤。
 - 输出前失败、部分输出后失败、取消、断线和刷新均只产生一个权威终态。
 - 只有真实可取消的主 turn 显示 Stop；历史子代理记录不阻塞输入。
+- 桌面面板和窄屏弹窗各验证一次停止请求、草稿保留和队列释放。另覆盖首次空闲后启动、自然结束、跨端占用和延迟返回的队列结果，恢复过程提交的新消息数为零。
 - 输入 `/` 只展示当前 thread/Deck 实际安装且校验通过的 Skill，选择后不自动发送。
 - 页面没有 Episode 阶段推荐按钮、next action、completion fact 或顺序状态机。
 - Hook 在成功边界自动发布实际工作台文件；Observer 和 MCP 均不控制主 Agent。

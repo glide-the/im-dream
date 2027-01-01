@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 启动失败保留重试键，成功后相同素材可另开一次新创作。
 // [Input] A selected enabled Deck, one creation goal, and the Dream start API.
 // [Output] A single-in-flight Dream launch state plus the canonical run route.
 // [Pos] Story Workspace hook node - dedicated Dream launch (Task 3 U4)
@@ -66,7 +67,10 @@ export function createStoryWorkspaceDreamLauncher(
         goal: normalizedGoal,
         idempotencyKey: retainedRequest.idempotencyKey,
       };
-      const pending = transport(command).finally(() => {
+      const pending = transport(command).then(accepted => {
+        retainedRequest = null;
+        return accepted;
+      }).finally(() => {
         inFlight = null;
       });
       inFlight = pending;

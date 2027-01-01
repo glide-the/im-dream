@@ -1,3 +1,4 @@
+<!-- [Sync] 2027-01-01: 按已保存的卡片类型分流首次发送，补充失效选择和重试规则。 -->
 <!-- [Sync] 2026-11-25: 明确网页和原生目录读取的会话标识来源及响应归属校验。 -->
 <!-- [Sync] 2026-11-03: Kastention register设计目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
 <!-- [Sync] 2026-11-03: Kastention设计目录及文件名迁移；同步文档引用，业务定义与执行行为保持。 -->
@@ -51,24 +52,30 @@ Dream 首页负责恢复已有 Dream，Chat 是选择 Deck 并开始新工作的
 sequenceDiagram
     actor U as 用户
     participant C as Chat
-    participant A as Admin Data API
-    participant T as Thread API
-    participant F as 共享artifact/workspace
-    participant R as Runtime
-    U->>C: 为新 Thread 选择 Deck
-    C->>A: actor-bound Deck list/detail DTO
-    A->>A: DTO校验 → Service权限 → ORM Repository
-    A-->>C: 当前持久化 Deck 配置
-    U->>C: 发送消息
-    C->>T: 创建生产 Thread（Deck 绑定）
-    T->>A: Registry105/106/122-129复核身份、Deck、binding与Runtime事实
-    A-->>T: strict DTO或结构化失败
-    T->>F: 校验digest/manifest/CLI并pack thread workspace
-    F-->>T: server-owned launch manifest
-    T->>R: 启动标准 turn / Dream launch
-    R-->>C: 流式结果或稳定 Run href
-    C-->>U: 对话或进入 Dream 工作台
+    participant D as DeckManager
+    participant R as Dream API
+    participant A as Admin
+    U->>D: 保存 Dream Agent 类型
+    D-->>C: 在 Chat 中使用所选卡片和角色
+    U->>C: 发送首次素材
+    C->>R: GET /api/decks/catalog
+    R->>A: deck.catalog
+    A-->>R: 当前用户卡片与角色
+    R-->>C: 当前类型和可用状态
+    alt 可用的 Dream Agent
+        C->>R: POST /api/story-workspace/dream-runs/start
+        R-->>C: workflowRunId 和 threadId
+        C-->>U: 打开本次工作台与同一对话
+    else 可用的普通 Chat Agent
+        C->>R: POST /api/claude-agent/threads
+        R-->>C: thread_id
+        C-->>U: 在 Chat 继续
+    else 卡片、角色或已选 Dream 类型失效
+        C-->>U: 保留原文并提示重新选择
+    end
 ```
+
+首发草稿、重试、受理后页面跳转与消息恢复见[首轮时序与状态图](../dream-agent/business-interaction-design.md)。原样重试沿用同一个幂等键。成功受理后的新创作使用独立幂等键。
 
 历史 Thread 的版本检测和显式升级完整流程见
 [`thread-version-upgrade.md`](./thread-version-upgrade.md)。在 Admin Drizzle 发布

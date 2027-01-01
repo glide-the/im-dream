@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 保存 Agent 类型期间暂停转到 Chat，明确 Dream 剧本入口。
 // [Sync] 2026-12-18: Isolate editor keyboard focus, retaining the active history and version close order.
 // [Sync] 2026-12-18: exclude the covered form from focus and leave runtime selection to its own dialog.
 // [Sync] 2026-12-18: leave Escape to the version preview and restore the available trigger on cancellation, conflict or commit.
@@ -292,7 +293,7 @@ export default function DeckEditorModal({
                   <div className="deck-agent-type__options">
                     {([
                       ['chat', '普通 Chat Agent', '标准对话、流式回复与历史会话。'],
-                      ['dream', 'Dream Agent', '在 Chat 中提交目标并进入 Dream 创作。'],
+                      ['dream', 'Dream Agent', '在 Chat 中发送故事想法，自动进入 Dream 剧本工作台。'],
                     ] as const).map(([value, label, description]) => (
                       <label className={agentType === value ? 'is-selected' : ''} key={value}>
                         <input
@@ -401,6 +402,7 @@ export default function DeckEditorModal({
                           {onChatWithDeck && (
                             <button
                               className="deck-primary-button"
+                              disabled={agentTypeSaving || !selectedVoice.enabled || !deck.enabled}
                               onClick={() => onChatWithDeck(deck.id, {
                                 id: selectedVoice.id,
                                 name: selectedVoice.name,

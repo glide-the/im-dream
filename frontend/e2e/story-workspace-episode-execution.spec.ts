@@ -1,6 +1,7 @@
 // [Input] Deterministic actor-scoped Dream/Episode REST snapshots served at the browser boundary.
 // [Output] Local Chrome evidence for index-first EP01/EP02 navigation, isolation, return focus, and responsive workbench behavior.
 // [Pos] Story Workspace Episode Execution mocked-browser QA (U12); never claims external workflow success.
+// [Sync] 2027-01-01: Verify shared Thread Stop and draft retention in the Dream panel and dialog.
 // [Sync] 2026-12-20: Resolve authenticated legacy, review and execution links and measure rendered Web controls in four viewport/theme pairs.
 // [Sync] 2026-09-05: resolve the execution source contract from the non-framework app/_dream/views tree.
 // [Sync] 2026-08-13: unbound EP01 remains read-only while the turn Hook publishes and binds.
@@ -1112,6 +1113,135 @@ async function selectShotWithKeyboard(page: Page) {
   await expectFocusedText('S01-E01-C01-SH001');
   await expect(page.getByRole('article', { name: 'Shot Detail' })).toBeVisible();
   return shot;
+}
+
+// The same Thread/session is reattached. Only its mocked runtime and composer change.
+// Project, Episode and canonical files stay fixed. Run-private .dream publication,
+// after-turn Hook and PostgreSQL writes are outside this browser test.
+for (const scenario of ['panel', 'dialog', 'late launch', 'remote'] as const) {
+  test(`Dream Agent controls respect the running Thread and input ownership in ${scenario}`, async ({ page }) => {
+    const dialog = scenario === 'dialog';
+    const remote = scenario === 'remote';
+    const lateLaunch = scenario === 'late launch';
+    const thread = '/api/claude-agent/threads/thread-u12-browser';
+    const state: BrowserFixtureState = { revisionIndex: 0, artifactReads: 0, assetPublished: true };
+    const errors: string[] = [];
+    const writes: string[] = [];
+    let running = !remote && !lateLaunch;
+    let blocked = true;
+    let streams = 0;
+    let blockedReads = 0;
+    let runningChecks = 0;
+    const stopReceipt = Promise.withResolvers<void>();
+    const streamEnd = Promise.withResolvers<void>();
+    const idleInputs = Promise.withResolvers<void>();
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    page.on('requestfailed', request => {
+      const url = new URL(request.url());
+      if (url.origin !== WEB_BASE || (url.pathname === thread + '/stream'
+        && request.failure()?.errorText === 'net::ERR_ABORTED')) return;
+      errors.push(`${request.failure()?.errorText} ${url.pathname}`);
+    });
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/api/claude-agent') && request.method() !== 'GET') writes.push(path);
+    });
+    await page.setViewportSize(dialog ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await page.clock.setFixedTime(FROZEN_NOW);
+    await installApiFixture(page, state);
+    await page.route('**://unpkg.com/react-grab/dist/index.global.js', route =>
+      route.fulfill({ contentType: 'application/javascript', body: '' }));
+    await page.addInitScript(theme => localStorage.setItem('ink-theme', theme), dialog ? 'dark' : 'light');
+    await page.route(WEB_BASE + thread + '/**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      await expectWebSession(request);
+      if (url.pathname === thread + '/inputs' && request.method() === 'GET') {
+        expect(url.searchParams.get('chat_client_id')).toBeTruthy();
+        if (blocked) blockedReads++;
+        if (blocked && lateLaunch) running = true;
+        if (!blocked && !remote) await idleInputs.promise;
+        return json(route, { local_owner: false, remote_running: blocked, entries: [] });
+      }
+      if (url.pathname === thread + '/status' && running) {
+        runningChecks++;
+        // A malformed first recheck cannot authorize Stop or release the draft.
+        if (lateLaunch && runningChecks === 1) return json(route, {});
+        return json(route, { running, lifecycle: 'running', turn_count: 1,
+          pending_tool_call_ids: [], tool_confirmation_observation: 'known' });
+      }
+      if (url.pathname === thread + '/stream') {
+        streams++;
+        await streamEnd.promise;
+        return route.fulfill({ contentType: 'text/event-stream', body: 'data: {"type":"finish","finishReason":"stop"}\n\n' });
+      }
+      if (url.pathname === thread + '/stop' && request.method() === 'POST') {
+        await stopReceipt.promise;
+        running = blocked = false;
+        return json(route, { ok: true, thread_id: 'thread-u12-browser', stop_requested: true,
+          running: false, lifecycle: 'idle' });
+      }
+      return route.fallback();
+    });
+    try {
+      const path = dialog ? `/story-workspace/runs/${RUN_ID}/execution` : `/story-workspace/dream?run=${RUN_ID}`;
+      await page.goto(WEB_BASE + path);
+      await expect(page).toHaveURL(WEB_BASE + path);
+      if (dialog) await page.getByRole('button', { name: '打开 Dream Agent 消息预览' }).click();
+      const host = page.locator(dialog ? '#story-workspace-dream-agent-dialog' : '#story-workspace-dream-agent-panel');
+      const editor = host.getByRole('textbox', { name: '聊天输入' });
+      const busy = host.getByText('此对话正在其他端处理，输入已保留，请稍后继续。');
+      const stop = host.getByRole('button', { name: '停止生成' });
+      const send = host.getByRole('button', { name: '发送消息' });
+      const draft = '保留这段草稿，稍后再发。';
+      await expect(editor).toBeEditable();
+      // The next poll proves the first blocked snapshot reached the reader.
+      await expect.poll(() => blockedReads).toBeGreaterThan(1);
+      if (remote) {
+        await expect(busy).toBeVisible();
+        await expect(stop).toHaveCount(0);
+        await editor.fill(draft);
+        await expect(send).toBeDisabled();
+        blocked = false;
+      } else {
+        await expect(busy).toHaveCount(0);
+        await expect(stop).toBeEnabled();
+        await expect(stop).toBeInViewport();
+        await editor.fill(draft);
+        await editor.press('Enter');
+        await expect(editor).toHaveText(draft);
+        await expect(send).toHaveCount(0);
+        if (lateLaunch) {
+          running = blocked = false;
+          streamEnd.resolve();
+        } else {
+          await stop.click();
+          await expect(host.getByRole('button', { name: '正在停止' })).toBeDisabled();
+          stopReceipt.resolve();
+        }
+        // A delayed queue read after idle must not relabel the ended turn.
+        await expect(send).toBeDisabled();
+        await expect(busy).toHaveCount(0);
+        idleInputs.resolve();
+      }
+      await expect(send).toBeEnabled();
+      await expect(editor).toHaveText(draft);
+      await expect(busy).toHaveCount(0);
+      await expect(stop).toHaveCount(0);
+      expect(writes).toEqual(remote || lateLaunch ? [] : [thread + '/stop']);
+      expect(streams).toBe(remote ? 0 : 1);
+      if (lateLaunch) expect(runningChecks).toBe(2);
+      await expectNoHorizontalOverflow(page);
+      expect(errors).toEqual([]);
+    } finally {
+      stopReceipt.resolve();
+      streamEnd.resolve();
+      idleInputs.resolve();
+    }
+  });
 }
 
 test('settled Dream Chat turn refreshes newly projected character and scene assets', async ({

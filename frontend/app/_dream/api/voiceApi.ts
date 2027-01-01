@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 声明目录中卡片和 Agent 的本地修改标记。
 // [Sync] 2026-12-19: Propagate failed catalog reads separately from valid empty results.
 // [Sync] 2026-12-18: preserve session read/delete HTTP status for Calendar access revocation.
 // [Sync] 2026-11-25: recover rejected Calendar title metadata when retrying a still-open draft.
@@ -101,6 +102,7 @@ export interface Voice {
   color: string;
   is_system: boolean;
   parent_id?: string;
+  has_local_changes?: boolean | null;
   owner_id?: number;
   enabled: boolean;
   order_index?: number;
@@ -122,6 +124,7 @@ export interface Deck {
   color?: string;
   is_system: boolean;
   parent_id?: string;
+  has_local_changes?: boolean | null;
   owner_id?: number;
   enabled: boolean;
   order_index?: number;

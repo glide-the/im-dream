@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 从 Chat 的 Agent 选择器发送首轮目标，检查旧系统模板隐藏和工作台自动打开。
 // [Sync] 2026-12-19: Rehydrate the accepted same-Deck Agent and expose read-only plan and todo snapshots for the launched Thread.
 // [Sync] 2026-12-18: keep Dream goal and uploaded file through local validation, then launch explicitly without the attachment.
 // [Sync] 2026-12-18: route the restored Web session through Bearer auth and preserve per-thread Agent boundaries.
@@ -44,7 +45,7 @@ const DREAM_IMPACT_SCOPE = {
   realPersistenceModelAndBilling: 'out-of-scope',
 } as const;
 
-test.use({ channel: 'chromium' });
+test.use({ channel: 'chrome' });
 
 const dreamDeck = {
   id: 'dream-deck-e2e',
@@ -83,15 +84,22 @@ const dreamDeck = {
 const actorSystemDefaultDeck = {
   ...dreamDeck,
   id: 'screenplay-actor-default-e2e',
+  parent_id: 'screenplay_creation_deck',
+  has_local_changes: false,
   name: '剧本创作团队',
   name_zh: '剧本创作团队',
   description: '覆盖剧情、结构、人物、对白和连续性的剧本创作角色。',
   is_system: false,
   publish_block_reason: 'default_initialized',
   can_publish: false,
-  agent_type: 'dream',
+  agent_type: 'chat',
   agent_type_revision: 0,
-  voices: [],
+  voices: [{...dreamDeck.voices[0], id:'old-writer', deck_id:'screenplay-actor-default-e2e', name:'编剧'}],
+};
+
+const activeMusicDeck = {
+  ...actorSystemDefaultDeck, id:'music-copy', parent_id:'music_creation_deck',
+  name:'音乐创作', name_zh:'音乐创作', name_en:'Music', description:'音乐创作', voices:[], voice_count:0,
 };
 
 const historicalThread = {
@@ -283,12 +291,12 @@ test('Dream active Deck context → workbench → Chat active tab → production
     }
     if (pathname === '/api/system-config') return route.fulfill({ json: { data: { im_full_access_enabled: false, workspace_enabled: true } } });
     if (pathname === '/api/decks/defaults/reconcile' && request.method() === 'POST') {
-      return route.fulfill({ json: { deck_id: actorSystemDefaultDeck.id, reconciled: false, reason: 'refs_preserved' } });
+      return route.fulfill({ json: { deck_id: activeMusicDeck.id, reconciled: false, reason: 'refs_preserved' } });
     }
     if ((pathname === '/api/decks' || pathname === '/api/decks/catalog') && request.method() === 'GET') {
       const decks = url.searchParams.get('published') === 'true'
         ? [dreamDeck]
-        : [actorSystemDefaultDeck, dreamDeck];
+        : [actorSystemDefaultDeck, activeMusicDeck, dreamDeck];
       return route.fulfill({ json: { decks } });
     }
     if (pathname === `/api/decks/${dreamDeck.id}` && request.method() === 'GET') return route.fulfill({ json: dreamDeck });
@@ -315,6 +323,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
     }
     if (pathname === '/api/story-workspace/dream-runs' && request.method() === 'GET') return route.fulfill({ json: { runs } });
     if (pathname === '/api/story-workspace/dream-runs/start' && request.method() === 'POST') {
+      await expectWebSession(request);
       launchAttempts++;
       launchBody = request.postDataJSON() as Record<string, unknown>;
       return route.fulfill({ status: 201, json: { workflowRunId: RUN_ID, threadId: 'thread-dream-e2e' } });
@@ -547,21 +556,21 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await expect(activeSection.getByRole('link', { name: /进行中的南方手记/ })).toHaveCount(0);
   const showMoreActiveDreams = activeSection.getByRole('button', { name: '查看更多（1）' });
   await expect(showMoreActiveDreams).toHaveAttribute('aria-expanded', 'false');
-  await page.screenshot({ path: '../output/playwright/dream-home-active-preview.png' });
+  await page.screenshot({ path: testInfo.outputPath('dream-home-active-preview.png') });
   await showMoreActiveDreams.click();
   const collapseActiveDreams = activeSection.getByRole('button', { name: '收起' });
   await expect(collapseActiveDreams).toHaveAttribute('aria-expanded', 'true');
   await expect(activeSection.getByRole('link', { name: /进行中的南方手记/ })).toBeVisible();
   await expect(collapseActiveDreams).toBeVisible();
-  await page.screenshot({ path: '../output/playwright/dream-home-active-expanded.png' });
+  await page.screenshot({ path: testInfo.outputPath('dream-home-active-expanded.png') });
   const layoutMain = page.locator('[data-story-workspace-region="main"]');
   await expect.poll(() => layoutMain.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   expect(await layoutMain.evaluate((element) => getComputedStyle(element).overflowY)).toBe('auto');
   expect(await page.locator('.story-workspace-dream-home').evaluate((element) => getComputedStyle(element).overflowY)).toBe('visible');
-  await page.screenshot({ path: '../output/playwright/dream-home-wide-top.png' });
+  await page.screenshot({ path: testInfo.outputPath('dream-home-wide-top.png') });
   await page.getByRole('link', { name: /初始的雨夜故事/ }).scrollIntoViewIfNeeded();
   await expect(page.getByRole('link', { name: /初始的雨夜故事/ })).toBeVisible();
-  await page.screenshot({ path: '../output/playwright/dream-home-wide.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('dream-home-wide.png'), fullPage: true });
 
   const promotedDreamLink = activeSection.getByRole('link', { name: /进行中的城市漫游/ });
   await expect(promotedDreamLink).toHaveAttribute('href', '/story-workspace/runs/run_cccccccccccccccccccccccccccccccc/execution');
@@ -663,14 +672,14 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await expect(historicalAssistantTurn.getByText('这是历史轮次的最终答复。')).toBeVisible();
   await expect(historicalProcessToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('历史思考链仅在展开后挂载。')).toHaveCount(0);
-  await page.screenshot({ path: '../output/playwright/chat-history-process-collapsed.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-history-process-collapsed.png') });
   await historicalProcessToggle.focus();
   await historicalProcessToggle.press('Enter');
   await expect(historicalProcessToggle).toHaveAttribute('aria-expanded', 'true');
   const historicalProcess = historicalAssistantTurn.locator('[data-turn-process="history-completed-turn-e2e"]');
   await expect(historicalProcess).toContainText('历史思考链仅在展开后挂载。');
   await expect(historicalProcess).toContainText('历史中间文本仅在展开后挂载。');
-  await page.screenshot({ path: '../output/playwright/chat-history-process-expanded.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-history-process-expanded.png') });
   await historicalProcessToggle.press('Enter');
   await expect(historicalProcessToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('历史思考链仅在展开后挂载。')).toHaveCount(0);
@@ -700,7 +709,7 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await expect(commonSkillListbox.getByRole('option')).toHaveCount(6);
   await expect(commonSkillListbox.getByRole('option', { name: /\/asr\b.*Kastention/ })).toBeVisible();
   await expect(commonSkillListbox.getByRole('option', { name: /\/compact\b/ })).toBeVisible();
-  await page.screenshot({ path: '../output/playwright/common-skills-slash-menu.png' });
+  await page.screenshot({ path: testInfo.outputPath('common-skills-slash-menu.png') });
   await commonSkillListbox.getByRole('option', { name: /\/asr\b/ }).click();
   await expect(historicalComposer).toHaveText('/asr ');
   expect(historicalChatTurnBody).toBeNull();
@@ -716,14 +725,14 @@ test('Dream active Deck context → workbench → Chat active tab → production
       parts: [{ type: 'text', text: '/asr 请从结构角度继续分析。' }],
     },
   });
-  await page.screenshot({ path: '../output/playwright/chat-history-context-wide.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-history-context-wide.png') });
   await page.setViewportSize({ width: 760, height: 780 });
   await expectThreadAgentScope('结构顾问');
   await expect.poll(async () => (
     (await page.getByRole('textbox', { name: '聊天输入' }).boundingBox())?.width ?? 0
   )).toBeGreaterThan(360);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: '../output/playwright/chat-history-context-narrow.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-history-context-narrow.png') });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '新建' }).click();
   await openAgentList();
@@ -742,11 +751,11 @@ test('Dream active Deck context → workbench → Chat active tab → production
   expect(await dreamScroller.evaluate((element) => getComputedStyle(element).overflowX)).toBe('auto');
   expect(await dreamScroller.evaluate((element) => getComputedStyle(element).overflowY)).toBe('hidden');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: '../output/playwright/chat-dream-list-wide.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-dream-list-wide.png') });
   await page.setViewportSize({ width: 760, height: 560 });
   await expect.poll(() => dreamScroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: '../output/playwright/chat-dream-list-narrow.png' });
+  await page.screenshot({ path: testInfo.outputPath('chat-dream-list-narrow.png') });
   await page.setViewportSize({ width: 1440, height: 1000 });
   const activeDreamLink = page.getByRole('link', { name: /初始的雨夜故事/ });
   await expect(activeDreamLink).toHaveAttribute('href', `/story-workspace/dream?run=${RUN_ID}`);
@@ -756,9 +765,16 @@ test('Dream active Deck context → workbench → Chat active tab → production
   releaseDeepLinkRead?.();
   releaseDeepLinkRead = null;
 
-  await page.goto(`${WEB_BASE}/story-workspace/chat?deck=${dreamDeck.id}`);
+  await page.goto(`${WEB_BASE}/story-workspace/decks`);
+  const systemCards = page.getByRole('region', {name:'系统卡片结构', exact:true});
+  await expect(systemCards).toContainText(activeMusicDeck.name);
+  await expect(systemCards).not.toContainText(actorSystemDefaultDeck.name);
+  await page.goto(`${WEB_BASE}/story-workspace/chat`);
   await expect(page.getByRole('textbox', { name: '聊天输入' })).toBeVisible();
-
+  await openAgentList();
+  await expect(agentList.getByRole('group', {name:actorSystemDefaultDeck.name})).toHaveCount(0);
+  await agentList.getByRole('group', {name:dreamDeck.name}).getByRole('option', {name:'故事导演'}).click();
+  const threadsBeforeLaunch = createdThreadRequests;
   const goal = page.getByRole('textbox', {name: '聊天输入'});
   await expect(page.locator('.chat-home .composer-tools-trigger')).toContainText('故事导演');
   await goal.fill('创作一个发生在雨夜车站的克制短篇。');
@@ -789,9 +805,10 @@ test('Dream active Deck context → workbench → Chat active tab → production
   await expect(page.getByRole('region', { name: 'Dream Agent 完整消息' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: '聊天输入' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: '../output/playwright/chat-dream-launch-workbench-open.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('chat-dream-launch-workbench-open.png'), fullPage: true });
 
   expect(launchAttempts).toBe(1);
+  expect(createdThreadRequests).toBe(threadsBeforeLaunch);
   expect(goalUploads).toBe(1);
   expect(unexpectedApiRequests).toEqual([]);
   await testInfo.attach('lifecycle-read-cancellations', { body: JSON.stringify({ cancelled: cancelledLifecycleReads, successful: successfulGetReads.filter(read => lifecycleReadPaths.has(read.path)) }), contentType: 'application/json' });

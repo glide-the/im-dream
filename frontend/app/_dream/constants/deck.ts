@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 按系统来源标识识别下架的剧本模板。
 // [Sync] 2026-12-18: Keep Deck artwork independent from link and warning text.
 // [Sync] 2026-10-29: own original Deck color metadata for Web/native editor options; values and labels remain unchanged.
 // [Input] Deck management interaction contract.
@@ -5,6 +6,9 @@
 // [Pos] Deck presentation constants node in frontend/app/_dream/constants.
 // [Sync] 2026-08-16: centralize list size, the fourteen-item enabled launch projection,
 //                    and the original create-then-popup visual defaults.
+
+// Keep the retired system source out of older catalog responses during rollout.
+export const RETIRED_SCREENPLAY_TEMPLATE_ID = 'screenplay_creation_deck';
 
 export const DECK_ENABLED_LAUNCH_LIMIT = 14;
 export const DECK_MANAGEMENT_PAGE_SIZE = 10;

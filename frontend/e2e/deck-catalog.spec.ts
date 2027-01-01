@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 检查旧系统剧本模板下架和个人卡片保留。
 // [Input] Production Deck catalog client, Voice config loader and browser-session owner with injected HTTP.
 // [Output] Single-request hydration, in-flight sharing, fresh rereads and failure/session isolation evidence.
 // [Pos] Provider-free transport contract; no database, model, Thread or Dream artifact mutation.
@@ -58,4 +59,18 @@ test('an abandoned session cannot return its catalog to the new session',async()
 test('missing authentication stops catalog traffic before transport',async()=>{
   clearBrowserSession();let calls=0;
   await expect(listDecksWithVoices(async()=>{calls++;return Response.json({decks});})).rejects.toThrow('Not authenticated');expect(calls).toBe(0);
+});
+
+test('retired screenplay copies stay out of the catalog without hiding personal work', async () => {
+  await session();
+  const copy = {...decks[0], name:'剧本创作团队', parent_id:'screenplay_creation_deck', has_local_changes:false};
+  const catalog = [
+    {...copy, id:'screenplay_creation_deck', is_system:true, parent_id:null},
+    {...copy, id:'untouched'},
+    {...copy, id:'personal', parent_id:null},
+    {...copy, id:'edited', has_local_changes:true},
+    {...copy, id:'edited-agent', voices:[{...copy.voices![0], has_local_changes:true}]},
+  ];
+  const visible = await listDecksWithVoices(async () => Response.json({decks:catalog}));
+  expect(visible.map(deck => deck.id)).toEqual(['personal', 'edited', 'edited-agent']);
 });

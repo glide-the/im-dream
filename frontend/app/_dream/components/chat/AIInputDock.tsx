@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: Pass the input queue block separately so the draft can keep its Stop action.
 // [Sync] 2026-12-18: retain landing submissions and own local image URLs through upload, acceptance and unmount.
 // [Sync] 2026-12-18: give attachment choices a full composer row and announce upload failures without moving the draft.
 // [Sync] 2026-11-26: block sending during input reconciliation while keeping the draft editable.
@@ -195,7 +196,7 @@ export default function AIInputDock({
     if (url && localPreviewUrls.current.delete(url)) revokeObjectPreviewUrl(url);
   }, []);
   const {query,setQuery,uploadedFiles,setUploadedFiles,toolChoice,setToolChoice,handleSend,hasUploadingFiles,showStopAction,canSend} = useComposerDraft({
-    onSendMessage:(text,files,choice)=>onSendMessage(text,files,choice,toolSelection.tools),disabled:disabled||sendBlocked||modelBlocked,loading,onStop,fullAccessEnabled:resolvedFullAccessEnabled,defaultToolChoice,initialDraft:prefill,
+    onSendMessage:(text,files,choice)=>onSendMessage(text,files,choice,toolSelection.tools),disabled:disabled||modelBlocked,sendBlocked,loading,onStop,fullAccessEnabled:resolvedFullAccessEnabled,defaultToolChoice,initialDraft:prefill,
     onUploadBlocked:() => setUploadError(t('chat.inputDock.waitForUpload')),releasePreview,retainUntilAccepted,
   });
   const skills=useComposerSkills({query,setQuery,focused:isInputFocused,workspaceEnabled,deckId,threadId});

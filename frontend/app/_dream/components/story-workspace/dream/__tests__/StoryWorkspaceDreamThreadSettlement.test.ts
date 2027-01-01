@@ -2,15 +2,17 @@
 // [Output] Initial idle is not a terminal signal; observed running -> EOF -> idle settles once.
 // [Pos] Shared-thread settlement race regression seam.
 // [Sync] 2026-09-06: keep the fixture aligned with paged history and latest-ID stabilization.
+// [Sync] 2027-01-01: Load the Dream layout, model and input responses for the actual composer.
 
 import { expect, test } from '@playwright/test';
+import { composerModels } from '../../../../../../e2e/fixtures/chatComposerApi';
 // @ts-expect-error Playwright's Node harness intentionally imports Node APIs.
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error Playwright's Node harness intentionally imports Node APIs.
 import { createServer as createNetServer } from 'node:net';
 import { createServer } from 'vite';
 
-test.use({ channel: 'chromium' });
+test.use({ channel: 'chrome' });
 
 async function reserveEphemeralPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -28,13 +30,16 @@ async function reserveEphemeralPort(): Promise<number> {
   });
 }
 
-test('initial idle never settles; a canonical running to terminal transition settles exactly once', async ({ page }) => {
+// Only the existing Thread's UI and settlement count change. Project, Episode,
+// canonical files, .dream publication, Hook and PostgreSQL writes are out of scope.
+test('initial idle never settles; a canonical running to terminal transition settles exactly once', async ({ page }, testInfo) => {
   const harnessModule = `
     import React, { useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import '/app/_dream/i18n.ts';
     import '/app/_dream/styles/tokens.css';
     import '/app/_dream/styles/markdown.css';
+    import '/app/_dream/views/story-workspace/StoryWorkspaceDreamPage.css';
     import { StoryWorkspaceDreamThreadChat } from '/app/_dream/components/story-workspace/dream/StoryWorkspaceDreamThreadChat.tsx';
 
     function Harness() {
@@ -65,6 +70,8 @@ test('initial idle never settles; a canonical running to terminal transition set
   const port = await reserveEphemeralPort();
   const server = await createServer({
     root: fileURLToPath(new URL('../../../../../..', import.meta.url)),
+    cacheDir: testInfo.outputPath('vite-cache'),
+    optimizeDeps: { entries: ['app/_dream/components/story-workspace/dream/StoryWorkspaceDreamThreadChat.tsx', 'app/_dream/i18n.ts'] },
     configFile: false,
     logLevel: 'silent',
     server: { host: '127.0.0.1', port, strictPort: true },
@@ -104,9 +111,12 @@ test('initial idle never settles; a canonical running to terminal transition set
   const legacyRequests: string[] = [];
   const diagnostics: string[] = [];
   page.on('console', (message) => {
+    if (message.location().url.endsWith('/thread-dream-settlement/status')
+      && /server responded with a status of 50[23]/.test(message.text())) return;
     if (message.type() === 'error') diagnostics.push(message.text());
   });
   page.on('pageerror', (error) => diagnostics.push(error.message));
+  page.on('requestfailed', request => diagnostics.push(request.failure()?.errorText ?? request.url()));
   await page.addInitScript(() => {
     localStorage.setItem('auth_token', 'dream-settlement-token');
     localStorage.setItem('ink-language', 'zh');
@@ -121,6 +131,15 @@ test('initial idle never settles; a canonical running to terminal transition set
       legacyRequests.push(path);
       await route.abort();
       return;
+    }
+    if (path === '/api/gateway/models') {
+      return route.fulfill({ json: { data: composerModels, defaultModelAlias: composerModels[0].modelAlias } });
+    }
+    if (path.endsWith('/inputs')) {
+      return route.fulfill({ json: { local_owner: false, remote_running: phase === 'running', entries: [] } });
+    }
+    if (path.endsWith('/task-links')) {
+      return route.fulfill({ json: { source: null, created: [] } });
     }
     if (path === '/api/system-config') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -204,7 +223,7 @@ test('initial idle never settles; a canonical running to terminal transition set
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
 
-    await server.listen();
+  await server.listen();
   try {
     await page.goto(`http://127.0.0.1:${port}/dream-thread-settlement`);
     await expect(
@@ -255,6 +274,7 @@ test('initial idle never settles; a canonical running to terminal transition set
     }, expectedMessageId);
     await expect(page.locator('#settled')).toHaveText('3');
     expect(legacyRequests).toEqual([]);
+    expect(diagnostics).toEqual([]);
   } finally {
     await page.close();
     await server.close();
