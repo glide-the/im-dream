@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 覆盖同一创意在成功后再次提交。
 // [Input] Synthetic Dream launch commands, HTTP responses, and concurrent clicks.
 // [Output] Node-side coverage for Dream's dedicated start transport and in-flight seam.
 // [Pos] Story Workspace Dream launch hook contract test node (Task 3 U4)
@@ -30,14 +31,15 @@ test('posts only the four public camelCase launch fields', async () => {
     agentId: 'agent-1',
     goal: '雨夜车站的重逢',
     idempotencyKey: 'dream_test-1',
-  }, { endpoint: storyWorkspaceDreamLaunchEndpoint, fetchImpl, token: 'token-1' });
+  }, { endpoint: storyWorkspaceDreamLaunchEndpoint, fetchImpl, csrfToken: 't'.repeat(43) });
 
   expect(accepted).toEqual({ workflowRunId: RUN_ID, threadId: 'thread-1' });
   expect(calls).toHaveLength(1);
   expect(calls[0].url).toBe(storyWorkspaceDreamLaunchEndpoint);
   expect(calls[0].init?.method).toBe('POST');
   expect(calls[0].init?.credentials).toBe('include');
-  expect(new Headers(calls[0].init?.headers).get('Authorization')).toBe('Bearer token-1');
+  // Node resolves the Cookie transport. The Web journey checks the Bearer session.
+  expect(new Headers(calls[0].init?.headers).get('x-ink-csrf')).toBe('t'.repeat(43));
   expect(JSON.parse(String(calls[0].init?.body))).toEqual({
     deckId: 'deck-1',
     agentId: 'agent-1',
@@ -96,6 +98,17 @@ test('shares one in-flight launch and navigates with the accepted run id', async
   expect(storyWorkspaceDreamRunPath(RUN_ID)).toBe(
     `/story-workspace/dream?run=${encodeURIComponent(RUN_ID)}`,
   );
+});
+
+test('a new creation after acceptance uses a fresh key even for the same idea', async () => {
+  const keys: string[] = [];
+  const launcher = createStoryWorkspaceDreamLauncher(async command => {
+    keys.push(command.idempotencyKey);
+    return {workflowRunId: RUN_ID, threadId: 'thread-1'};
+  }, () => `dream_${keys.length}`);
+  await launcher.start('deck-1', 'agent-1', '雨夜');
+  await launcher.start('deck-1', 'agent-1', '雨夜');
+  expect(keys).toEqual(['dream_0', 'dream_1']);
 });
 
 test('rejects non-201 and malformed launch responses', async () => {

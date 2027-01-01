@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: 首轮按剧本创作生成工作台源文件，等待 Admin 完成派发再执行。
 # [Sync] 2026-10-25: resolve the application-owned original ThreadFactory at execution; server defaults and workflow behavior remain unchanged.
 # [Input] Authenticated Admin actor/client, launch command and request-scoped Runtime port.
 # [Output] Admin-owned source/Preflight/Run/dispatch persistence plus Dream-owned Agent turn execution.
@@ -144,6 +145,7 @@ def _launch_instruction(goal: str) -> str:
     project_slug = story_workspace_canonical_project_fallback_slug(goal)
     return (
         f"{goal}\n\n"
+        "本次目标是剧本创作。以上用户输入是创作素材，即使只有一个主题，也直接生成可编辑的首集分镜草稿。\n"
         "你正在执行首次 Dream 的最小工作台初始化。不要运行或研究完整 drama 命令。\n"
         f"服务器已分配 project_id/project_slug：{project_slug}。必须原样使用，不要计算、查询或验证哈希。\n"
         "只完成以下工作：\n"
@@ -272,6 +274,18 @@ class DreamAgentTurnDispatcher:
         return claude_agent_thread_factory
 
     async def _consume(self, request: Any, values: dict[str, Any]) -> None:
+        # The persisted source must match the dispatched envelope before the
+        # continuation claim. A task can start while finish is still in flight.
+        ready = values.get("dispatch_ready")
+        if ready is not None:
+            committed = False
+            try:
+                committed = await asyncio.shield(ready)
+            finally:
+                if not committed and values.get("turn_owner") is not None:
+                    await asyncio.to_thread(values["turn_owner"].close)
+            if not committed:
+                return
         tracker = _DreamLaunchFailureTracker()
         cancelled = False
         try:
@@ -473,9 +487,10 @@ class DreamLaunchEnvelopeDispatcher:
                         turn_owner = await turn_owner
                 parts = json.loads(claim.parts_json)
                 metadata = _decode_json_object(claim.metadata_json)
+                dispatch_ready: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
                 accepted = self._turn_dispatcher(actor_id=actor_id, thread_id=source.thread_id,
                     message_id=source.message_id, parts=parts, metadata=metadata, context=context,
-                    system_prompt=system_prompt, resume=False, turn_owner=turn_owner)
+                    system_prompt=system_prompt, resume=False, turn_owner=turn_owner, dispatch_ready=dispatch_ready)
             except Exception:
                 if turn_owner is not None:
                     await asyncio.to_thread(turn_owner.close)
@@ -486,7 +501,12 @@ class DreamLaunchEnvelopeDispatcher:
                     await asyncio.to_thread(turn_owner.close)
                 await self._finish(context, source, claim.claim_id, False)
                 return False
-            return await self._finish(context, source, claim.claim_id, True)
+            committed = False
+            try:
+                committed = await self._finish(context, source, claim.claim_id, True)
+                return committed
+            finally:
+                dispatch_ready.set_result(committed)
         except AdminDataError as error:
             _translate_admin_error(error)
 

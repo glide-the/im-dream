@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 首发前复核卡片和 Agent，按当前类型进入剧本工作台，保留失效选择的草稿。
 // [Sync] 2026-12-20: Only the requested Writing thread receives the note preparation callback.
 // [Sync] 2026-12-19: Keep loaded history pages across deletion and discard pre-delete refreshes.
 // [Sync] 2026-12-18: scope delayed history deletions and keep landing drafts until queue handoff or Dream acceptance.
@@ -506,14 +507,6 @@ function ChatViewContent({
         if (cancelled) return;
         const enabledDecks = decks.filter((deck) => deck.enabled && (!isReactNativeHost() || deck.agent_type !== 'dream'));
         setAvailableDecks(enabledDecks);
-        setSelectedDeckId((current) => (
-          current && enabledDecks.some((deck) => deck.id === current) ? current : undefined
-        ));
-        setSelectedAgentId((current) => (
-          current && enabledDecks.some((deck) => (deck.voices || []).some(
-            (agent) => agent.enabled && agent.id === current,
-          )) ? current : undefined
-        ));
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -528,27 +521,28 @@ function ChatViewContent({
     };
   }, [t, catalogRefresh]);
 
-  // Stable route intent is re-applied only after the Deck is reloaded from the
-  // authenticated API. The route never supplies or authorizes Agent type.
+  // Apply each handoff once. A catalog refresh must not replace a manual
+  // selection, or silently turn an unavailable selection into ordinary Chat.
+  const appliedDeckIntent = useRef<string | null>(null);
   useEffect(() => {
-    if (isLoadingDecks) return;
+    if (!isVisible || isLoadingDecks) return;
     const query = new URLSearchParams(window.location.search);
     const routeDeckId = readStoryWorkspaceDeckParam(query);
-    if (!routeDeckId) return;
-    const routeDeck = availableDecks.find((deck) => deck.id === routeDeckId);
-    if (!routeDeck) {
-      setDeckLoadError(t('chat.deck.routeUnavailable'));
-      setSelectedDeckId(undefined);
-      setSelectedAgentId(undefined);
+    const deckId = routeDeckId ?? (requestedDeckNonce !== undefined ? requestedDeckId : undefined);
+    if (!deckId) {
+      appliedDeckIntent.current = null;
       return;
     }
-    const requestedRouteAgent = readStoryWorkspaceAgentParam(query);
-    const routeAgent = routeDeck.voices?.find((voice) => (
-      voice.enabled && voice.id === requestedRouteAgent
-    )) ?? routeDeck.voices?.find((voice) => voice.enabled);
-    setSelectedDeckId(routeDeck.id);
-    setSelectedAgentId(routeAgent?.id);
-  }, [availableDecks, isLoadingDecks, t]);
+    const agentId = routeDeckId ? readStoryWorkspaceAgentParam(query) : requestedAgentId;
+    const intent = JSON.stringify([deckId, agentId, requestedDeckNonce]);
+    if (appliedDeckIntent.current === intent) return;
+    appliedDeckIntent.current = intent;
+    const deck = availableDecks.find(candidate => candidate.id === deckId);
+    setSelectedDeckId(deckId);
+    setSelectedAgentId(agentId ?? deck?.voices?.find(voice => voice.enabled)?.id);
+    setDraftInputError(!deck || (agentId && !deck.voices?.some(voice => voice.enabled && voice.id === agentId))
+      ? t('chat.deck.routeUnavailable') : null);
+  }, [availableDecks, isLoadingDecks, isVisible, requestedAgentId, requestedDeckId, requestedDeckNonce, t]);
 
   // Load thread list
   const reloadThreads = useCallback(async () => {
@@ -756,13 +750,6 @@ function ChatViewContent({
     if (requestedDeckNonce === undefined || !requestedDeckId) return;
     const routeDeckId = readStoryWorkspaceDeckParam(new URLSearchParams(window.location.search));
     if (routeDeckId && routeDeckId !== requestedDeckId) return;
-    const requestedDeck = availableDecks.find((deck) => deck.id === requestedDeckId);
-    if (!requestedDeck) return;
-    const requestedAgent = requestedDeck.voices?.find((voice) => (
-      voice.enabled && voice.id === requestedAgentId
-    )) ?? requestedDeck.voices?.find((voice) => voice.enabled);
-    setSelectedDeckId(requestedDeck.id);
-    setSelectedAgentId(requestedAgent?.id);
     setActiveThreadId(null);
     setThreadMessages(null);
     setInitialSettledToolCallIds(new Set<string>());
@@ -774,7 +761,7 @@ function ChatViewContent({
     setQueuedAttachments([]);
     setQueuedToolChoice('auto');
     setQueuedTools([]);
-  }, [availableDecks, requestedAgentId, requestedDeckId, requestedDeckNonce]);
+  }, [requestedDeckId, requestedDeckNonce]);
 
   useEffect(() => {
     if (requestedInputNonce === undefined || !requestedInput?.trim()) return;
@@ -998,14 +985,27 @@ function ChatViewContent({
     setDraftInputError(null);
     let accepted: Awaited<ReturnType<typeof dreamLaunch.start>>;
     try {
-      if (selectedDeck?.agent_type !== 'dream') {
+      if (isLoadingDecks) throw new Error(t('chat.deck.loadFailed'));
+      let deck: Deck | undefined;
+      if (selectedDeckId) {
+        // Agent type can change in the editor while the Chat view stays mounted.
+        const catalog = await listDecksWithVoices();
+        if (scope !== getBrowserCsrfToken()) throw new Error(t('chat.deck.loadFailed'));
+        deck = catalog.find(candidate => candidate.id === selectedDeckId);
+        if (!deck?.enabled || (selectedAgentId && !deck.voices?.some(voice => voice.enabled && voice.id === selectedAgentId)) ||
+            (deck.agent_type !== 'chat' && deck.agent_type !== 'dream') ||
+            (selectedDeck?.agent_type === 'dream' && deck.agent_type !== 'dream')) {
+          throw new Error(t('chat.deck.routeUnavailable'));
+        }
+      }
+      if (!deck || deck.agent_type === 'chat') {
         await startThreadWithQueuedSend(message, uploadedFiles, toolChoice, tools);
         return;
       }
       if (isReactNativeHost()) throw new Error(t('chat.dream.launchFailed'));
       if (!selectedAgentId) throw new Error(t('chat.dream.selectAgent'));
       if (uploadedFiles.length > 0) throw new Error(t('chat.dream.attachmentsUnsupported'));
-      accepted = await dreamLaunch.start(selectedDeck.id, selectedAgentId, message);
+      accepted = await dreamLaunch.start(deck.id, selectedAgentId, message);
     } catch (error) {
       if (scope === getBrowserCsrfToken()) {
         setDraftInputError(error instanceof Error ? error.message : t('chat.dream.launchFailed'));
@@ -1033,7 +1033,7 @@ function ChatViewContent({
     } catch {
       setAcceptedDreamFallback({threadId: accepted.threadId, href});
     }
-  }, [dreamLaunch, dreamRuns, onLandingTabChange, openDreamRun, reloadThreads, selectedAgentId, selectedDeck, startThreadWithQueuedSend, t]);
+  }, [dreamLaunch, dreamRuns, onLandingTabChange, openDreamRun, reloadThreads, isLoadingDecks, selectedAgentId, selectedDeckId, selectedDeck, startThreadWithQueuedSend, t]);
 
   const handleNewChat = useCallback(() => {
     if (isCreatingThread) return;
@@ -1578,11 +1578,16 @@ function ChatViewContent({
                         prefillNonce={requestedInputNonce ?? requestedDeckNonce}
                         retainUntilAccepted
                         onSendMessage={startSelectedDeckInteraction}
-                        placeholder={`Ask ${BRAND_NAME}…`}
-                        disabled={isCreatingThread || dreamLaunch.isLaunching}
+                        placeholder={selectedDeck?.agent_type === 'dream' ? t('chat.dream.screenplayPlaceholder') : `Ask ${BRAND_NAME}…`}
+                        disabled={isLoadingDecks || isCreatingThread || dreamLaunch.isLaunching}
                         loading={isCreatingThread || dreamLaunch.isLaunching}
                         agentSelection={{
-                          decks:availableDecks,selectedAgentId,onChange:selection=>{setSelectedDeckId(selection?.deckId);setSelectedAgentId(selection?.agentId);},loading:isLoadingDecks,error:deckLoadError,
+                          decks: availableDecks, selectedAgentId, loading: isLoadingDecks, error: deckLoadError,
+                          onChange: selection => {
+                            setDraftInputError(null);
+                            setSelectedDeckId(selection?.deckId);
+                            setSelectedAgentId(selection?.agentId);
+                          },
                         }}
                         mode="full"
                       />

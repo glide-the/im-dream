@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: 保留旧版系统剧本卡片的发布限制。
 # [Sync] 2026-11-03: name client-visible Deck errors Kastention; preserve codes, permissions, DTOs and operations.
 """Deck publishing and collection policy.
 
@@ -67,7 +68,7 @@ def is_default_initialized_deck(deck: Mapping[str, Any]) -> bool:
         and deck.get("name_zh") == template["name_zh"]
         and deck.get("name_en") == template["name_en"]
         and voice_count == len(template["voices"])
-        for template in config.SYSTEM_DECK_TEMPLATES
+        for template in (*config.SYSTEM_DECK_TEMPLATES, *config.LEGACY_SYSTEM_DECK_TEMPLATES)
     )
 
 

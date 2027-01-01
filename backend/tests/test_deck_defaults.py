@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: 验证音乐模板可用，旧版剧本模板退出初始化。
 # [Input] System Deck policy, Admin Registry104 candidate DTO and local plugin verifiers.
 # [Output] Default template identity plus artifact/CLI evidence mapping without Dream persistence.
 # [Pos] Pure Deck-default policy test; create/reconcile transactions belong to Admin DTO/ORM operations.
@@ -48,7 +49,7 @@ def _candidate() -> DefaultPluginInstallationDTO:
     )
 
 
-def test_screenplay_and_music_are_active_system_templates() -> None:
+def test_legacy_screenplay_is_retired_and_music_remains_active() -> None:
     template = config.SCREENPLAY_DECK_TEMPLATE
     assert template["id"] == config.DEFAULT_SYSTEM_DECK_ID
     assert template["name"] == "剧本创作团队"
@@ -63,9 +64,9 @@ def test_screenplay_and_music_are_active_system_templates() -> None:
         "introspection_deck",
         "scholar_deck",
         "philosophy_deck",
+        "screenplay_creation_deck",
     )
     assert config.SYSTEM_DECK_TEMPLATES == (
-        config.SCREENPLAY_DECK_TEMPLATE,
         config.MUSIC_DECK_TEMPLATE,
     )
     music = config.MUSIC_DECK_TEMPLATE

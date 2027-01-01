@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: 覆盖卡片类型更新和 Agent 停用后首次发送的分流与草稿。
 // [Sync] 2026-12-19: Exercise scroll and explicit keyboard paging separately after deletion and retry.
 // [Sync] 2026-12-18: cover ordinary and Dream launch rejection, explicit retry and fallback navigation.
 // [Sync] 2026-12-18: delay DELETE to cover selection changes, account changes and the live composer.
@@ -657,6 +658,46 @@ test('failed thread creation retains the upload and sends it only on explicit re
     expect(creations).toEqual([context, context]);
     expect(harness.mutations).toEqual([]);
     expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('Chat checks the saved type before sending and opens the accepted Dream without an ordinary turn', async ({page}, info) => {
+  const fixture = landingFixture('chat');
+  const harness = await mountChat(page, info, fixture);
+  try {
+    const home = page.locator('.chat-home');
+    await expect(home.locator('.composer-tools-trigger')).toContainText('编剧');
+    fixture.landingDeck!.agent_type = 'dream';
+    const runId = 'run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const launches: unknown[] = [];
+    await page.route('**/api/story-workspace/dream-runs/start', route => {
+      launches.push(route.request().postDataJSON());
+      return route.fulfill({status:201, json:{workflowRunId:runId, threadId:'accepted-thread'}});
+    });
+    await home.getByRole('textbox', {name:'聊天输入'}).fill('雨夜，两个陌生人在末班车上重逢。');
+    await home.getByRole('button', {name:'发送消息'}).click();
+    await expect(page).toHaveURL(new RegExp('/story-workspace/dream[?]run=' + runId + '$'));
+    expect(launches).toEqual([{
+      deckId:'launch-deck', agentId:'launch-writer', goal:'雨夜，两个陌生人在末班车上重逢。', idempotencyKey:expect.stringMatching(/^dream_/),
+    }]);
+    expect(harness.mutations).toEqual([]);
+    expect(harness.pageErrors).toEqual([]);
+  } finally {await harness.close();}
+});
+
+test('a disabled Dream selection keeps the draft and never falls back to ordinary Chat', async ({page}, info) => {
+  const fixture = landingFixture('dream');
+  const harness = await mountChat(page, info, fixture);
+  try {
+    const home = page.locator('.chat-home');
+    await expect(home.locator('.composer-tools-trigger')).toContainText('编剧');
+    fixture.landingDeck!.voices![0].enabled = false;
+    const draft = home.getByRole('textbox', {name:'聊天输入'});
+    await draft.fill('一场雨');
+    await home.getByRole('button', {name:'发送消息'}).click();
+    await expect(home.locator('.chat-home__error')).toBeVisible();
+    await expect(draft).toHaveText('一场雨');
+    expect(harness.mutations).toEqual([]);
   } finally {await harness.close();}
 });
 

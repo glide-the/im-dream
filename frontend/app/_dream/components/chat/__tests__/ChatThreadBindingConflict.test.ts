@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: A competing sender has an active queue entry and no running turn on this runtime.
 // [Sync] 2026-12-21: Verify the first reply error, read-only recovery and subscription navigation.
 // [Sync] 2026-11-27: 验证竞争拒绝、草稿保留、自动解锁及新输入提交。
 // [Sync] 2026-11-26: cover an unreconciled dispatch, rejected draft, and read-only status check.
@@ -264,6 +265,10 @@ test('binding conflict keeps the submitted text and attachment while reload stay
       await route.fulfill({ status: 200, contentType: 'application/json', body: '{"tasks":[]}' });
       return;
     }
+    if (path.endsWith('/status') && errorMode === 'reconciliation') {
+      return route.fulfill({ json: { running: false, lifecycle: 'idle', turn_count: 1,
+        pending_tool_call_ids: [], tool_confirmation_observation: 'known' } });
+    }
     if (path.endsWith('/inputs') && errorMode === 'reconciliation') {
       await route.fulfill({ json: {
         local_owner: false,
@@ -376,6 +381,7 @@ test('binding conflict keeps the submitted text and attachment while reload stay
     await editor.fill('Keep this draft');
     await send.click();
     await expect(busy).toBeVisible();
+    await expect(page.getByRole('button', { name: '停止生成' })).toHaveCount(0);
     await expect(editor).toHaveText('Keep this draft');
     await expect(send).toBeDisabled();
     await expect(page.locator('[data-chat-message-id]')).toHaveCount(1);

@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: Assert the session probe's distinct malformed-record and access-denied errors.
 # [Sync] 2026-10-12: verify SDK interrupt/context cleanup survives repeated cancellation without replay.
 # [Sync] 2026-10-25: qualify iOS Node long-path encoding without accepting foreign/Bun project directories.
 # [Sync] 2026-10-26: supply the owned application root when emulating iOS directory traversal.
@@ -85,13 +86,13 @@ class ResumeStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(storage.ClaudeResumeStorageError, "ID_MISMATCH"):
             self.probe()
         self.record.write_text("{broken\n")
-        with self.assertRaisesRegex(storage.ClaudeResumeStorageError, "STORAGE_UNAVAILABLE"):
+        with self.assertRaisesRegex(storage.ClaudeResumeStorageError, "^CLAUDE_RESUME_INVALID_RECORD$"):
             self.probe()
 
     def test_permissions_symlink_and_non_directory_fail_closed(self):
         self.write_record()
         with patch.object(storage.os, "open", side_effect=PermissionError("private detail")):
-            with self.assertRaisesRegex(storage.ClaudeResumeStorageError, "^CLAUDE_RESUME_STORAGE_UNAVAILABLE$"):
+            with self.assertRaisesRegex(storage.ClaudeResumeStorageError, "^CLAUDE_RESUME_PERMISSION_DENIED$"):
                 self.probe()
         self.record.unlink()
         self.record.symlink_to(self.cwd / "absent-target")

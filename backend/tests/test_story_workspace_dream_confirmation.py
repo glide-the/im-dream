@@ -1,3 +1,4 @@
+# [Sync] 2027-01-01: Keep confirmation grants open until the Factory settles the input after the stream ends.
 # [Input] Registry120 DTO fakes, immutable Workflow Run facts and shared-file projections.
 # [Output] Provider-free proof for validation, Admin handoff and same-Thread delivery recovery.
 # [Pos] Deterministic confirmation contract/application/coordinator test stage; no database fixture.
@@ -7,12 +8,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -27,7 +29,6 @@ from services.admin_data.story_workspace_confirmation_data import (
     StoryWorkspaceConfirmationSubmitOutputDTO,
 )
 from services.deck.story_workflow_application import DreamConfirmationApplicationService
-import services.story_workspace.dream_confirmation_service as confirmation_module
 from services.story_workspace.dream_confirmation_service import (
     StoryWorkspaceDreamConfirmationCoordinator,
     StoryWorkspaceDreamConfirmationDispatch,
@@ -343,20 +344,15 @@ def test_confirmation_gateway_close_failure_still_closes_original_persistence():
 
 
 @pytest.mark.asyncio
-async def test_dispatcher_marks_admin_persisted_user_turn_without_rewriting_it() -> None:
-    created = []
-
-    def request_factory(**kwargs):
-        created.append(kwargs)
-        return ClaudeAgentRunRequest(**kwargs)
-
-    async def drain(_factory, request):
-        assert request.user_message_pre_persisted is True
-        return SimpleNamespace(completed=True)
-
-    dispatcher = story_workspace_build_dream_confirmation_turn_dispatcher(
-        factory=object(), request_factory=request_factory
-    )
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_dispatcher_keeps_prepersisted_confirmation_open_through_queue_settlement(cancelled) -> None:
+    loop = asyncio.get_running_loop()
+    stream = MagicMock()
+    stream.completion = loop.create_future()
+    stream.owner_completion = loop.create_future()
+    factory = Mock()
+    factory.run_streaming.return_value = stream
+    dispatcher = story_workspace_build_dream_confirmation_turn_dispatcher(factory)
     parsed = StoryWorkspaceDreamConfirmationDispatch.from_admin(claimed_dispatch())
     persistence = RecordingPersistence()
     gateway = RecordingPersistence()
@@ -366,17 +362,36 @@ async def test_dispatcher_marks_admin_persisted_user_turn_without_rewriting_it()
         deck=object(),
         gateway=gateway,
     )
-    with patch.object(confirmation_module, "drain_chat_agent_turn", drain):
-        assert await dispatcher(
-            parsed.thread_id, parsed.actor_id, parsed.message_id,
-            parsed.parts, parsed.metadata, owner,
-        )
-    assert created[0]["resume"] is True
-    assert created[0]["user_message_pre_persisted"] is True
-    assert created[0]["admin_turn_persistence"] is persistence
-    assert created[0]["admin_workflow_resolution"] is owner.workflow
-    assert created[0]["admin_deck_chat_context"] is owner.deck
-    assert created[0]["admin_gateway_runtime"] is gateway
+    # The SSE terminal precedes continuation-progress (complete or fail_after_query).
+    stream.completion.set_result(SimpleNamespace(
+        saw_message_final=not cancelled, saw_finish=True, finish_reason="stop", cancelled=cancelled,
+    ))
+    drained = asyncio.Event()
+
+    async def frames():
+        yield 'data: [DONE]\n\n'
+        drained.set()
+
+    stream.__aiter__.side_effect = frames
+    task = dispatcher(parsed.thread_id, parsed.actor_id, parsed.message_id, parsed.parts, parsed.metadata, owner)
+    await asyncio.wait_for(drained.wait(), timeout=1)
+    try:
+        done, _ = await asyncio.wait([task], timeout=0.05)
+        assert not done
+        assert gateway.closed == persistence.closed == 0
+    finally:
+        stream.owner_completion.set_result(None)
+        completed = await asyncio.wait_for(task, timeout=1)
+    assert completed is (not cancelled)
+    factory.run_streaming.assert_called_once()
+    request = factory.run_streaming.call_args.args[0]
+    assert isinstance(request, ClaudeAgentRunRequest)
+    assert request.resume is True
+    assert request.user_message_pre_persisted is True
+    assert request.admin_turn_persistence is persistence
+    assert request.admin_workflow_resolution is owner.workflow
+    assert request.admin_deck_chat_context is owner.deck
+    assert request.admin_gateway_runtime is gateway
     assert gateway.started == 1
     assert gateway.closed == 1
     assert persistence.started == 1

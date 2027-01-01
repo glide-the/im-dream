@@ -1,4 +1,5 @@
 // [Input] Original composer submission, upload state, effective tool permission and draft defaults.
+// [Sync] 2027-01-01: Preserve Stop and the editable draft when the running turn cannot accept queued input.
 // [Output] Shared draft/files/permission state with optional landing draft retention until acceptance.
 // [Sync] 2026-12-18: hold the landing draft through rejection and release only the accepted submission.
 // [Pos] Headless Web/native composer state extracted from AIInputDock; no DOM, HTTP or runtime ownership.
@@ -19,6 +20,7 @@ export interface ComposerDraftSnapshot {query:string;uploadedFiles:UploadedFile[
 export interface ComposerDraftOptions {
   onSendMessage: (message:string,files?:UploadedFile[],toolChoice?:ToolChoice) => void | Promise<void>;
   disabled: boolean;
+  sendBlocked?: boolean;
   loading: boolean;
   onStop?: () => void | Promise<void>;
   fullAccessEnabled: boolean;
@@ -31,13 +33,14 @@ export interface ComposerDraftOptions {
   releasePreview: (url?:string) => void;
 }
 
-export default function useComposerDraft({onSendMessage,disabled,loading,onStop,fullAccessEnabled,defaultToolChoice,retainUntilAccepted=false,initialDraft,initialFiles,onDraftChange,onUploadBlocked,releasePreview}:ComposerDraftOptions) {
+export default function useComposerDraft({onSendMessage,disabled,sendBlocked=false,loading,onStop,fullAccessEnabled,defaultToolChoice,retainUntilAccepted=false,initialDraft,initialFiles,onDraftChange,onUploadBlocked,releasePreview}:ComposerDraftOptions) {
   const [query,setQuery] = useState(() => initialDraft ?? '');
   const [uploadedFiles,setUploadedFiles] = useState<UploadedFile[]>(() => initialFiles ?? []);
   const [toolChoice,setToolChoice] = useState<ToolChoice>(defaultToolChoice);
   useEffect(()=>{onDraftChange?.({query,uploadedFiles,toolChoice});},[query,uploadedFiles,toolChoice,onDraftChange]);
+  const sendDisabled = disabled || sendBlocked || (loading && !onStop);
   const handleSend = useCallback(() => {
-    if (disabled || (loading && !onStop)) return;
+    if (sendDisabled) return;
     if (uploadedFiles.some(file => file.isUploading)) {onUploadBlocked();return;}
     const trimmedQuery = query.trim();
     if (!trimmedQuery && uploadedFiles.length === 0) return;
@@ -61,12 +64,12 @@ export default function useComposerDraft({onSendMessage,disabled,loading,onStop,
       void Promise.resolve(onSendMessage(trimmedQuery,uploadedFiles.length > 0 ? uploadedFiles : undefined,fullAccessEnabled ? 'auto' : toolChoice))
         .then(settleDraft,restoreDraft);
     } catch {restoreDraft();}
-  },[disabled,loading,onStop,uploadedFiles,query,onSendMessage,fullAccessEnabled,toolChoice,onUploadBlocked,releasePreview,retainUntilAccepted]);
+  },[sendDisabled,uploadedFiles,query,onSendMessage,fullAccessEnabled,toolChoice,onUploadBlocked,releasePreview,retainUntilAccepted]);
   const hasUploadingFiles = uploadedFiles.some(file => file.isUploading);
   const hasDraftContent = query.trim().length > 0 || uploadedFiles.length > 0;
   return {
     query,setQuery,uploadedFiles,setUploadedFiles,toolChoice,setToolChoice,handleSend,hasUploadingFiles,hasDraftContent,
-    showStopAction:loading && Boolean(onStop) && !hasDraftContent,
-    canSend:!disabled && (!loading || Boolean(onStop)) && !hasUploadingFiles && hasDraftContent,
+    showStopAction:loading && Boolean(onStop) && (sendBlocked || !hasDraftContent),
+    canSend:!sendDisabled && !hasUploadingFiles && hasDraftContent,
   };
 }

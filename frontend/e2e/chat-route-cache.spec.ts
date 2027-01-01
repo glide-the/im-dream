@@ -1,3 +1,4 @@
+// [Sync] 2027-01-01: Verify normal Chat retains the draft and sends once after a Dream confirmation leaves the queue.
 // [Sync] 2026-12-20: Check unconfirmed and failed first replies in a linked side chat, including read-only recovery.
 // [Sync] 2026-12-19: Retain side drafts and attachments across history refresh, and distinguish replies after a delayed Dream task switch.
 // [Sync] 2026-12-19: Restore Web sessions through the OAuth fixture and exercise an independent task sidebar through its public URL.
@@ -298,6 +299,51 @@ async function installSideTask(page:Page,{unavailable=false,dream=false,relatedT
   return route.fulfill({status:503,body:'Unexpected side task request'});
  });
  return {api,task,thread,stored,link,source,prompt,answer,mainDraft,errors,unexpected,reads,sends,restoreHistory:()=>{unavailable=false;}};
+}
+
+for (const outcome of ['consumed', 'failed'] as const) {
+ test('normal Chat resumes the same conversation after Dream confirmation is '+outcome, async ({page}) => {
+  const {thread, stored, sends, errors, unexpected, answer} = await installSideTask(page);
+  const path = '/api/claude-agent/threads/'+thread.id;
+  const entry = {message_id:'confirmation-1', thread_id:thread.id, queue_sequence:'2',
+   dispatch_turn_id:'confirmation-turn', created_at:thread.created_at, text:'Confirmation'};
+  let settled = false;
+  page.on('console', message => { if (message.type()==='error') errors.push(message.text()); });
+  page.on('requestfailed', request => {
+   if (request.url().startsWith(base) && request.failure()?.errorText!=='net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route(url => url.pathname===path+'/inputs', route => {
+   if (route.request().method()!=='GET') return route.fallback();
+   return route.fulfill({json:{local_owner:false,remote_running:!settled,entries:[
+    {...entry,status:settled ? outcome : 'dispatching',revision:settled ? 4 : 3},
+   ]}});
+  });
+  const reply = {...stored,metadata:{turnId:entry.dispatch_turn_id,turnStatus:outcome==='consumed'?'completed':'cancelled'}};
+  await page.route(url => url.pathname===path+'/messages', route => route.fulfill({json:sideHistory(thread,[reply])}));
+  await page.goto(base+'/story-workspace/chat?lang=zh');
+  await page.getByRole('button',{name:thread.title,exact:true}).click();
+  const editor = page.getByRole('textbox',{name:'聊天输入'});
+  const send = page.getByRole('button',{name:'发送消息'});
+  const busy = page.getByText('此对话正在其他端处理，输入已保留，请稍后继续。');
+  const draft = '接下来请继续修改第二段。';
+  await expect(busy).toBeVisible();
+  await editor.fill(draft);
+  await editor.press('Enter');
+  await expect(send).toBeDisabled();
+  await expect(editor).toHaveText(draft);
+  settled = true;
+  await expect(busy).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await expect(editor).toHaveText(draft);
+  expect(sends).toHaveLength(0);
+  await send.click();
+  await expect(page.getByText(answer,{exact:true})).toBeVisible();
+  await expect(editor).toHaveText('');
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toMatchObject({id:thread.id,resume:true,message:{parts:[{type:'text',text:draft}]}});
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+ });
 }
 
 for(const width of [1200,390])test('side task deep link keeps an independent conversation and the main draft at '+width+'px',async({page},info)=>{
