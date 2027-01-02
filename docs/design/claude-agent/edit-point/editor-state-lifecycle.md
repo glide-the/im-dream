@@ -1,12 +1,13 @@
 # `editor_state` 生命周期设计
 
+> [Sync] 2027-01-02: 按 Admin 工作流绑定隔离 Dream 和普通写作对话的 Editor 快照、缓存及授权。
 > [Input] Public Chat EditorState snapshot、Admin Workflow resolution、turn-owned Editor runtime、AgentRunState 与 Editor tool result。
 > [Output] 从请求接收、缓存、虚拟读取、Admin 写入、Session 切换到 Phase 4 清理的状态规则。
 > [Pos] EditorState 现行生命周期；历史 Dream DB 直连稿见 [`editor-state-lifecycle-legacy-db-20260829.md`](./editor-state-lifecycle-legacy-db-20260829.md)。
 > [Sync] 2026-09-15: 写工具与刷新改为 Admin load/replace/receipt；stdio 不再获得数据库或身份凭据。
 
 Status: Current
-Updated: 2026-09-15
+Updated: 2027-01-02
 Scope: Design + production behavior
 
 ## 1. 背景与问题
@@ -55,10 +56,10 @@ Scope: Design + production behavior
 `ClaudeAgentService.assemble_context` 按以下顺序选择 active EditorState：
 
 1. request 明确携带 `editor_state`：用该 snapshot 覆盖 flyweight；
-2. request 省略 `editor_state`：保留 flyweight 中的前轮 state；
-3. 两者都没有：active state 为 `None`。
+2. request 省略 `editor_state` 且 `inherit_cached_editor_state=true` 时使用当前 Thread 缓存的快照。
+3. 禁用继承且未提供本轮快照，或缓存为空时，active state 为 `None`。
 
-request snapshot 的 `id` 必须是非空字符串。公开路由在 SSE 前验证该字段，并用它创建初始 exact Session grant。grant 创建失败时关闭已经创建的 turn persistence owner，不进入推理。
+请求快照的 `id` 必须是非空字符串。公开路由在 SSE 前验证该字段。普通写作对话使用该标识创建初始 Session grant。授权创建失败时关闭本轮已创建的网关和持久化资源，停止启动流程。
 
 `None` 表示当前没有 Editor 上下文，不表示删除 Admin 中的 Session，也不会清空一个已存在的 flyweight snapshot。纯 Chat 且 flyweight 也为空时，Factory 不启动 Editor broker。
 
@@ -70,16 +71,13 @@ request snapshot 的 `id` 必须是非空字符串。公开路由在 SSE 前验�
 
 ### 4.1 阶段 0：前端采集
 
-Editor UI 在发起 Agent turn 时可把当前 closed EditorState 放入请求。该数据提供本轮读上下文；它不携带 actor ID、数据库 selector 或 authorization。
+普通写作对话可在发送时保存当前笔记并提交 EditorState。快照提供本轮读上下文。聊天历史中的 Dream 卡片由 `ChatView` 省略后台笔记快照与保存回调。
 
 ### 4.2 阶段 1：公开入口与 runtime owner
 
-公开 Chat 入口完成 OAuth actor、Thread owner 和 Workflow resolution 后创建：
+公开 Chat 入口校验 OAuth actor、Thread owner，再解析 Admin 工作流上下文。普通对话创建 Editor runtime owner。存在快照时使用 Session ID 申请 `editor-stdio` grant，Admin 校验 Thread、Editor Session、purpose、scope 和已发布 operation contracts。
 
-- server-persistence owner，用于 Chat message/Session 持久化；
-- Editor runtime owner，用于本 turn 的 Editor purpose grants 与 public Editor HTTP。
-
-请求有 EditorState 时，入口用 state ID 请求 `editor-stdio` grant。Admin 校验 OAuth actor、Thread、Editor Session、purpose、scope 和已发布 operation contracts。
+工作流上下文存在时，入口核对卡片和 Agent，使用同一个 Run 申请 `gateway-cli` 和 `server-persistence` 授权。Editor 授权限定在写作会话，`run_id` 为空。Dream 公开续聊忽略旧客户端附带的笔记，将编辑目标和 Editor runtime 设为空，禁用缓存继承。定时派发沿用服务端指定的编辑目标和运行时。发送前拒绝的恢复流程见[创作对话交互](../../dream-agent/interaction-design.md#71-输入入队前的授权拒绝)。
 
 ### 4.3 阶段 2：admission 与运行时启动
 
@@ -138,7 +136,9 @@ close 幂等。Factory shutdown 会 drain 已登记的 Phase 4 task。现有 Eve
 ```mermaid
 stateDiagram-v2
     [*] --> NoEditor
-    NoEditor --> SnapshotActive: request.editor_state
+    NoEditor --> DreamRun: 工作流已绑定，排除笔记及缓存
+    DreamRun --> Closing: 本轮结束或授权失败
+    NoEditor --> SnapshotActive: 写作快照或允许继承的缓存
     SnapshotActive --> RuntimeActive: admission granted / broker start
     RuntimeActive --> Reading: .editor Read
     Reading --> RuntimeActive: temporary response removed
@@ -214,6 +214,7 @@ Runtime 同一时刻只处理一个 Editor action。replace 发出后：
 
 技术验收必须覆盖：
 
+- 同一 Dream 工作流分别携带和省略写作快照，核对网关与持久化授权的 Run、空编辑目标、禁用缓存继承及零次 Editor 授权请求。
 - exact Editor contracts 与 exact Session grant；
 - public Editor request 不继承 cookie、basic auth、API key或service header；
 - child env不含OAuth、service、idg、actor、Admin origin或数据库值；

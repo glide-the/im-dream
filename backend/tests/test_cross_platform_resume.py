@@ -1,3 +1,4 @@
+# [Sync] 2027-01-02: Stop during claim and arm writes, and verify the Gateway's 502 through the installed Runtime.
 # [Sync] 2027-01-01: Cover Dream confirmation ACK, legacy markers and receipt checks for interrupted tools.
 # [Sync] 2026-12-21: Verify first-turn Gateway failures and a fresh session with the installed Runtime.
 # [Sync] 2026-11-27: 覆盖同端与异端对孤立工具调用的历史恢复。
@@ -339,6 +340,64 @@ class TranscriptContract(unittest.TestCase):
 
 
 class PreparationFailureContract(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_during_claim_or_arm_settles_the_acknowledged_revision_before_runner(self):
+        from types import SimpleNamespace
+        from claude_agent.service import ClaudeAgentService, ClaudeAgentRunRequest, _TurnExecution, _TurnContext
+        from claude_agent.thread_pool import AgentRunState
+        from claude_agent.tool_confirmation_store import ToolConfirmationStore
+        from services.admin_data.agent_turn_persistence import AdminAgentTurnPersistence
+        from tests.fixtures.continuation_persistence import UnitContinuationStorage
+
+        for pause, expected in (
+            ("claim", [("claim", None), ("fail_before_query", 2)]),
+            ("arm_query", [("claim", None), ("arm_query", 2), ("fail_after_query", 3)]),
+        ):
+            with self.subTest(pause=pause):
+                started, release = asyncio.Event(), threading.Event()
+                loop = asyncio.get_running_loop()
+                phases = []
+
+                class Persistence(AdminAgentTurnPersistence):
+                    def continuation_snapshot(self, **kwargs):
+                        return SimpleNamespace(thread=SimpleNamespace(claude_session_id=None), messages=[], history_digest="e" * 64)
+
+                    def continuation_claim(self, *, actor_id, input_dto):
+                        return self.record("claim", input_dto)
+
+                    def continuation_progress(self, *, actor_id, input_dto):
+                        return self.record(input_dto.action, input_dto)
+
+                    def record(self, action, dto):
+                        phases.append((action, getattr(dto, "expected_revision", None)))
+                        if action == pause:
+                            loop.call_soon_threadsafe(started.set)
+                            if not release.wait(timeout=5):
+                                raise TimeoutError("missing fixture release")
+                        return SimpleNamespace(dispatch_turn_id=dto.dispatch_turn_id, revision=len(phases) + 1)
+
+                state = AgentRunState(session_id="stop-thread")
+                state.current_turn_id = str(uuid4())
+                execution = _TurnExecution(
+                    request=ClaudeAgentRunRequest(user_id="1", thread_id=state.session_id, message_id="stopped-message",
+                        message_parts=[{"type": "text", "text": "stop now"}], admin_turn_persistence=Persistence()),
+                    state=state, runner=SimpleNamespace(run_streaming=AsyncMock()),
+                    run_options=SimpleNamespace(cwd=None, claude_config_home=None, claude_tmp_workspace=None),
+                    turn_context=_TurnContext(queue=asyncio.Queue(), confirmation_store=ToolConfirmationStore()),
+                )
+                service = ClaudeAgentService(continuation_storage_factory=UnitContinuationStorage)
+                task = asyncio.create_task(service.execute_session(execution))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=5)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    task.cancel()
+                finally:
+                    release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                execution.runner.run_streaming.assert_not_awaited()
+                self.assertEqual(phases, expected)
+
     async def test_armed_failure_retains_unknown_outcome(self):
         from types import SimpleNamespace
         from claude_agent.service import ClaudeAgentService, ClaudeAgentRunRequest, _TurnExecution, _TurnContext
@@ -422,7 +481,7 @@ class InstalledRuntimeContract(unittest.TestCase):
         from libs.claude_agent_kit.server.agent_runner import ClaudeAgentRunner
         from tests.fixtures.claude_agent_sandbox_fake_provider import _response
 
-        keys = [f"dream-turn-{char * 64}" for char in "abc"]
+        keys = [f"dream-turn-{char * 64}" for char in "abcd"]
         received = []
 
         class Gateway(BaseHTTPRequestHandler):
@@ -433,9 +492,17 @@ class InstalledRuntimeContract(unittest.TestCase):
                 self.rfile.read(int(self.headers["content-length"]))
                 key = self.headers.get("x-ink-turn-idempotency-key")
                 received.append(key)
-                if key == keys[2]:
+                if key == keys[3]:
                     status = 200
                     payload = _response(request_number=len(received), use_tool=False, final_text="Received")
+                elif key == keys[2]:
+                    status = 502
+                    payload = json.dumps({
+                        "type": "error",
+                        "error": {"type": "upstream_error", "message": "The upstream model provider could not be reached",
+                                  "code": "UPSTREAM_CONNECTION_ERROR"},
+                        "request_id": "req_fixture",
+                    }, separators=(",", ":")).encode()
                 else:
                     # The first key fails before a reply. Reusing it would
                     # replace the original 503 with the Gateway replay error.
@@ -467,7 +534,7 @@ class InstalledRuntimeContract(unittest.TestCase):
             async with asyncio.timeout(45):
                 result = await ClaudeAgentRunner().run_streaming(options, callbacks)
             self.assertTrue(result.sdk_terminal_received)
-            if key == keys[2]:
+            if key == keys[3]:
                 self.assertTrue(result.success)
                 self.assertEqual(result.full_text, "Received")
                 self.assertTrue(errors.empty())
@@ -475,7 +542,7 @@ class InstalledRuntimeContract(unittest.TestCase):
                 self.assertFalse(result.success)
                 self.assertEqual(errors.qsize(), 1)
                 event = errors.get_nowait()
-                expected = "GATEWAY_PROVIDER_UNREACHABLE" if key == keys[0] else "GATEWAY_STREAM_REPLAY_BLOCKED"
+                expected = "GATEWAY_STREAM_REPLAY_BLOCKED" if key == keys[1] else "GATEWAY_PROVIDER_UNREACHABLE"
                 self.assertEqual(event.data["errorCode"], expected)
                 self.assertNotIn("req_fixture", event.data["errorText"])
 

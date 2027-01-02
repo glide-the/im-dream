@@ -1,3 +1,5 @@
+// [Sync] 2027-01-02: Identify a Dream message rejected before the Agent started.
+// [Sync] 2027-01-02: Explain when a saved input has no reply and can be resent.
 // [Sync] 2027-01-01: 提示 Dream 首轮发送后进入剧本工作台。
 // [Sync] 2026-12-27: Label Token distribution in both Settings menus.
 // [Sync] 2026-12-22: Distinguish a confirmed mobile model connection failure from pending recovery.
@@ -1206,6 +1208,7 @@ const resources = {
         },
         turnError: {
           bindingConflictTitle: 'This conversation cannot continue the Dream yet',
+          workflowRejectedDescription: 'Your message was not sent. Your draft is still here. Reload the conversation and check the project before sending again.',
           bindingConflictDescription: 'To avoid writing into the wrong creative task, the Agent did not start. Your message and attachments remain in the conversation. Reload the conversation; if it is still unavailable, start a new conversation from the top bar.',
           autoRepairFailedTitle: 'Workbench auto-repair stopped',
           autoRepairFailedDescription: 'The one automatic repair attempt did not pass the final workspace validation. Reload the conversation to review the retained repair message and latest state.',
@@ -1213,6 +1216,8 @@ const resources = {
           artifactSyncFailedDescription: 'The Agent reply remains in this conversation, but Dream did not finish synchronizing the workbench. Reload the conversation to reconcile its latest persisted state; this will not resend your message.',
           replyUnavailableTitle: 'Could not retrieve this reply (409)',
           replyUnavailableDescription: 'Your message was saved. Reload the conversation to check for a reply before sending again.',
+          unansweredTitle: 'No reply to this message',
+          unansweredDescription: 'Your message was saved. You can edit and resend it or send a new message.',
           providerUnreachableTitle: 'Could not connect to the model service',
           providerUnreachableRetry: 'Could not connect to the model service. Try sending again later.',
           providerUnreachableDescription: 'Your message was saved. Reload the conversation to check for a reply. If none appears, try sending again later.',
@@ -2529,6 +2534,7 @@ const resources = {
         },
         turnError: {
           bindingConflictTitle: '当前对话暂时无法继续创作',
+          workflowRejectedDescription: '本次消息未发送，草稿已保留。请重新加载对话，确认创作项目后再发送。',
           bindingConflictDescription: '为避免把内容写入错误的创作任务，本次 Agent 未开始处理。消息和附件已保留在对话记录中。请重新加载对话状态；如果仍无法继续，可从页面顶部新建对话。',
           autoRepairFailedTitle: '工作台自动修正已停止',
           autoRepairFailedDescription: '唯一一次自动修正未通过最终工作区校验。请重新加载对话，查看已保留的修正消息和最新状态。',
@@ -2536,6 +2542,8 @@ const resources = {
           artifactSyncFailedDescription: 'Agent 回复已保留在当前对话中，但 Dream 未完成工作台同步。请重新加载对话以核对最新持久化状态；这不会重新发送消息。',
           replyUnavailableTitle: '暂时无法获取本次回复（409）',
           replyUnavailableDescription: '你的消息已保存。请重新加载对话，查看是否已有回复，再决定是否重新发送。',
+          unansweredTitle: '这条消息未收到回复',
+          unansweredDescription: '你的消息已保存。可以修改后重新发送，或继续输入新内容。',
           providerUnreachableTitle: '暂时无法连接模型服务',
           providerUnreachableRetry: '暂时无法连接模型服务，请稍后重新发送。',
           providerUnreachableDescription: '你的消息已保存。请重新加载对话查看回复。如果仍未收到回复，请稍后再发送。',

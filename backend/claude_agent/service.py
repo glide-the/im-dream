@@ -1,3 +1,4 @@
+# [Sync] 2027-01-02: Drain in-flight claim and arm receipts on Stop before settling the input and releasing its owner.
 # [Sync] 2026-12-21: Separate Gateway stream conflicts and connection errors from allowance rejections.
 # [Sync] 2026-12-18: Checkpoint the native ordinary turn identity before claim and arm, clearing only after settlement.
 # [Sync] 2026-11-27: notify the local display when the pending confirmation set changes.
@@ -2655,10 +2656,9 @@ class ClaudeAgentService:
             native = request.native_submission
             if native is not None and not (request.message_metadata or {}).get("kind"):
                 native.remember_claim(execution.continuation_owner)
-            execution.continuation_claim = await asyncio.to_thread(persistence.continuation_claim,
-                actor_id=request.user_id, input_dto=ClaimInput(**current.model_dump(), history_digest=snapshot.history_digest,
+            await _record_continuation_claim(execution, persistence.continuation_claim,
+                ClaimInput(**current.model_dump(), history_digest=snapshot.history_digest,
                     claude_session_id=snapshot.thread.claude_session_id, owner=execution.continuation_owner, dispatch_turn_id=execution.state.current_turn_id))
-            execution.continuation_managed = True
             if native is not None and not (request.message_metadata or {}).get("kind"):
                 native.remember_claim(execution.continuation_owner, execution.continuation_claim.revision)
             await execution.turn_context.queue.put(_event("data-continuation", {"state": "ready"}))
@@ -2815,10 +2815,8 @@ class ClaudeAgentService:
             # Mark possible submission before entering Runner. A lost response
             # never grants another invocation, even if the SDK has not connected.
             execution.continuation_armed = True
-            execution.continuation_claim = await asyncio.to_thread(
-                execution.request.admin_turn_persistence.continuation_progress,
-                actor_id=execution.request.user_id,
-                input_dto=ProgressInput(thread_id=execution.request.thread_id, message_id=execution.request.message_id,
+            await _record_continuation_claim(execution, execution.request.admin_turn_persistence.continuation_progress,
+                ProgressInput(thread_id=execution.request.thread_id, message_id=execution.request.message_id,
                     owner=execution.continuation_owner, dispatch_turn_id=claim.dispatch_turn_id,
                     expected_revision=claim.revision, action="arm_query"))
         try:
@@ -4164,6 +4162,28 @@ class _TurnExecution:
     continuation_claim: Any = None
     continuation_armed: bool = False
     continuation_stopped: bool = False
+
+
+async def _record_continuation_claim(
+    execution: _TurnExecution, write: Callable[..., Any], input_dto: Any,
+) -> None:
+    """Preserve the committed revision even if Stop arrives during the Admin write."""
+    # Cancelling to_thread cannot cancel a dispatched write. Drain this one operation
+    # before execute_session's finally block settles it with the same owner and turn.
+    pending = asyncio.create_task(asyncio.to_thread(
+        write, actor_id=execution.request.user_id, input_dto=input_dto,
+    ))
+    stopped = None
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError as exc:
+            stopped = exc
+    execution.continuation_claim = pending.result()
+    execution.continuation_managed = True
+    if stopped is not None:
+        execution.continuation_stopped = True
+        raise stopped
 
 
 # ---------------------------------------------------------------------------

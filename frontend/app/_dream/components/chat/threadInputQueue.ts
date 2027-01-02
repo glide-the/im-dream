@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Return the applied snapshot to callers checking a pending submission.
 // [Sync] 2026-11-27: 携带输入端标识，在等待其他端期间自动读取执行状态。
 // [Sync] 2026-11-26: serialize queue reads triggered by lifecycle and input events within one Thread scope.
 // [Sync] 2026-11-13: queue submissions include explicit tools and default to an empty selection.
@@ -129,13 +130,13 @@ export function createThreadInputReader(
   shouldObserve: () => boolean = () => true,
 ) {
   const controller = new AbortController();
-  let latestRead = Promise.resolve();
-  let scheduledRead: Promise<void> | undefined;
+  let latestRead = Promise.resolve<ThreadInputSnapshot | undefined>(undefined);
+  let scheduledRead: typeof latestRead | undefined;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let observingRemote = false;
   let attempt = 0;
-  function refresh(): Promise<void> {
+  function refresh() {
     if (timer) clearTimeout(timer);
     if (!scheduledRead) {
       scheduledRead = latestRead.catch(() => {}).then(async () => {
@@ -147,6 +148,7 @@ export function createThreadInputReader(
           observingRemote = Boolean(snapshot.remote_running);
           if (!observingRemote) attempt = 0;
           applySnapshot(snapshot);
+          return snapshot;
         } finally {
           if (observingRemote && !controller.signal.aborted && !scheduledRead) {
             timer = setTimeout(() => {

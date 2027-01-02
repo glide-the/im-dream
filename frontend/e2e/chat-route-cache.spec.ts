@@ -1,3 +1,5 @@
+// [Sync] 2027-01-02: Verify that only ordinary Chat prepares and sends the ambient Writing note.
+// [Sync] 2027-01-02: Verify explicit resends after a saved failure, an unreadable queue and delayed acknowledgement.
 // [Sync] 2027-01-01: Verify normal Chat retains the draft and sends once after a Dream confirmation leaves the queue.
 // [Sync] 2026-12-20: Check unconfirmed and failed first replies in a linked side chat, including read-only recovery.
 // [Sync] 2026-12-19: Retain side drafts and attachments across history refresh, and distinguish replies after a delayed Dream task switch.
@@ -299,6 +301,169 @@ async function installSideTask(page:Page,{unavailable=false,dream=false,relatedT
   return route.fulfill({status:503,body:'Unexpected side task request'});
  });
  return {api,task,thread,stored,link,source,prompt,answer,mainDraft,errors,unexpected,reads,sends,restoreHistory:()=>{unavailable=false;}};
+}
+
+for (const kind of ['dream','chat'] as const) {
+ test('normal Chat scopes the ambient Writing session for a saved '+kind+' conversation', async ({page}) => {
+  const {thread,stored,sends,errors,unexpected,answer}=await installSideTask(page);
+  page.on('console',event=>{if(event.type()==='error')errors.push(event.text());});
+  page.on('requestfailed',req=>{if(req.failure()?.errorText!=='net::ERR_ABORTED')errors.push(new URL(req.url()).pathname);});
+  const saved={...thread,deck_id:'story-deck',voice_id:'writer'};
+  const voice={id:'writer',deck_id:'story-deck',name:'Writer',enabled:true,icon:'brain',color:'blue',system_prompt:'Writer',is_system:false};
+  await page.route(url=>url.pathname==='/api/decks/catalog',route=>route.fulfill({json:{decks:[
+   {id:'story-deck',name:'Story',enabled:true,is_system:false,agent_type:kind,agent_type_revision:1,voices:[voice]},
+  ]}}));
+  await page.route(url=>url.pathname==='/api/claude-agent/threads',route=>route.fulfill({json:{threads:[saved]}}));
+  await page.route(url=>url.pathname==='/api/claude-agent/threads/'+thread.id+'/messages',
+   route=>route.fulfill({json:sideHistory(saved,[stored])}));
+  await page.goto(base+'/story-workspace/chat?lang=zh&with-note');
+  await page.getByRole('button',{name:thread.title,exact:true}).click();
+  const editor=page.getByRole('textbox',{name:'聊天输入'});
+  await expect(page.getByText('Original side history',{exact:true})).toBeVisible();
+  await editor.fill('请缩短首集。');
+  await page.getByRole('button',{name:'发送消息'}).click();
+  await expect(page.getByText(answer,{exact:true})).toBeVisible();
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toMatchObject({id:thread.id,deckId:'story-deck',voiceId:'writer',resume:true});
+  if(kind==='dream')expect(sends[0]).not.toHaveProperty('editor_state');
+  else expect(sends[0].editor_state).toEqual({id:'fixture-note'});
+  expect(await page.evaluate(()=>window.__routeCache.noteSaves)).toBe(kind==='dream'?0:1);
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+ });
+}
+
+for (const unknown of [false,true]) {
+ test('normal Chat handles a workflow refusal with outcome_unknown='+unknown, async ({page}) => {
+  const {thread,sends,unexpected,answer}=await installSideTask(page);
+  const prompt='请确认项目。';
+  let attempts=0;
+  let rejectedId='';
+  await page.route(url=>url.pathname==='/api/claude-agent',route=>{
+   if(++attempts>1)return route.fallback();
+   rejectedId=route.request().postDataJSON().message.id;
+   return route.fulfill({status:403,json:{detail:{error_code:'DELEGATION_WORKFLOW_CONTEXT_DENIED',outcome_unknown:unknown}}});
+  });
+  await page.goto(base+'/story-workspace/chat?lang=zh');
+  await page.getByRole('button',{name:thread.title,exact:true}).click();
+  const editor=page.getByRole('textbox',{name:'聊天输入'});
+  await expect(page.getByText('Original side history',{exact:true})).toBeVisible();
+  await editor.fill(prompt);
+  await page.getByRole('button',{name:'发送消息'}).click();
+  const alert=page.getByRole('alert');
+  await expect(alert).toContainText(unknown?'消息处理未完成':'本次消息未发送');
+  await expect(editor).toHaveText(prompt);
+  await expect(page.getByRole('button',{name:'重新加载对话'})).toBeVisible();
+  expect(attempts).toBe(1);
+  if(!unknown){
+   expect(rejectedId).toBeTruthy();
+   await expect(page.locator('[data-chat-message-id="'+rejectedId+'"]')).toHaveCount(0);
+   await page.getByRole('button',{name:'重新加载对话'}).click();
+   await expect(alert).toHaveCount(0);
+   await expect(editor).toHaveText(prompt);
+   expect(attempts).toBe(1);
+   await page.getByRole('button',{name:'发送消息'}).click();
+   await expect(page.getByText(answer,{exact:true})).toBeVisible();
+   expect(sends).toHaveLength(1);
+   expect(attempts).toBe(2);
+  }
+  expect(unexpected).toEqual([]);
+ });
+}
+
+test('normal Chat recovers a saved unanswered input after an unclassified stream error', async ({page}) => {
+ const {thread,stored,sends,errors,unexpected,answer} = await installSideTask(page);
+ const path = '/api/claude-agent/threads/'+thread.id;
+ const prompt = '再修改一下这段。';
+ let firstId: string | undefined;
+ page.on('console', event => { if (event.type()==='error') errors.push(event.text()); });
+ await page.route(url => url.pathname===path+'/inputs', route => route.fulfill({json:{
+  local_owner:false,remote_running:false,entries:firstId ? [{
+   message_id:firstId,thread_id:thread.id,queue_sequence:'2',status:'failed',revision:4,
+   dispatch_turn_id:'failed-turn',created_at:thread.created_at,text:prompt,
+  }] : [],
+ }}));
+ await page.route(url => url.pathname===path+'/messages', route => {
+  const history = firstId ? [stored,{...stored,id:firstId,role:'user',parts:[{type:'text',text:prompt}]}] : [stored];
+  return route.fulfill({json:sideHistory(thread,history)});
+ });
+ await page.route(url => url.pathname==='/api/claude-agent', route => {
+  if (firstId || route.request().method()!=='POST') return route.fallback();
+  firstId = route.request().postDataJSON().message.id;
+  return route.fulfill({contentType:'text/event-stream', body:[
+   'data: {"type":"error","errorText":"private diagnostic"}',
+   'data: {"type":"finish","finishReason":"error"}','',
+  ].join('\n\n')});
+ });
+ await page.goto(base+'/story-workspace/chat?lang=zh');
+ await page.getByRole('button',{name:thread.title,exact:true}).click();
+ const editor = page.getByRole('textbox',{name:'聊天输入'});
+ const send = page.getByRole('button',{name:'发送消息'});
+ await editor.fill(prompt);
+ await send.click();
+ const error = page.locator('[data-chat-turn-error]');
+ await expect(error).toContainText('这条消息未收到回复');
+ await expect(error).not.toContainText('private diagnostic');
+ await expect(error.getByRole('button')).toHaveCount(0);
+ await expect(page.locator('[data-chat-message-id="'+firstId+'"]')).toHaveCount(1);
+ await expect(editor).toHaveText(prompt);
+ expect(sends).toHaveLength(0);
+ await send.click();
+ await expect(page.getByText(answer,{exact:true})).toBeVisible();
+ await expect(error).toHaveCount(0);
+ expect(sends).toHaveLength(1);
+ expect(sends[0]).toMatchObject({id:thread.id,resume:true,message:{id:expect.any(String),parts:[{type:'text',text:prompt}]}});
+ expect((sends[0].message as {id:string}).id).not.toBe(firstId);
+ expect(unexpected).toEqual([]);
+ expect(errors).toEqual([]);
+});
+
+for (const accepted of [true,false]) {
+ test('normal Chat recovers a late queue result before retry with accepted='+accepted, async ({page}) => {
+  const {thread,sends,errors,unexpected,answer} = await installSideTask(page);
+  const path = '/api/claude-agent/threads/'+thread.id;
+  const prompt = '继续这段对话。';
+  let firstId: string | undefined;
+  let receipt: 'missing'|'unavailable'|'ready' = 'missing';
+  await page.route(url => url.pathname===path+'/inputs', route => {
+   if (receipt==='unavailable') return route.fulfill({json:{}});
+   const entries = receipt==='ready' && accepted ? [{
+    message_id:firstId,thread_id:thread.id,queue_sequence:'2',status:'failed',revision:4,
+    dispatch_turn_id:'failed-turn',created_at:thread.created_at,text:prompt,
+   }] : [];
+   return route.fulfill({json:{local_owner:false,remote_running:false,entries}});
+  });
+  await page.route(url => url.pathname==='/api/claude-agent', route => {
+   if (firstId || route.request().method()!=='POST') return route.fallback();
+   firstId = route.request().postDataJSON().message.id;
+   return route.fulfill({contentType:'text/event-stream',body:'data: {"type":"error","errorText":"fixture"}\n\n'});
+  });
+  await page.goto(base+'/story-workspace/chat?lang=zh');
+  await page.getByRole('button',{name:thread.title,exact:true}).click();
+  const editor = page.getByRole('textbox',{name:'聊天输入'});
+  const send = page.getByRole('button',{name:'发送消息'});
+  await editor.fill(prompt);
+  await send.click();
+  await expect(page.getByRole('button',{name:'重新加载对话'})).toBeVisible();
+  await expect(editor).toHaveText(prompt);
+  await expect(send).toBeEnabled();
+  receipt = 'unavailable';
+  await send.click();
+  await expect(page.locator('.chat-input-queue-error')).toBeVisible();
+  await expect(editor).toHaveText(prompt);
+  expect(sends).toHaveLength(0);
+  receipt = 'ready';
+  await send.click();
+  await expect(page.getByText(answer,{exact:true})).toBeVisible();
+  await expect(page.locator('.chat-input-queue-error')).toHaveCount(0);
+  expect(sends).toHaveLength(1);
+  const retry = sends[0].message as {id:string};
+  if (accepted) expect(retry.id).not.toBe(firstId);
+  else expect(retry.id).toBe(firstId);
+  await expect(page.locator('[data-chat-message-id="'+firstId+'"]')).toHaveCount(1);
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+ });
 }
 
 for (const outcome of ['consumed', 'failed'] as const) {

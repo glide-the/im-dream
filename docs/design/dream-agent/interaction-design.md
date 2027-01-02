@@ -1,3 +1,5 @@
+<!-- [Sync] 2027-01-02: 说明从普通聊天继续 Dream 时的上下文、入队前拒绝和手动恢复。 -->
+<!-- [Sync] 2027-01-02: 记录停止与输入认领并发时的结算顺序，以及输出前失败后继续发送的条件。 -->
 <!-- [Input] Shared Chat Thread/SSE runtime, Dream authority, confirmations, Stop, reconnect, and Deck Agent selection. -->
 <!-- [Output] Canonical Dream Agent interaction contract without a parallel runtime or client-selected authority. -->
 <!-- [Pos] Dream Agent interaction source of truth. -->
@@ -35,16 +37,25 @@ Dream launch message 中的 Agent 是不可变来源证明；Thread 当前 Agent
 
 ## 2. 普通发送与增量输出
 
+从普通聊天历史打开创作项目时，`ChatView` 根据当前卡片的 `agent_type` 跳过后台打开的写作笔记。用户在聊天和工作台中继续同一项目时使用相同的对话与运行记录。普通写作对话仍按[编辑器会话规则](../claude-agent/edit-point/editor-state-lifecycle.md)保存笔记并提交快照。
+
 ```mermaid
 sequenceDiagram
     actor U as 用户
-    participant D as Dream 页面
+    participant D as ChatView 或 Dream 页面
     participant C as 共享 ChatPanel
     participant API as Chat thread API
+    participant A as Admin
     participant S as ClaudeAgentService
     participant R as Claude runner
-    U->>C: 在 Dream 输入并发送
+    U->>D: 打开已有创作对话
+    D->>C: 挂载原对话，排除后台笔记
+    U->>C: 输入并发送
     C->>API: threadId + 标准 Chat 消息
+    API->>A: 查询对话对应的工作流
+    A-->>API: 返回 Run、卡片和 Agent 绑定
+    API->>API: 核对绑定，排除旧客户端笔记和缓存
+    API->>A: 按原 Run 申请网关和持久化授权
     API->>S: assemble_context(thread)
     S->>R: 调用既有 run_streaming 入口
     R-->>API: 标准化文本/工具事件
@@ -206,6 +217,31 @@ stateDiagram-v2
     Refreshing --> Checking: 新队列结果仍报告占用
 ```
 
+停止时，Admin 可能仍在处理输入认领或模型调用前的状态写入。ClaudeAgentService 等待这一次写入的回执，使用回执中的版本、原派发标识和原持有者结束输入，再释放本轮资源。等待期间继续响应停止请求，禁止进入模型调用。写入结果无法确认时沿用原有的状态核对流程。
+
+```mermaid
+sequenceDiagram
+    participant P as ChatPanel
+    participant F as ClaudeAgentThreadFactory
+    participant S as ClaudeAgentService
+    participant A as Admin
+    S->>A: claim 或 arm_query
+    P->>F: 停止本轮
+    F->>S: 取消执行
+    alt 认领写入返回 prepared
+        A-->>S: 返回新版本
+        S->>A: fail_before_query
+    else 调用前写入返回 armed
+        A-->>S: 返回新版本
+        S->>A: fail_after_query
+    else 写入结果未知
+        S-->>F: 保留核对流程
+    end
+    P->>F: 读取执行状态
+    P->>A: 通过 Dream 读取输入队列
+    P->>P: 对话空闲且占用解除后恢复发送
+```
+
 ### 6.2 确认轮次结束后继续输入
 
 确认轮次可以先送达流结束事件，再写入输入队列终态。`dream_confirmation_service.py` 通过 `drain_chat_agent_turn` 等待 `owner_completion`，在此期间保留派发授权供 `ClaudeAgentService` 写入结果。正常完成后协调器提交确认回执。停止或读取流失败时沿用原有的派发恢复流程。
@@ -275,6 +311,36 @@ sequenceDiagram
 
 ## 7. 输出前失败与部分输出后失败
 
+### 7.1 输入入队前的授权拒绝
+
+公开发送接口返回 HTTP 403、`DELEGATION_WORKFLOW_CONTEXT_DENIED` 且 `outcome_unknown=false` 时，本轮尚未认领输入。页面移除本次临时消息，保留草稿并提示“本次消息未发送”。重新加载只读取原对话，用户核对项目后主动发送。结果未知时保留原核对流程。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant P as ChatPanel
+    participant API as Chat thread API
+    participant A as Admin
+    U->>P: 发送消息
+    P->>API: POST /api/claude-agent
+    API->>A: 申请运行授权
+    A-->>API: 工作流绑定与申请不匹配
+    API-->>P: 403 和授权结果
+    alt 明确在启动前拒绝
+        P-->>U: 移除本次临时消息，保留草稿
+    else 结果待核对
+        P-->>U: 保留草稿并提示核对状态
+    end
+    U->>P: 重新加载对话
+    P->>API: 读取历史、运行状态与输入回执
+    API-->>P: 返回原对话状态
+    P-->>U: 展示最新记录，等待手动发送
+```
+
+### 7.2 已进入流式处理的输入
+
+普通聊天、工作台面板与弹窗共用 ChatPanel。输出前连接失败或未收到具体错误码时，页面核对原对话的执行状态、已保存消息和输入回执。对话空闲、最后一条可见消息为本次已保存的用户输入、对应派发明确失败时，保留草稿并允许用户修改后发送或继续输入。用户主动重发使用新消息标识。部分回复、结果待核对及其他业务错误沿用[网关错误恢复规则](../claude-agent/claude-agent-streaming-thread-queue.md#首条消息与网关错误恢复)。
+
 ```mermaid
 sequenceDiagram
     participant R as Claude runner
@@ -283,6 +349,12 @@ sequenceDiagram
     alt 输出前失败
         R-->>API: error + failed terminal
         API-->>P: 失败且无空白 assistant 气泡
+        P->>API: 核对历史、运行状态和原输入回执
+        alt 空闲且已确认本次输入失败并无回复
+            P->>P: 保留草稿并提示可以再次发送
+        else 结果待核对
+            P->>P: 保留重新加载入口
+        end
     else 部分输出后失败
         R-->>API: text-delta
         API-->>P: 保留可见部分输出
@@ -389,9 +461,12 @@ Hook 以文件事实工作，不判断 `/drama-*` 的执行顺序，不写 compl
 
 ## 13. 验收
 
+- 后台打开笔记时从普通聊天进入已有创作对话，验证笔记保存次数为零、请求省略 `editor_state`。旧客户端附带笔记时核对原 Run 的两项授权和同一对话的回复。普通写作对话继续保存并提交当前笔记。
+- 模拟启动前明确拒绝与结果未知两种回执，核对提示、草稿及消息列表。重新加载不触发发送，用户手动重发只提交一次。
 - Dream 与 Chat 使用同一 thread history、status、SSE、confirmation、Stop 和 Claude session。
 - 普通文本、Unicode、换行、JSON 控制正文和工具消息不被 Dream 额外过滤。
 - 输出前失败、部分输出后失败、取消、断线和刷新均只产生一个权威终态。
+- 在输入认领和调用前写入期间分别停止，核对结算使用最新回执版本且模型调用次数为零。输出前连接失败后，核对已保存消息只展示一次，重新加载和队列读取均不提交消息，明确重发才提交新输入。
 - 只有真实可取消的主 turn 显示 Stop；历史子代理记录不阻塞输入。
 - 桌面面板和窄屏弹窗各验证一次停止请求、草稿保留和队列释放。另覆盖首次空闲后启动、自然结束、跨端占用和延迟返回的队列结果，恢复过程提交的新消息数为零。
 - 输入 `/` 只展示当前 thread/Deck 实际安装且校验通过的 Skill，选择后不自动发送。

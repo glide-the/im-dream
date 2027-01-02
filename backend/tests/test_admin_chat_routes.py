@@ -1,3 +1,4 @@
+# [Sync] 2027-01-02: Exercise Run-scoped Dream follow-ups with and without an ambient Writing session.
 # [Sync] 2026-12-19: verify paged search ranking, error handling and the shared Thread Tool search path.
 # [Sync] 2026-12-18: verify old iOS process ownership and fail closed across identity or revision changes.
 # [Sync] 2026-11-27: 覆盖可继续的独立输入与活动轮次的竞争拒绝。
@@ -42,6 +43,7 @@ from services.admin_data.continuation_data import CONTINUATION_SCHEMA
 from services.admin_data.profile_data import CURRENT_PROFILE
 from services.admin_data.request_auth import AdminRequestAuth
 from services.admin_data.workflow_data import RESOLVE_WORKFLOW_CONTEXT, WORKFLOW_SCHEMA_REQUIREMENTS
+from services.admin_data.deck_chat_context_data import RESOLVE_DECK_CHAT_CONTEXT
 from services.admin_data.delegation import DELEGATION_CAPABILITIES, RUNTIME_SCHEMA_REQUIREMENTS
 from services.admin_data.editor_runtime import EDITOR_RUNTIME_CAPABILITIES
 from services.admin_data.user_message_data import PERSIST_USER_MESSAGE
@@ -141,7 +143,7 @@ def boundary(monkeypatch):
             assert "x-ink-dream-service-authorization" not in request.headers
         if request.url.path.endswith("/capabilities"):
             value = {"version": "1", "auth": {"issuer": config.issuer, "jwks_uri": config.jwks_uri, "resource": config.resource, "algorithm": "ES256", "clients": {"browser": "dream-browser", "device": "dream-device"}, "scopes": ["dream:read", "dream:write"], "delegations": [item.model_dump() for item in DELEGATION_CAPABILITIES]},
-                "schema_capabilities": [item.model_dump() for item in (*RUNTIME_SCHEMA_REQUIREMENTS, CONTINUATION_SCHEMA)], "operations": [op.capability.model_dump() for op in (*CHAT_OPERATIONS, *SYSTEM_CONFIG_OPERATIONS, CURRENT_PROFILE, RESOLVE_WORKFLOW_CONTEXT, PERSIST_USER_MESSAGE)] + [op.model_dump() for op in EDITOR_RUNTIME_CAPABILITIES]}
+                "schema_capabilities": [item.model_dump() for item in (*RUNTIME_SCHEMA_REQUIREMENTS, CONTINUATION_SCHEMA)], "operations": [op.capability.model_dump() for op in (*CHAT_OPERATIONS, *SYSTEM_CONFIG_OPERATIONS, CURRENT_PROFILE, RESOLVE_WORKFLOW_CONTEXT, RESOLVE_DECK_CHAT_CONTEXT, PERSIST_USER_MESSAGE)] + [op.model_dump() for op in EDITOR_RUNTIME_CAPABILITIES]}
         elif request.url.path.endswith("/principal"):
             value = {
                 "subject": "opaque-subject",
@@ -172,7 +174,7 @@ def boundary(monkeypatch):
                 status, code = value
                 return httpx.Response(status, json={"request_id": request_id, "error": {"code": code, "message": "safe"}})
         return httpx.Response(200, json={"request_id": request_id, "data": value})
-    client = AdminDataClient(config, client=httpx.Client(transport=httpx.MockTransport(handler)), operations=(*CHAT_OPERATIONS, *SYSTEM_CONFIG_OPERATIONS, CURRENT_PROFILE, RESOLVE_WORKFLOW_CONTEXT, PERSIST_USER_MESSAGE))
+    client = AdminDataClient(config, client=httpx.Client(transport=httpx.MockTransport(handler)), operations=(*CHAT_OPERATIONS, *SYSTEM_CONFIG_OPERATIONS, CURRENT_PROFILE, RESOLVE_WORKFLOW_CONTEXT, RESOLVE_DECK_CHAT_CONTEXT, PERSIST_USER_MESSAGE))
     app = FastAPI()
     app.state.admin_request_auth = AdminRequestAuth(config, client=client, verifier=StaticVerifier())
     app.include_router(routes.router)
@@ -1056,6 +1058,52 @@ def test_route_defers_identity_conflict_until_service_claim(
     assert all(item[0] != "chat-user-message.persist" for item in calls)
     assert "private" not in response.text
 
+
+
+@pytest.mark.parametrize("ambient_note", [True, False])
+def test_dream_followup_uses_only_run_bound_grants_even_from_normal_chat(boundary, ambient_note):
+    client, outputs, calls, factory = boundary
+    run_id = "run_" + "d" * 32
+    outputs["chat-thread.get"]["thread"].update(deck_id="story-deck", voice_id="writer")
+    outputs["deck-chat-context.resolve"] = {
+        "deck": {"id": "story-deck", "name": "Story", "name_zh": None, "name_en": None, "enabled": True,
+                 "description": None, "description_zh": None, "description_en": None},
+        "voices": [{"id": "writer", "name": "Writer", "name_zh": None, "name_en": None,
+                    "system_prompt": "Write a story", "enabled": True}],
+        "plugin_refs": [],
+    }
+    outputs["workflow-context.resolve"] = {"context": {
+        "workflow_run_id": run_id, "thread_id": "owned-thread", "deck_id": "story-deck", "agent_id": "writer",
+        "deck_plugin_id": "plugin", "deck_plugin_version": "1.0.0", "deck_plugin_binding_id": "binding",
+        "binding_revision": 1, "deck_runtime_snapshot_id": "snapshot", "runtime_plugin_lock_id": "lock",
+    }}
+    issue = outputs["runtime-delegation.create"]
+
+    def require_run(input_dto, request_id):
+        if input_dto["run_id"] != run_id:
+            return 403, "DELEGATION_WORKFLOW_CONTEXT_DENIED"
+        return issue(input_dto, request_id)
+
+    outputs["runtime-delegation.create"] = require_run
+    body = {"id": "owned-thread", "resume": True, "deckId": "story-deck", "voiceId": "writer",
+            "message": {"id": "followup", "parts": [{"type": "text", "text": "请缩短首集。"}]}}
+    if ambient_note:
+        body["editor_state"] = {"id": "unrelated-writing-session"}
+    response = request(client, "POST", "/api/claude-agent", json=body)
+    assert response.status_code == 200, response.text
+    assert len(factory.run_requests) == 1
+    turn = factory.run_requests[0]
+    try:
+        grants = [payload for operation, payload, _ in calls if operation == "runtime-delegation.create"]
+        assert [g["purpose"] for g in grants] == ["gateway-cli", "server-persistence"]
+        assert all(g["run_id"] == run_id and g["editor_session_id"] is None for g in grants)
+        assert turn.admin_workflow_resolution.context.workflow_run_id == run_id
+        assert turn.editor_state is None and not turn.inherit_cached_editor_state
+        assert turn.admin_editor_runtime is None
+        assert turn.message_id == "followup" and turn.message_parts == body["message"]["parts"]
+    finally:
+        turn.admin_gateway_runtime.close()
+        turn.admin_turn_persistence.close()
 
 
 def test_editor_grant_is_exact_and_precedes_service_claim(boundary):

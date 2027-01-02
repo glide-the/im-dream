@@ -1,3 +1,4 @@
+<!-- [Sync] 2027-01-02: 核对已保存的失败输入、原消息重试身份、停止时的回执和队列释放条件。 -->
 <!-- [Sync] 2026-12-21: 记录网关流式请求的重试边界、对话错误提示及订阅入口。 -->
 <!-- [Input] Dream public Chat, ThreadFactory, Service, Runner, Admin Chat operations; Claude Agent SDK documentation rechecked 2026-09-27 and restored source inspected 2026-09-26. -->
 <!-- [Output] Thread input queue design, evidence boundaries, target flows, failure handling, and implementation review. -->
@@ -252,7 +253,13 @@ stateDiagram-v2
 | 409 STREAM_REPLAY_NOT_SUPPORTED、REQUEST_IN_PROGRESS、REQUEST_ALREADY_COMPLETED | GATEWAY_STREAM_REPLAY_BLOCKED | 提示暂时无法获取本次回复，先重新加载核对。该状态未确认订阅额度或原请求结算结果 |
 | SUBSCRIPTION_TOKEN_ALLOWANCE_EXHAUSTED | GATEWAY_TOKEN_ALLOWANCE_EXHAUSTED | 提示当前订阅周期可用额度不足 |
 
-以上错误沿用 `retryable=false`。客户端按结构化错误码选择文案，保留原消息、附件和已显示的部分回复。限流响应和未识别的 409、502、503 响应使用通用提示。请求标识、结算摘要、工作区路径和诊断文本留在服务端。网页错误卡中的“查看订阅与用量”在新标签页打开 `/story-workspace/subscription`，原对话保持打开。
+以上错误沿用 `retryable=false`。客户端按结构化错误码选择文案，保留原消息、附件和已显示的部分回复。请求标识、结算摘要、工作区路径和诊断文本留在服务端。
+
+网页端在流结束或提交立即失败后读取历史、执行状态及输入队列。最后一条可见消息须为本次已保存的用户输入，对话须空闲，且同一 Thread、同一消息对应的派发回执须带有 `dispatch_turn_id` 和 `status=failed`。满足这些条件时，模型连接失败显示连接提示，缺少错误码时显示“这条消息未收到回复”。两种提示都保留草稿并指引用户直接编辑或重新发送。结果待核对时保留重新加载入口。流重放冲突、额度不足及待核对的连接错误保留“查看订阅与用量”，点击后在新标签页打开 `/story-workspace/subscription`。
+
+用户明确重发相同内容时，已结束输入使用新的消息标识。旧标识的结果尚未确定时，`ChatPanel` 先等待本对话的队列读取完成。读取失败、仍有执行者、原输入待处理或已保存的输入缺少回执时，保留草稿并停止提交。队列与历史均未记录该次提交时，保留原标识，复用末尾同标识的本地用户消息。历史恢复按用户消息标识去重，保留不同标识的相同正文。页面读取、刷新及恢复均不自动发送。
+
+停止恰好发生在输入认领或 `arm_query` 写入期间时，`ClaudeAgentService` 等待已提交写入返回，按最新回执结束本轮。停止过程和写入结果未知时的处理见[共享交互设计](../dream-agent/interaction-design.md)。
 
 ```mermaid
 sequenceDiagram
@@ -281,18 +288,26 @@ sequenceDiagram
     participant P as ChatPanel
     G-->>R: 返回连接错误、流冲突或额度不足
     R-->>S: 报告原始错误及终态接收情况
-    S-->>L: 发送安全错误码并结束本轮
-    L-->>U: 展示对应提示和两个操作
-    opt 查看订阅与用量
-        U->>L: 打开订阅页
-        L-->>U: 在新标签页查看当前用量
-    end
-    U->>P: 重新加载对话
-    P->>P: 读取历史和执行状态
-    alt 读取成功
-        P-->>U: 展示最新回复或失败状态
-    else 读取失败
-        P-->>U: 保留错误提示与重新加载入口
+    S-->>P: 返回错误事件并结束本轮
+    P->>P: 核对历史和输入回执
+    alt 已保存且无回复的连接失败或无错误码失败
+        P->>L: 给出失败原因和发送指引
+        L-->>U: 保留草稿，允许编辑后发送
+        U->>P: 主动重发
+        P->>S: 以新消息标识提交一次
+    else 其他网关错误或结果待核对
+        P->>L: 显示原错误与重新加载入口
+        opt 查看订阅与用量
+            U->>L: 打开订阅页
+            L-->>U: 在新标签页查看当前用量
+        end
+        U->>P: 重新加载对话
+        P->>P: 读取历史和执行状态
+        alt 读取成功
+            P-->>U: 展示最新回复或失败状态
+        else 读取失败
+            P-->>U: 保留错误提示与重新加载入口
+        end
     end
 ```
 
@@ -301,6 +316,8 @@ stateDiagram-v2
     [*] --> Waiting: 提交消息
     Waiting --> Ready: 回复完成
     Waiting --> Alert: 模型请求失败或回复无法重放
+    Alert --> Unanswered: 空闲且已核对无回复的连接失败或无错误码失败
+    Unanswered --> Waiting: 用户主动重发或提交新内容
     Alert --> Alert: 新标签页查看订阅
     Alert --> Checking: 重新加载对话
     Checking --> Alert: 读取失败
@@ -310,6 +327,8 @@ stateDiagram-v2
 ```
 
 验收核对一次受理后的失败只产生一次传输请求、一次错误反馈和一个结束事件。模拟网关直接返回 409 时，错误卡显示回复核对指引。连接错误与额度不足分别显示对应原因。查看订阅和重新加载均无新增消息请求。下一条新对话可以独立完成首轮。
+
+补充验收覆盖普通聊天和 Dream 弹窗。原输入已明确失败且无回复时只展示一个原消息气泡。主动重发在原对话产生一个新标识。延迟回执、损坏的队列响应和未受理输入分别验证提交次数、草稿和消息标识。
 
 ### 历史轮次摘要
 

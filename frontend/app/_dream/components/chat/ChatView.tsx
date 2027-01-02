@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Exclude the open Writing note from Dream conversations opened through Chat history.
 // [Sync] 2027-01-01: 首发前复核卡片和 Agent，按当前类型进入剧本工作台，保留失效选择的草稿。
 // [Sync] 2026-12-20: Only the requested Writing thread receives the note preparation callback.
 // [Sync] 2026-12-19: Keep loaded history pages across deletion and discard pre-delete refreshes.
@@ -1531,8 +1532,8 @@ function ChatViewContent({
                   queuedPromptNonce={queuedPromptNonce}
                   claimQueuedPrompt={claimQueuedPrompt}
                   inputPlaceholder={`Ask ${BRAND_NAME}…`}
-                  editorState={editorState}
-                  ensureEditorSessionPersisted={ensureEditorSessionPersisted}
+                  editorState={selectedDeck?.agent_type === 'dream' ? undefined : editorState}
+                  ensureEditorSessionPersisted={selectedDeck?.agent_type === 'dream' ? undefined : ensureEditorSessionPersisted}
                   prepareWritingContext={isRequestedThreadActive ? prepareWritingContext : undefined}
                   writingRequest={prepareWritingContext ? requestedThreadNonce : undefined}
                   onEditorWriteConfirmed={onEditorWriteConfirmed}

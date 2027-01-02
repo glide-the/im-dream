@@ -1,3 +1,4 @@
+# [Sync] 2027-01-02: Keep public Dream turns independent of Writing sessions and cached Editor state.
 # [Sync] 2026-12-19: share paged Admin search and global ranking between history and thread.list.
 # [Sync] 2026-12-18: Project interrupted local dispatches on reads and close only their exact claims on a new native send.
 # [Sync] 2026-11-27: 拒绝竞争发送，返回当前输入端和远端占用。
@@ -1394,9 +1395,10 @@ async def _claude_agent_stream_impl(
         or workflow_resolution.context.agent_id != effective_voice_id
     ):
         raise HTTPException(status_code=409, detail={"error_code": "DREAM_THREAD_BINDING_CONFLICT", "request_id": workflow_request_id, "outcome_unknown": False})
+    editor_state = body.editor_state
     editor_session_id = None
-    if body.editor_state is not None:
-        editor_session_id = body.editor_state.get("id")
+    if editor_state is not None:
+        editor_session_id = editor_state.get("id")
         if not isinstance(editor_session_id, str) or not editor_session_id:
             raise HTTPException(
                 status_code=422,
@@ -1405,11 +1407,12 @@ async def _claude_agent_stream_impl(
                     "message": "The Editor Session identifier must be non-empty text.",
                 },
             )
-    if scheduled_dispatch is not None:
-        editor_session_id = (
-            scheduled_dispatch.editor_state.get("id")
-            if scheduled_dispatch.editor_state is not None else None
-        )
+    # Editor grants are session-scoped. A Dream thread requires its Run on every
+    # grant, even when an older Chat client includes the open Writing note.
+    use_chat_editor = scheduled_dispatch is None and workflow_resolution.context is None
+    if not use_chat_editor:
+        editor_state = scheduled_dispatch.editor_state if scheduled_dispatch is not None else None
+        editor_session_id = editor_state.get("id") if editor_state is not None else None
     platform_model = await _resolve_platform_model_selection(
         user_id,
         body.model,
@@ -1589,9 +1592,14 @@ async def _claude_agent_stream_impl(
 
     editor_request_id = str(uuid4())
     try:
-        editor_runtime = (scheduled_dispatch.editor_runtime if scheduled_dispatch is not None else await run_in_threadpool(
-            owner.editor_runtime, actor, workflow_resolution, editor_request_id,
-            initial_session_id=editor_session_id))
+        editor_runtime = None
+        if scheduled_dispatch is not None:
+            editor_runtime = scheduled_dispatch.editor_runtime
+        elif use_chat_editor:
+            editor_runtime = await run_in_threadpool(
+                owner.editor_runtime, actor, workflow_resolution, editor_request_id,
+                initial_session_id=editor_session_id,
+            )
     except AdminDataError as exc:
         await run_in_threadpool(gateway_runtime.close)
         await run_in_threadpool(turn_persistence.close)
@@ -1631,7 +1639,7 @@ async def _claude_agent_stream_impl(
         chat_client_id=None if scheduled_dispatch is not None else (body.chat_client_id or str(uuid4())),
         message_parts=message_parts,
         attachments=attachment_payloads or None,
-        editor_state=(scheduled_dispatch.editor_state if scheduled_dispatch is not None else body.editor_state),
+        editor_state=editor_state,
         system_prompt=(
             deck_context.system_prompt
             if deck_context is not None
@@ -1641,7 +1649,7 @@ async def _claude_agent_stream_impl(
         user_message_pre_persisted=scheduled_dispatch is not None,
         native_submission=native_submission,
         scheduled_turn_id=(scheduled_dispatch.turn_id if scheduled_dispatch is not None else None),
-        inherit_cached_editor_state=scheduled_dispatch is None,
+        inherit_cached_editor_state=use_chat_editor,
         # NOTE (2026-08-02, deck-integration-delta): Deck plugin
         # settings/paths are no longer passed here.  The thread-locked Deck's
         # plugin installations are packed into the thread workspace by the

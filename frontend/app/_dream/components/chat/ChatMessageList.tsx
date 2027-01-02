@@ -1,3 +1,5 @@
+// [Sync] 2027-01-02: Distinguish a rejected workflow request from a saved Dream input.
+// [Sync] 2027-01-02: Offer direct editing or resending for a confirmed unanswered input.
 // [Sync] 2026-12-21: Distinguish Gateway failures and open subscription details without leaving the conversation.
 // [Sync] 2026-12-20: Offer a history read for a saved first task question without an observed reply.
 // [Sync] 2026-12-18: Use per-card clipboard results and fixed dark-surface foregrounds for tool output.
@@ -109,7 +111,15 @@ import { STORY_WORKSPACE_PATHS, type StoryWorkspaceAnalysisSection } from '../..
 
 import {getToolStatus,getToolOutputText,getEditorWriteOutput,parseTerminalOutput,isBuiltInWriteTool,readToolInput,resolveWriteInput,WRITE_PREVIEW_COLLAPSE_CHAR_LIMIT,WRITE_PREVIEW_COLLAPSE_LINE_LIMIT} from './toolPartPresentation';
 
-function gatewayTurnError(code: string | null) {
+function gatewayTurnError(code: string | null, failedInputConfirmed: boolean) {
+  if (failedInputConfirmed && (code === null || code === 'GATEWAY_PROVIDER_UNREACHABLE')) {
+    return {
+      kind: code ? 'gateway-provider-unreachable' : 'unanswered',
+      title: code ? 'chat.turnError.providerUnreachableTitle' : 'chat.turnError.unansweredTitle',
+      description: 'chat.turnError.unansweredDescription',
+      canResend: true,
+    };
+  }
   switch (code) {
     case 'GATEWAY_STREAM_REPLAY_BLOCKED':
       return {
@@ -140,6 +150,7 @@ interface ChatMessageListProps {
   onAddImageMaterial?: (file: File) => void;
   isLoading: boolean;
   error?: Error | null;
+  failedInputConfirmed?: boolean;
   onReloadAfterError?: () => void | Promise<void>;
   isReloadingAfterError?: boolean;
   addToolResult: (args: { tool: string; toolCallId: string; output: unknown }) => void;
@@ -280,7 +291,7 @@ function WriteToolTerminalCard({
   );
 }
 
-export default function ChatMessageList({ messages, threadId, onAddImageMaterial, isLoading, error, onReloadAfterError, isReloadingAfterError = false, addToolResult, shouldShowLoadingIndicator = false, readonly = false, toolChoice, setMessages, sendUserMessage, onEditorWriteConfirmed, onOpenSubagentTask, settledToolCallIds, onToolConfirmationSettled, historicalMessageIds = EMPTY_ID_SET, historyHasMore = false, historyLoading = false, historyError, historyEmpty = false, onLoadOlder, sourceThread, onNavigateThread, onOpenReflectionSection, createdTaskLinks, locatedMessageId, onOpenScheduledTask }: ChatMessageListProps) {
+export default function ChatMessageList({ messages, threadId, onAddImageMaterial, isLoading, error, failedInputConfirmed = false, onReloadAfterError, isReloadingAfterError = false, addToolResult, shouldShowLoadingIndicator = false, readonly = false, toolChoice, setMessages, sendUserMessage, onEditorWriteConfirmed, onOpenSubagentTask, settledToolCallIds, onToolConfirmationSettled, historicalMessageIds = EMPTY_ID_SET, historyHasMore = false, historyLoading = false, historyError, historyEmpty = false, onLoadOlder, sourceThread, onNavigateThread, onOpenReflectionSection, createdTaskLinks, locatedMessageId, onOpenScheduledTask }: ChatMessageListProps) {
   const { t } = useTranslation();
   const subagents = useThreadSubagents(threadId);
   const [expandedParts, setExpandedParts] = useState<Record<string, boolean>>({});
@@ -288,12 +299,13 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
   const {details:historicalProcessDetails,load:loadHistoricalProcess}=useHistoricalChatProcess(threadId,messages,historicalMessageIds);
   const errorCode = readClaudeAgentErrorCode(error);
   const isContinuationFailure = Boolean(errorCode?.startsWith('CLAUDE_RESUME_') || errorCode?.startsWith('CHAT_CONTINUATION_'));
-  const isDreamBindingConflict = errorCode === 'DREAM_THREAD_BINDING_CONFLICT';
+  const workflowRejected = errorCode === 'DELEGATION_WORKFLOW_CONTEXT_DENIED';
+  const isDreamBindingConflict = workflowRejected || errorCode === 'DREAM_THREAD_BINDING_CONFLICT';
   const isDreamAutoRepairFailure = errorCode === 'DREAM_WORKBENCH_AUTO_REPAIR_FAILED';
   const isDreamArtifactSyncFailure = (
     errorCode === 'DREAM_ARTIFACT_SYNC_FAILED_AFTER_COMMIT'
   );
-  const gatewayFailure = gatewayTurnError(errorCode);
+  const gatewayFailure = gatewayTurnError(errorCode, failedInputConfirmed);
   const isGatewayModelSelectionFailure = (
     errorCode === 'GATEWAY_MODEL_SELECTION_STALE'
     || errorCode === 'GATEWAY_MODEL_SELECTION_CONFLICT'
@@ -866,7 +878,7 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
           <p style={{ margin: '0.4rem 0 0', color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
             {dreamAutoRepairFailureText ?? t(
               isContinuationFailure ? (errorCode?.includes('HISTORY_UNSUPPORTED') ? 'chat.continuation.unsupported' : errorCode === 'CHAT_CONTINUATION_BUSY' ? 'chat.continuation.busy' : errorCode?.includes('ALREADY_CLAIMED') || errorCode?.includes('RESULT_UNKNOWN') ? 'chat.inputQueue.stateUnknown' : 'chat.continuation.failed') : isDreamBindingConflict
-                ? 'chat.turnError.bindingConflictDescription'
+                ? (workflowRejected ? 'chat.turnError.workflowRejectedDescription' : 'chat.turnError.bindingConflictDescription')
                 : isDreamAutoRepairFailure
                   ? 'chat.turnError.autoRepairFailedDescription'
                   : isDreamArtifactSyncFailure
@@ -878,7 +890,7 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
                         : 'chat.turnError.genericDescription',
             )}
           </p>
-          {onReloadAfterError ? (
+          {onReloadAfterError && !gatewayFailure?.canResend ? (
             <button
               type="button"
               onClick={() => void onReloadAfterError()}
@@ -898,7 +910,7 @@ export default function ChatMessageList({ messages, threadId, onAddImageMaterial
               {t(isReloadingAfterError ? 'chat.turnError.reloading' : 'chat.turnError.reload')}
             </button>
           ) : null}
-          {gatewayFailure ? (
+          {gatewayFailure && !gatewayFailure.canResend ? (
             <a
               href={STORY_WORKSPACE_PATHS.subscription}
               target="_blank"
