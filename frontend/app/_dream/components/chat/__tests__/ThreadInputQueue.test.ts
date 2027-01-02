@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Verify applied and disposed reads for a retry waiting on queue state.
 // [Sync] 2026-11-27: 验证读取和排队请求使用相同输入端标识。
 // [Sync] 2026-11-26: verify that overlapping events share a follow-up read and disposal discards late snapshots.
 // [Sync] 2026-11-13: capture each queue submission tool descriptor list and explicit empty choices.
@@ -41,13 +42,13 @@ test('queue reader serializes overlapping events and discards work from a dispos
   expect(reader.refresh()).toBe(changed);
   expect(reads).toHaveLength(1);
   reads[0].resolve(response(3));
-  await opened;
+  expect((await opened)?.entries[0].revision).toBe(3);
   await expect.poll(() => reads.length).toBe(2);
   const waiting = reader.refresh();
   reader.dispose();
   expect(reads[1].signal?.aborted).toBe(true);
   reads[1].resolve(response(4));
-  await Promise.all([changed, waiting]);
+  expect(await Promise.all([changed, waiting])).toEqual([undefined, undefined]);
   expect(snapshots).toEqual([3]);
   expect(reads).toHaveLength(2);
 });

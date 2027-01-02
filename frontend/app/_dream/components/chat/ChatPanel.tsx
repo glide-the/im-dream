@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Reconcile failed sends with saved history and queue receipts before reusing an input ID.
 // [Sync] 2027-01-01: Keep Stop available on an attached main turn even when its input queue belongs to another sender.
 // [Sync] 2026-12-20: Scope the saved Writing snapshot to its submission, rejecting stale panel or note changes.
 // [Sync] 2026-12-19: Reconcile idle task history through the existing turn checks without replacing its composer.
@@ -563,6 +564,7 @@ export default function ChatPanel({
   const [continuationPreparing, setContinuationPreparing] = useState(false);
   const continuationErrorRef = useRef<Error | null>(null);
   const continuationMessageIds = useRef(new Map<string, string>());
+  const [failedSend, setFailedSend] = useState<{ id: string; error: Error } | null>(null);
   const { messages, sendMessage, setMessages, status, error, addToolResult, stop, clearError } = useChat({
     id: threadId,
     onError: (failure) => { continuationErrorRef.current = failure; setContinuationPreparing(false); },
@@ -629,6 +631,29 @@ export default function ChatPanel({
     if (historyPending) throw new Error('CHAT_HISTORY_PENDING');
     if (inputBlocked) throw new Error('CHAT_CONTINUATION_BUSY');
     if (claudeThreadStopPending(threadId)) throw new Error('CHAT_STOP_PENDING');
+    const identity = JSON.stringify([threadId, message.parts, options.rawAttachments, options.toolChoice, options.tools ?? readThreadTools(threadId)]);
+    let retryId = message.id ? undefined : pendingChatRetryId(continuationMessageIds.current.get(identity), threadInputs);
+    // A restored draft can be submitted before the previous history/queue refresh lands.
+    // Only an unacknowledged submission can reuse its original idempotency key.
+    if (retryId) {
+      const reader = inputReaderRef.current;
+      const generation = turnGenerationRef.current;
+      const fresh = await reader?.refresh().catch(() => undefined);
+      if (!reader || inputReaderRef.current !== reader || reader.threadId !== threadId
+        || generation !== turnGenerationRef.current || claudeThreadStopPending(threadId)) {
+        throw new Error('CHAT_SUBMISSION_SUPERSEDED');
+      }
+      const unresolved = fresh && pendingChatRetryId(retryId, fresh.entries);
+      if (!fresh || fresh.local_owner || fresh.remote_running || (unresolved && (
+        fresh.entries.some(entry => entry.message_id === unresolved)
+        || historicalMessageIds.has(unresolved)
+        || messagesRef.current.slice(0, -1).some(item => item.id === unresolved)
+      ))) {
+        setThreadInputError(t('chat.inputQueue.stateUnknown'));
+        throw new Error('CHAT_INPUT_RECONCILIATION_REQUIRED');
+      }
+      retryId = unresolved;
+    }
     let snapshot: Record<string, unknown> | undefined;
     const prepareNote = async () => {
       if (!prepareWritingContext) return;
@@ -648,14 +673,18 @@ export default function ChatPanel({
       ensureEditorSessionPersisted: prepareWritingContext ? prepareNote : editorState ? ensureEditorSessionPersisted : undefined,
       incrementTurnGeneration: () => { turnGenerationRef.current += 1; },
       dispatch: async (outgoing) => {
-        const identity = JSON.stringify([threadId, outgoing.parts, options.rawAttachments, options.toolChoice, options.tools??readThreadTools(threadId)]);
-        const id = outgoing.id ?? pendingChatRetryId(continuationMessageIds.current.get(identity), threadInputs) ?? crypto.randomUUID();
+        const id = outgoing.id ?? retryId ?? crypto.randomUUID();
         continuationMessageIds.current.set(identity, id);
+        setFailedSend(null);
+        setThreadInputError(null);
         continuationErrorRef.current = null;
         const hadMessage = messagesRef.current.some((item) => item.id === id);
-        await sendMessage({ ...outgoing, id }, snapshot ? {body: {editor_state: snapshot}} : undefined);
+        const last = messagesRef.current.at(-1);
+        const reuseLast = retryId && last?.role === 'user' && last.id === retryId;
+        await sendMessage(reuseLast ? undefined : { ...outgoing, id }, snapshot ? {body: {editor_state: snapshot}} : undefined);
         const failure = continuationErrorRef.current as Error | null;
         if (failure) {
+          setFailedSend({id, error: failure});
           if (['CHAT_CONTINUATION_BUSY', 'CHAT_INPUT_RECONCILIATION_REQUIRED'].includes(readClaudeAgentErrorCode(failure) ?? '')
             || ('retryable' in failure && failure.retryable === true)) {
             setMessages((current) => {
@@ -668,7 +697,7 @@ export default function ChatPanel({
         continuationMessageIds.current.delete(identity);
       },
     });
-  }, [editorState, ensureEditorSessionPersisted, prepareWritingContext, writingRequest, historyPending, onConversationStart, inputBlocked, sendMessage, setMessages, threadId, threadInputs]);
+  }, [editorState, ensureEditorSessionPersisted, prepareWritingContext, writingRequest, historyPending, onConversationStart, inputBlocked, sendMessage, setMessages, threadId, threadInputs, historicalMessageIds, t]);
 
   // Share/export — expose the live message snapshot to the chat-export registry so
   // ChatView's share dialog can render the current conversation as a long image
@@ -990,7 +1019,8 @@ export default function ChatPanel({
       setRuntimeRunning(true);
       return;
     }
-    if (wasBusy) void recoverLocalCompletion();
+    // An immediate stream error can be batched with submission in a single render.
+    if (wasBusy || (status === 'error' && previous !== 'error')) void recoverLocalCompletion();
   }, [recoverLocalCompletion, status]);
 
   useEffect(() => {
@@ -1196,6 +1226,10 @@ export default function ChatPanel({
     [indexedTurns, visibleTurnNavigation],
   );
   const latestVisibleMessageId = visibleMessages.at(-1)?.id ?? null;
+  const failedInputConfirmed = Boolean(error && failedSend?.error === error && !chatLoading && !inputBlocked && !inputOwnerLocal
+    && latestVisibleMessageId === failedSend.id && visibleMessages.at(-1)?.role === 'user' && historicalMessageIds.has(failedSend.id)
+    && threadInputs.some(entry => entry.thread_id === threadId && entry.message_id === failedSend.id
+      && entry.status === 'failed' && entry.dispatch_turn_id));
   const partialTurnNavigation = historyPage.hasMore
     && (indexedTurns.length === 0 || navigationIndexError);
 
@@ -1661,6 +1695,7 @@ export default function ChatPanel({
                 onOpenScheduledTask={onOpenScheduledTask}
                 isLoading={chatLoading}
                 error={busyRejected ? undefined : error}
+                failedInputConfirmed={failedInputConfirmed}
                 onReloadAfterError={handleReloadAfterError}
                 isReloadingAfterError={isReloadingAfterError}
                 addToolResult={addToolResult}

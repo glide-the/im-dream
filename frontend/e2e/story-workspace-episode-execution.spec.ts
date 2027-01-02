@@ -1,6 +1,7 @@
 // [Input] Deterministic actor-scoped Dream/Episode REST snapshots served at the browser boundary.
 // [Output] Local Chrome evidence for index-first EP01/EP02 navigation, isolation, return focus, and responsive workbench behavior.
 // [Pos] Story Workspace Episode Execution mocked-browser QA (U12); never claims external workflow success.
+// [Sync] 2027-01-02: Check failed model connections and explicit resubmission in the original Dream dialog.
 // [Sync] 2027-01-01: Verify shared Thread Stop and draft retention in the Dream panel and dialog.
 // [Sync] 2026-12-20: Resolve authenticated legacy, review and execution links and measure rendered Web controls in four viewport/theme pairs.
 // [Sync] 2026-09-05: resolve the execution source contract from the non-framework app/_dream/views tree.
@@ -486,6 +487,8 @@ type BrowserFixtureState = {
   assetPublished?: boolean;
   dreamFileReads?: number;
   chatPostCount?: number;
+  failedInput?: { id: string; text: string };
+  retryId?: string;
 };
 
 async function installApiFixture(page: Page, state: BrowserFixtureState) {
@@ -698,18 +701,19 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       const knownLatestMessageId = url.searchParams.get('known_latest_message_id');
       const latestMessageId = state.assetPublished
         ? 'message-u12-assets-assistant'
-        : 'message-u12-browser';
+        : state.failedInput?.id ?? 'message-u12-browser';
       if (
         url.searchParams.get('limit') !== '20'
         || url.searchParams.has('cursor')
         || (
           knownLatestMessageId !== null
           && knownLatestMessageId !== 'message-u12-browser'
+          && knownLatestMessageId !== state.failedInput?.id
           && knownLatestMessageId !== 'message-u12-assets-assistant'
         )
       ) throw new Error(`Unexpected Dream history query: ${url.search}`);
       const publishedMessages = state.assetPublished ? [{
-        id: 'message-u12-assets-user',
+        id: state.retryId ?? 'message-u12-assets-user',
         role: 'user',
         parts: [{ type: 'text', text: '请同步刚写入的人物与场景。' }],
         metadata: {},
@@ -741,7 +745,10 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
           }],
           metadata: {},
           created_at: '2026-08-06T01:04:00Z',
-        }, ...publishedMessages],
+        }, ...state.failedInput ? [{
+          id: state.failedInput.id, role: 'user', parts: [{type: 'text', text: state.failedInput.text}],
+          metadata: {}, created_at: '2026-08-06T01:04:59Z',
+        }] : [], ...publishedMessages],
         next_cursor: null,
         has_more: false,
         latest_message_id: latestMessageId,
@@ -1243,6 +1250,73 @@ for (const scenario of ['panel', 'dialog', 'late launch', 'remote'] as const) {
     }
   });
 }
+
+test('Dream dialog recovers a failed model connection without replaying the message', async ({ page }) => {
+  const state: BrowserFixtureState = { revisionIndex: 0, artifactReads: 0 };
+  const thread = 'thread-u12-browser';
+  const message = '请同步刚写入的人物与场景。';
+  const ids: string[] = [];
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', event => { if (event.type() === 'error') errors.push(event.text()); });
+  page.on('requestfailed', request => {
+    if (request.url().startsWith(WEB_BASE) && request.failure()?.errorText !== 'net::ERR_ABORTED') {
+      errors.push(new URL(request.url()).pathname);
+    }
+  });
+  await installApiFixture(page, state);
+  await page.route('**://unpkg.com/react-grab/dist/index.global.js', route =>
+    route.fulfill({ contentType: 'application/javascript', body: '' }));
+  await page.route(url => url.pathname === '/api/claude-agent/threads/' + thread + '/inputs', route => json(route, {
+    local_owner: false, remote_running: false,
+    entries: ids.length ? [{
+      message_id: ids[0], thread_id: thread, status: 'failed', queue_sequence: '1', revision: 4,
+      dispatch_turn_id: 'failed-turn', created_at: '2026-08-06T01:04:59Z', text: message,
+    }] : [],
+  }));
+  await page.route(WEB_BASE + '/api/claude-agent', async route => {
+    const input = route.request().postDataJSON();
+    expect(input.id).toBe(thread);
+    expect(input.resume).toBe(true);
+    ids.push(input.message.id);
+    if (ids.length > 1) {
+      state.retryId = input.message.id;
+      return route.fallback();
+    }
+    state.failedInput = {id: input.message.id, text: message};
+    await route.fulfill({
+      status: 200, contentType: 'text/event-stream; charset=utf-8',
+      body: [
+        'data: {"type":"data-continuation","state":"preparing"}',
+        'data: {"type":"data-continuation","state":"ready"}',
+        'data: {"type":"message-metadata","sessionId":"session-u12-assets","turnId":"failed-turn"}',
+        'data: {"type":"error","errorCode":"GATEWAY_PROVIDER_UNREACHABLE","errorText":"The model service could not be reached.","retryable":false}',
+        'data: {"type":"finish","finishReason":"error"}',
+        '',
+      ].join('\n\n'),
+    });
+  });
+  await page.goto(WEB_BASE + '/story-workspace/runs/' + RUN_ID + '/execution');
+  await page.getByRole('button', { name: '打开 Dream Agent 消息预览' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dream Agent' });
+  const editor = dialog.getByRole('textbox', { name: '聊天输入' });
+  const send = dialog.getByRole('button', { name: '发送消息' });
+  await editor.fill(message);
+  await send.click();
+  const error = dialog.locator('[data-chat-turn-error]');
+  await expect(error).toContainText('暂时无法连接模型服务');
+  await expect(error).toContainText('可以修改后重新发送');
+  await expect(error.getByRole('button')).toHaveCount(0);
+  await expect(editor).toHaveText(message);
+  await expect(send).toBeEnabled();
+  expect(ids).toHaveLength(1);
+  await send.click();
+  await expect(dialog.getByText('人物与场景已经写入 canonical workspace。', { exact: true })).toBeVisible();
+  await expect(error).toHaveCount(0);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+  expect(errors).toEqual([]);
+});
 
 test('settled Dream Chat turn refreshes newly projected character and scene assets', async ({
   page,

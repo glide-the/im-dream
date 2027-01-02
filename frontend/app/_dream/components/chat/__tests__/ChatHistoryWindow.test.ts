@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Cover a repeated optimistic ID and a distinct same-text resend.
 // [Input] Loaded message windows, live-presented turn identities, overlapping latest pages, older pages, and concurrent live rows.
 // [Output] Stable de-duplicated merge/prepend behavior without losing concurrent messages or verified live process parts.
 // [Pos] Provider-free pagination reducer regression seam.
@@ -37,6 +38,13 @@ test('older prepend de-duplicates the boundary and retains a concurrent live tai
     type: 'text',
     text: 'message-2',
   });
+});
+
+test('latest recovery collapses a repeated optimistic user ID and keeps an intentional same-text resend', () => {
+  const input = { ...message('saved', 'same prompt'), role: 'user' as const };
+  const resend = { ...input, id: 'new' };
+  const saved = { ...input, metadata: { turnId: 'failed' } };
+  expect(mergeRecoveredLatestPage([input, input, resend], [saved]).messages).toEqual([saved, resend]);
 });
 
 test('overlapping latest recovery refreshes persisted rows and keeps older/live window', () => {

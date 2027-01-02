@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Collapse duplicate user message IDs while preserving distinct identical prompts.
 // [Sync] 2026-11-26: remove saved confirmation checkpoints when the same turn’s final row arrives.
 // [Sync] 2026-10-30: expose the existing turn/message identity for Native row keys; merge behavior remains.
 // [Input] Current hydrated/live UIMessage window, live-presented turn identities, plus latest or older persisted page.
@@ -108,8 +109,15 @@ export function mergeRecoveredLatestPage(
   const recoveredByKey = new Map(recoveredMessages.map((message) => [messageMergeKey(message), message]));
   const terminalTurns = new Set(recoveredMessages.filter(message=>message.role==='assistant'
     && messageMetadata(message).turnStatus!=='waiting').map(message=>messageMetadata(message).turnId));
-  const merged = currentMessages.filter(message=>messageMetadata(message).turnStatus!=='waiting'
-    || !terminalTurns.has(messageMetadata(message).turnId)).map((message) => {
+  const userIds = new Set<string>();
+  const merged = currentMessages.filter(message => {
+    const metadata = messageMetadata(message);
+    if (metadata.turnStatus === 'waiting' && terminalTurns.has(metadata.turnId)) return false;
+    if (message.role !== 'user') return true;
+    if (userIds.has(message.id)) return false;
+    userIds.add(message.id);
+    return true;
+  }).map((message) => {
     const recovered = recoveredByKey.get(messageMergeKey(message));
     return recovered
       ? preserveVerifiedLiveProcess(message, recovered, livePresentedTurnIds)

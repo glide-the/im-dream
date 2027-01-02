@@ -1,3 +1,4 @@
+// [Sync] 2027-01-02: Distinguish an explicit pre-stream workflow refusal from an unknown POST outcome.
 // [Sync] 2026-11-27: 保留服务端占用冲突类型。
 // [Sync] 2026-11-26: preserve the pre-send input reconciliation conflict for Chat.
 // [Sync] 2026-11-04: forward transient continuation preparation feedback without history bubbles.
@@ -598,12 +599,22 @@ export class ClaudeAgentChatTransport<UI_MESSAGE extends UIMessage = UIMessage>
         }
         if (!response.ok && submission) observeClaudeThreadSubmission(submission, 'rejected');
         if (response.body && submission) responses.set(response.body, submission);
-        if (response.status === 409) {
+        if (response.status === 409 || response.status === 403) {
           const payload: unknown = await response.clone().json().catch(() => null);
           const detail = payload && typeof payload === 'object' && 'detail' in payload
             ? payload.detail : null;
           const code = detail && typeof detail === 'object' && 'error_code' in detail
             ? detail.error_code : null;
+          if (response.status === 403) {
+            if (code === 'DELEGATION_WORKFLOW_CONTEXT_DENIED' && detail && typeof detail === 'object'
+              && 'outcome_unknown' in detail && detail.outcome_unknown === false) {
+              throw new ClaudeAgentTransportError({
+                type: 'error', errorText: 'The conversation could not start this Dream turn.',
+                errorCode: code, retryable: true,
+              });
+            }
+            return response;
+          }
           if (code === 'CHAT_CONTINUATION_BUSY' || code === 'CHAT_INPUT_RECONCILIATION_REQUIRED') {
             throw new ClaudeAgentTransportError({
               type: 'error', errorText: 'This conversation is busy.',
