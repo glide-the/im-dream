@@ -1,3 +1,4 @@
+<!-- [Sync] 2027-01-02: 补充单个分镜的复制范围、剪贴板反馈与重试。 -->
 <!-- [Sync] 2026-12-20: 记录窄屏三列命中范围与已绑定会话的往返。 -->
 <!-- [Input] Published Project/Episode identities, Dream stage projections, and canonical Episode artifacts. -->
 <!-- [Output] Product rules for draft focus, sync coordination, and responsive Episode reading. -->
@@ -111,6 +112,63 @@ sequenceDiagram
     P->>P: 返回匹配 EP 聚焦页并定位 reader 标签
     Note over P,API: 切换不产生写入或同步副作用
 ```
+
+## 单个分镜的复制交互
+
+**背景与问题**　创作者在阅读一个镜头时可能需要复制相邻镜头。将复制图标放在每个编号后面，可以直接指明要复制的内容，省去切换和返回操作。
+
+**目标与边界**　按[复制单个分镜](../../prd/dream-workspace/dream-workspace.md#复制单个分镜)处理当前分集的可读镜头。复制沿用详情展示的字段和顺序。工作台保留分集、镜头选择和文件标签，稿件与会话保持原状。
+
+**概念与规则**　StoryboardInspector 将编号和复制图标呈现为相邻的独立按钮。窄屏下两者一起横向滚动。复制按钮的名称含镜头编号与 Markdown 格式，支持键盘操作。反馈只出现在本行，来源版本更新时清除旧反馈。
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant I as StoryboardInspector
+  participant B as ShotCopyButton
+  participant C as 浏览器剪贴板
+  U->>I: 打开分镜标签
+  I-->>U: 展示可读镜头和选中镜头的详情
+  U->>B: 点击目标镜头编号右侧的复制图标
+  B->>B: 按该行镜头的详情字段生成 Markdown
+  B->>C: 写入单个分镜的文本
+  C-->>B: 写入成功
+  B-->>U: 显示对勾并提示已复制，随后恢复复制图标
+```
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant B as ShotCopyButton
+  participant C as 浏览器剪贴板
+  U->>B: 复制分镜
+  B->>C: 请求写入 Markdown
+  C-->>B: 剪贴板不可用或写入被拒绝
+  B-->>U: 在对应行显示复制失败提示并保留入口
+  U->>B: 再次点击图标
+  B->>C: 写入该镜头当前内容
+  alt 写入成功
+    C-->>B: 写入完成
+    B-->>U: 清除失败提示并显示对勾
+  else 写入失败
+    B-->>U: 继续提示重试
+  end
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> 可复制: 有可读镜头
+  可复制 --> 写入中: 点击复制
+  写入中 --> 已复制: 写入成功
+  写入中 --> 可重试: 写入失败
+  可重试 --> 写入中: 再次点击
+  已复制 --> 写入中: 再次点击
+  已复制 --> 可复制: 提示结束或版本更新
+  可重试 --> 可复制: 版本更新
+  写入中 --> 可复制: 版本更新
+```
+
+验收覆盖桌面和窄屏，核对编号与图标的点击区域、跨镜头复制、空角色与空对白、多行文本中的 Markdown 符号、写入失败后的原位重试。复制结果仅包含对应详情，排除内部标识和其他镜头。
 
 ## 编辑
 
