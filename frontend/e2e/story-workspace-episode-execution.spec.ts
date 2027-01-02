@@ -1,6 +1,7 @@
 // [Input] Deterministic actor-scoped Dream/Episode REST snapshots served at the browser boundary.
 // [Output] Local Chrome evidence for index-first EP01/EP02 navigation, isolation, return focus, and responsive workbench behavior.
 // [Pos] Story Workspace Episode Execution mocked-browser QA (U12); never claims external workflow success.
+// [Sync] 2027-01-03: Exercise character and scene copies across detail navigation with the shot clipboard fixture.
 // [Sync] 2027-01-02: Check per-shot Markdown, selection independence and clipboard retry on desktop and narrow screens.
 // [Sync] 2027-01-02: Check failed model connections and explicit resubmission in the original Dream dialog.
 // [Sync] 2027-01-01: Verify shared Thread Stop and draft retention in the Dream panel and dialog.
@@ -95,7 +96,7 @@ function coverage(linked = 1, total = 1) {
   return { availability: 'available', linked, total, ratio: linked / total };
 }
 
-function dreamFiles(assetPublished = false) {
+function dreamFiles(assetPublished = false, characterContent?: string) {
   return {
     storyWorkspaceRunId: RUN_ID,
     threadId: 'thread-u12-browser',
@@ -122,6 +123,7 @@ function dreamFiles(assetPublished = false) {
             entityId: 'lead',
             displayName: '林夏',
             summary: '在雨夜寻找失联的搭档。',
+            content: characterContent,
             sourceFile: 'assets/characters/lead.md',
             relations: ['station-platform'],
           }],
@@ -487,6 +489,7 @@ type BrowserFixtureState = {
   episode?: ReturnType<typeof episodeSurface>;
   bindingAvailability?: 'bound' | 'unbound';
   assetPublished?: boolean;
+  characterContent?: string;
   dreamFileReads?: number;
   chatPostCount?: number;
   failedInput?: { id: string; text: string };
@@ -666,7 +669,7 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
     if (matches('GET', `/api/story-workspace/workflow-runs/${RUN_ID}/dream-files`)) {
       await expectWebSession(request);
       state.dreamFileReads = (state.dreamFileReads ?? 0) + 1;
-      await json(route, dreamFiles(state.assetPublished === true));
+      await json(route, dreamFiles(state.assetPublished === true, state.characterContent));
       return;
     }
     if (matches('GET', `/api/story-workspace/workflow-runs/${RUN_ID}/episodes`)) {
@@ -1480,17 +1483,9 @@ test('Dream run title opens the static creation guide without adding an index it
   expect(diagnostics).toEqual([]);
 });
 
-// Only the reader and a page-local clipboard change. Project, Episode and Thread stay
-// read-only under the fixture contract above. No Run publication, Hook or database writes.
-test('copies each storyboard shot as Markdown without switching the selected shot', async ({ page }, info) => {
-  const episode = episodeSurface(0);
-  const first = episode.narrative.shots[0];
-  const second = {
-    ...first, id: '7'.repeat(32), shotId: 'shot-002',
-    visual: '列车驶入 *二号* 站台。\n1. 车灯亮起。', characters: [], dialogue: [],
-  };
-  episode.narrative.shots.push(second);
-  episode.narrative.associations.sceneShotCoverage = coverage(2, 2);
+// Only the active reader and a page-local clipboard change. Project, Episode, assets
+// and Thread stay read-only. No Run publication, Hook or database writes.
+async function openCopyFixture(page: Page, state: BrowserFixtureState) {
   const diagnostics: string[] = [];
   page.on('pageerror', (error) => diagnostics.push(error.message));
   page.on('console', (message) => {
@@ -1499,7 +1494,7 @@ test('copies each storyboard shot as Markdown without switching the selected sho
   page.on('requestfailed', (request) => {
     if (request.failure()?.errorText !== 'net::ERR_ABORTED') diagnostics.push(request.url());
   });
-  await installApiFixture(page, { revisionIndex: 0, artifactReads: 0, episode });
+  await installApiFixture(page, state);
   await page.route('**://unpkg.com/react-grab/dist/index.global.js', route =>
     route.fulfill({ contentType: 'application/javascript', body: '' }));
   await page.addInitScript(() => {
@@ -1520,6 +1515,64 @@ test('copies each storyboard shot as Markdown without switching the selected sho
   const url = `${WEB_BASE}/story-workspace/runs/${RUN_ID}/execution`;
   await page.goto(url);
   await expect(page).toHaveURL(url);
+  return { clipboard, diagnostics };
+}
+
+test('copies only the open story asset as Markdown when moving between characters and scenes', async ({ page }, info) => {
+  const state = {
+    revisionIndex: 0, artifactReads: 0, assetPublished: true, chatPostCount: 0,
+    characterContent: [
+      '---', '外形:', '  衣着: 灰色风衣', '随身物品: [钥匙, 钢笔]', '---',
+      '# 林夏', '', '## 人物动机', '', '寻找**失联的搭档**。', '', '- 留在候车室',
+    ].join('\n'),
+  } satisfies BrowserFixtureState;
+  const { clipboard, diagnostics } = await openCopyFixture(page, state);
+  const draft = page.getByRole('region', { name: 'Dream 初稿工作台' });
+  await draft.getByRole('tab', { name: 'Assets 人物与场景' }).click();
+  await draft.getByRole('button').filter({ hasText: '林夏' }).click();
+  const character = draft.getByRole('button', { name: '复制人物 林夏 为 Markdown' });
+  await expect(draft.getByLabel('资产元数据')).toContainText('灰色风衣');
+  await expect(character).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('asset-desktop.png') });
+  await character.click();
+  await expect(draft.getByRole('alert')).toHaveText('复制失败，请重试。');
+  expect(await clipboard()).toBe('');
+  await character.press('Enter');
+  await expect(draft.getByRole('status')).toHaveText('已复制');
+  await expect(draft.getByRole('alert')).toHaveCount(0);
+  const markdown = await clipboard();
+  expect(markdown).toBe([
+    '# 林夏', '人物 · r1', '关联：station-platform', '## 完整资产资料',
+    '- 外形 / 衣着：灰色风衣\n- 随身物品：钥匙、钢笔',
+    '## 人物动机', '寻找**失联的搭档**。', '- 留在候车室',
+  ].join('\n\n'));
+  await draft.getByRole('button', { name: '下一条' }).click();
+  await expect(draft.getByRole('status')).toHaveCount(0);
+  await expect(character).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const scene = draft.getByRole('button', { name: '复制场景 深夜站台 为 Markdown' });
+  await expect(scene.locator('svg')).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: info.outputPath('asset-narrow.png') });
+  await scene.click();
+  expect(await clipboard()).toBe('# 深夜站台\n\n场景 · r1\n\n关联：lead\n\n## 主要信息\n\n雨幕覆盖的末班车站台。');
+  await draft.getByRole('button', { name: '上一条' }).click();
+  await character.click();
+  expect(await clipboard()).toBe(markdown);
+  expect(state.chatPostCount).toBe(0);
+  expect(diagnostics).toEqual([]);
+});
+
+test('copies each storyboard shot as Markdown without switching the selected shot', async ({ page }, info) => {
+  const episode = episodeSurface(0);
+  const first = episode.narrative.shots[0];
+  const second = {
+    ...first, id: '7'.repeat(32), shotId: 'shot-002',
+    visual: '列车驶入 *二号* 站台。\n1. 车灯亮起。', characters: [], dialogue: [],
+  };
+  episode.narrative.shots.push(second);
+  episode.narrative.associations.sceneShotCoverage = coverage(2, 2);
+  const { clipboard, diagnostics } = await openCopyFixture(page, { revisionIndex: 0, artifactReads: 0, episode });
   await page.getByRole('button').filter({ hasText: 'EP01: 雨夜重逢' }).click();
   const nav = page.getByRole('navigation', { name: '分镜镜头导航' });
   const details = page.getByRole('article', { name: '分镜 YAML 属性' });

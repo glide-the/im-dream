@@ -1,6 +1,7 @@
 /* [Input] Ink & Memory UI v2 warm-paper semantic tokens. */
 /* [Output] Warm-paper Episode master-detail workbench and complete Dream asset projection. */
 /* [Pos] Story Workspace post-confirmation execution page (Task 3 U12) */
+/* [Sync] 2027-01-03: Share the copy icon between asset headings and shot rows, allowing long titles to wrap. */
 /* [Sync] 2027-01-02: Keep each shot selector and copy icon together in both navigation layouts. */
 /* [Sync] 2026-08-14: style complete Hook-published Markdown/YAML asset documents. */
 /* [Sync] 2026-08-14: source the Execution canvas from the shared app background
@@ -538,6 +539,20 @@
   object-position: center bottom;
 }
 
+.story-workspace-collaboration__focus-heading {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  align-items: center;
+  justify-content: start;
+  column-gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.story-workspace-collaboration__focus-heading > [role="alert"] {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+
 .story-workspace-collaboration__focus-title dl {
   display: flex;
   gap: 10px;
@@ -552,6 +567,7 @@
 .story-workspace-collaboration__focus-title dd {
   margin: 0;
   color: var(--collaboration-ink);
+  overflow-wrap: anywhere;
 }
 
 .story-workspace-collaboration__prose,
@@ -855,7 +871,8 @@
   padding: 0 10px 8px;
 }
 
-.story-workspace-episode-artifact-reader__storyboard > nav button {
+.story-workspace-episode-artifact-reader__storyboard > nav button,
+.story-workspace-markdown-copy {
   min-width: 0;
   min-height: 44px;
   color: var(--collaboration-muted);
@@ -882,19 +899,21 @@
   border-left-color: var(--collaboration-action);
 }
 
-.story-workspace-episode-artifact-reader__copy-shot {
+.story-workspace-markdown-copy {
   display: grid;
   place-items: center;
+  width: 44px;
   padding: 0;
   border-radius: 6px;
 }
 
-.story-workspace-episode-artifact-reader__copy-shot svg {
+.story-workspace-markdown-copy svg {
   width: 16px;
   height: 16px;
 }
 
-.story-workspace-episode-artifact-reader__storyboard > nav button:is(:hover, :focus-visible) {
+.story-workspace-episode-artifact-reader__storyboard > nav button:is(:hover, :focus-visible),
+.story-workspace-collaboration .story-workspace-markdown-copy:is(:hover, :focus-visible) {
   color: var(--collaboration-action);
   background: color-mix(in srgb, var(--collaboration-action) 8%, transparent);
   outline-offset: -2px;

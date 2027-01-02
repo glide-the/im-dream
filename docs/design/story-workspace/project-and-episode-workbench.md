@@ -1,3 +1,4 @@
+<!-- [Sync] 2027-01-03: 增加故事资产的详情复制和与分镜共用的反馈流程。 -->
 <!-- [Sync] 2027-01-02: 补充单个分镜的复制范围、剪贴板反馈与重试。 -->
 <!-- [Sync] 2026-12-20: 记录窄屏三列命中范围与已绑定会话的往返。 -->
 <!-- [Input] Published Project/Episode identities, Dream stage projections, and canonical Episode artifacts. -->
@@ -113,6 +114,38 @@ sequenceDiagram
     Note over P,API: 切换不产生写入或同步副作用
 ```
 
+## 故事资产的复制交互
+
+**背景与问题**　人物和场景的完整资料在打开详情后展示。将图标放在详情标题旁，用户可以直接核对复制对象，避免把索引摘要当作完整资料。
+
+**目标与边界**　[复制故事资产](../../prd/dream-workspace/dream-workspace.md#复制故事资产)沿用当前详情的名称、类别、版本、关联和资料。复制期间保留当前选择和滚动位置。切换条目时清除上一条的反馈。
+
+**概念与规则**　StoryWorkspaceExecutionPage 将同一份资产属性和正文传给详情与复制操作。正文开头与资产名称相同的一级标题仅保留一次。图片沿用页面的文字占位，隐藏的注释不进入剪贴板。原文资料和无法解析的属性以代码块保留。复制结果排除导航按钮、来源路径和相邻资产的资料。
+
+```mermaid
+sequenceDiagram
+  actor U as 用户
+  participant P as StoryWorkspaceExecutionPage
+  participant B as StoryWorkspaceMarkdownCopyButton
+  participant C as 浏览器剪贴板
+  U->>P: 打开人物或场景
+  P-->>U: 展示当前资产及标题旁的复制图标
+  U->>B: 点击图标或按回车键
+  B->>P: 获取该资产的 Markdown
+  alt 有完整资料
+    P-->>B: 标题信息、关联、属性及正文或原文
+  else 仅有主要信息
+    P-->>B: 标题信息、关联和当前摘要或空白提示
+  end
+  B->>C: 写入当前资产
+  C-->>B: 写入成功
+  B-->>U: 显示对勾并提示已复制
+  U->>P: 选择上一条或下一条
+  P-->>U: 更新标题、内容和复制对象
+```
+
+桌面与窄屏均检查标题、图标及当前内容。依次复制完整人物资料、场景摘要，返回人物后核对粘贴结果。写入异常按[复制反馈与恢复](#复制反馈与恢复)验收。
+
 ## 单个分镜的复制交互
 
 **背景与问题**　创作者在阅读一个镜头时可能需要复制相邻镜头。将复制图标放在每个编号后面，可以直接指明要复制的内容，省去切换和返回操作。
@@ -125,7 +158,7 @@ sequenceDiagram
 sequenceDiagram
   actor U as 用户
   participant I as StoryboardInspector
-  participant B as ShotCopyButton
+  participant B as StoryWorkspaceMarkdownCopyButton
   participant C as 浏览器剪贴板
   U->>I: 打开分镜标签
   I-->>U: 展示可读镜头和选中镜头的详情
@@ -136,17 +169,21 @@ sequenceDiagram
   B-->>U: 显示对勾并提示已复制，随后恢复复制图标
 ```
 
+验收覆盖桌面和窄屏，核对编号与图标的点击区域、跨镜头复制、空角色与空对白、多行文本中的 Markdown 符号、写入失败后的原位重试。复制结果仅包含对应详情，排除内部标识和其他镜头。
+
+## 复制反馈与恢复
+
 ```mermaid
 sequenceDiagram
   actor U as 用户
-  participant B as ShotCopyButton
+  participant B as StoryWorkspaceMarkdownCopyButton
   participant C as 浏览器剪贴板
-  U->>B: 复制分镜
+  U->>B: 复制当前资产或指定镜头
   B->>C: 请求写入 Markdown
   C-->>B: 剪贴板不可用或写入被拒绝
-  B-->>U: 在对应行显示复制失败提示并保留入口
+  B-->>U: 在标题或镜头行显示复制失败提示并保留入口
   U->>B: 再次点击图标
-  B->>C: 写入该镜头当前内容
+  B->>C: 写入当前条目的内容
   alt 写入成功
     C-->>B: 写入完成
     B-->>U: 清除失败提示并显示对勾
@@ -157,18 +194,18 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-  [*] --> 可复制: 有可读镜头
+  [*] --> 可复制: 打开资产或显示可读镜头
   可复制 --> 写入中: 点击复制
   写入中 --> 已复制: 写入成功
   写入中 --> 可重试: 写入失败
   可重试 --> 写入中: 再次点击
   已复制 --> 写入中: 再次点击
-  已复制 --> 可复制: 提示结束或版本更新
-  可重试 --> 可复制: 版本更新
-  写入中 --> 可复制: 版本更新
+  已复制 --> 可复制: 提示结束、资产切换或版本更新
+  可重试 --> 可复制: 资产切换或版本更新
+  写入中 --> 可复制: 资产切换或版本更新
 ```
 
-验收覆盖桌面和窄屏，核对编号与图标的点击区域、跨镜头复制、空角色与空对白、多行文本中的 Markdown 符号、写入失败后的原位重试。复制结果仅包含对应详情，排除内部标识和其他镜头。
+验收时拒绝首次写入，核对失败提示、按钮焦点与重试结果。切换资产后旧请求返回时，当前资产保持独立的反馈状态。
 
 ## 编辑
 
