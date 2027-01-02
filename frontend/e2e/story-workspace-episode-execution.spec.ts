@@ -1,6 +1,7 @@
 // [Input] Deterministic actor-scoped Dream/Episode REST snapshots served at the browser boundary.
 // [Output] Local Chrome evidence for index-first EP01/EP02 navigation, isolation, return focus, and responsive workbench behavior.
 // [Pos] Story Workspace Episode Execution mocked-browser QA (U12); never claims external workflow success.
+// [Sync] 2027-01-02: Check per-shot Markdown, selection independence and clipboard retry on desktop and narrow screens.
 // [Sync] 2027-01-02: Check failed model connections and explicit resubmission in the original Dream dialog.
 // [Sync] 2027-01-01: Verify shared Thread Stop and draft retention in the Dream panel and dialog.
 // [Sync] 2026-12-20: Resolve authenticated legacy, review and execution links and measure rendered Web controls in four viewport/theme pairs.
@@ -483,6 +484,7 @@ function json(route: Route, body: unknown, status = 200, headers?: Record<string
 type BrowserFixtureState = {
   revisionIndex: 0 | 1;
   artifactReads: number;
+  episode?: ReturnType<typeof episodeSurface>;
   bindingAvailability?: 'bound' | 'unbound';
   assetPublished?: boolean;
   dreamFileReads?: number;
@@ -819,7 +821,7 @@ async function installApiFixture(page: Page, state: BrowserFixtureState) {
       if (request.headers()['if-none-match'] === `"${etag}"`) {
         await route.fulfill({ status: 304, headers: { ETag: `"${etag}"` } });
       } else {
-        await json(route, episodeSurface(state.revisionIndex), 200, { ETag: `"${etag}"` });
+        await json(route, state.episode ?? episodeSurface(state.revisionIndex), 200, { ETag: `"${etag}"` });
       }
       return;
     }
@@ -1475,6 +1477,100 @@ test('Dream run title opens the static creation guide without adding an index it
   );
   await expect(page.getByRole('heading', { name: '创作工作空间' })).toBeVisible();
   await expect(page.getByRole('button', { name: '查看短剧创作阶段指引' })).toBeVisible();
+  expect(diagnostics).toEqual([]);
+});
+
+// Only the reader and a page-local clipboard change. Project, Episode and Thread stay
+// read-only under the fixture contract above. No Run publication, Hook or database writes.
+test('copies each storyboard shot as Markdown without switching the selected shot', async ({ page }, info) => {
+  const episode = episodeSurface(0);
+  const first = episode.narrative.shots[0];
+  const second = {
+    ...first, id: '7'.repeat(32), shotId: 'shot-002',
+    visual: '列车驶入 *二号* 站台。\n1. 车灯亮起。', characters: [], dialogue: [],
+  };
+  episode.narrative.shots.push(second);
+  episode.narrative.associations.sceneShotCoverage = coverage(2, 2);
+  const diagnostics: string[] = [];
+  page.on('pageerror', (error) => diagnostics.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') diagnostics.push(message.text());
+  });
+  page.on('requestfailed', (request) => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') diagnostics.push(request.url());
+  });
+  await installApiFixture(page, { revisionIndex: 0, artifactReads: 0, episode });
+  await page.route('**://unpkg.com/react-grab/dist/index.global.js', route =>
+    route.fulfill({ contentType: 'application/javascript', body: '' }));
+  await page.addInitScript(() => {
+    let text = '';
+    let rejectNext = true;
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(value: string) {
+        if (rejectNext) {
+          rejectNext = false;
+          throw new DOMException('Denied', 'NotAllowedError');
+        }
+        text = value;
+      },
+      async readText() { return text; },
+    } });
+  });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const url = `${WEB_BASE}/story-workspace/runs/${RUN_ID}/execution`;
+  await page.goto(url);
+  await expect(page).toHaveURL(url);
+  await page.getByRole('button').filter({ hasText: 'EP01: 雨夜重逢' }).click();
+  const nav = page.getByRole('navigation', { name: '分镜镜头导航' });
+  const details = page.getByRole('article', { name: '分镜 YAML 属性' });
+  const select = (id: string) => nav.getByRole('button', { name: id, exact: true });
+  const copy = (id: string) => nav.getByRole('button', { name: `复制分镜 ${id} 为 Markdown` });
+  await expect(nav.getByRole('listitem')).toHaveCount(2);
+  await expect(select(first.shotId)).toHaveAttribute('aria-current', 'true');
+  await copy(first.shotId).click();
+  await expect(nav.getByRole('alert')).toHaveText('复制失败，请重试。');
+  expect(await clipboard()).toBe('');
+  await copy(first.shotId).press('Enter');
+  await expect(nav.getByRole('alert')).toHaveCount(0);
+  await expect(nav.getByRole('status')).toHaveText('已复制');
+  const markdown = await clipboard();
+  for (const value of [
+    `# 详细分镜 · ${first.shotId}`, '## 镜头意图\n\n雨夜车站。', '## 镜头参数',
+    '景别：medium', '角度：eye', '高度：eye-level', '运动：static', '镜头：50mm',
+    '时长：3 秒', '入场转场：fade', '出场转场：cut', '## 角色\n\n- **林默** · 停步 · 克制',
+    '## 对白\n\n1. **林默**：你来了。 · spoken', `来源：storyboard.yaml · Revision：${CONTENT_REVISION}`,
+    'script_scene_ref → S01', 'narrative_beat_ref → SC-01',
+  ]) expect(markdown).toContain(value);
+  for (const hidden of [second.shotId, SHOT_VIEW_ID, SCENE_ID, BEAT_ID, 'script@v1', 'mc-01']) {
+    expect(markdown).not.toContain(hidden);
+  }
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(nav.getByRole('status')).toHaveCount(0);
+    await copy(second.shotId).evaluate(button =>
+      button.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+    await expect(copy(second.shotId).locator('svg')).toBeInViewport({ ratio: 1 });
+    const row = nav.getByRole('listitem').last();
+    const [selector, icon] = await row.getByRole('button').evaluateAll(buttons =>
+      buttons.map(button => button.getBoundingClientRect().toJSON()));
+    expect(selector.right).toBeLessThanOrEqual(icon.left);
+    expect(selector.top).toBe(icon.top);
+    await page.screenshot({ path: info.outputPath(`storyboard-${width}.png`) });
+    await copy(second.shotId).click();
+    const copied = await clipboard();
+    expect(copied).toContain('# 详细分镜 · shot-002');
+    expect(copied).toContain('列车驶入 \\*二号\\* 站台。  \n1\\. 车灯亮起。');
+    expect(copied).toContain('## 角色\n\n尚未生成\n\n## 对白\n\n尚未生成');
+    expect(copied).not.toContain(first.shotId);
+    await expect(select(first.shotId)).toHaveAttribute('aria-current', 'true');
+    await expect(details).toContainText(first.visual);
+    await expectNoHorizontalOverflow(page);
+  }
+  await select(second.shotId).click();
+  await expect(details).toContainText(second.shotId);
+  await copy(first.shotId).click();
+  expect(await clipboard()).toBe(markdown);
+  await expect(select(second.shotId)).toHaveAttribute('aria-current', 'true');
   expect(diagnostics).toEqual([]);
 });
 

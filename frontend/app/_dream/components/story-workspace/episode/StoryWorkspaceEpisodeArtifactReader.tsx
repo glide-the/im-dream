@@ -1,7 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- The reader exports a pure keyboard seam for deterministic accessibility tests. */
 // [Input] Actor-scoped Episode documents, manifest facts, storyboard projection and controlled selection.
-// [Output] Safe Markdown reading tabs plus an allowlisted storyboard property inspector.
+// [Output] Safe Markdown reading tabs, storyboard properties and per-shot Markdown copies.
 // [Pos] Story Workspace storyboard focus layer; canonical files remain read-only truth owners.
+// [Sync] 2027-01-02: Copy the adjacent shot's displayed fields without changing the reader selection.
 
 import type { KeyboardEvent } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -12,6 +13,9 @@ import type {
   StoryWorkspaceEpisodeArtifactManifestEntry,
   StoryWorkspaceEpisodeStoryboardShot,
 } from '../../../hooks/story-workspace/contracts';
+import { useCopy } from '../../../hooks/useCopy';
+import CopyFeedback from '../../chat/CopyFeedback';
+import { IconCheck, IconCopy } from '../../chat/Icons';
 
 export type StoryWorkspaceEpisodeReadableArtifact =
   | 'episode-outline.md'
@@ -130,8 +134,77 @@ function MarkdownDocument({
   );
 }
 
-function pending(value: string | number | null): string | number {
-  return value === null || value === '' ? '尚未生成' : value;
+function pending(value: string | null): string {
+  return value || '尚未生成';
+}
+
+function shotParameters({ shotType, camera, timing }: StoryWorkspaceEpisodeStoryboardShot) {
+  return [
+    ['景别', shotType],
+    ['角度', camera.angle],
+    ['高度', camera.height],
+    ['运动', camera.movement],
+    ['镜头', camera.lens],
+    ['时长', timing.durationSec === null ? null : `${timing.durationSec} 秒`],
+    ['入场转场', timing.transitionIn],
+    ['出场转场', timing.transitionOut],
+  ] as const;
+}
+
+// Inspector fields are plain text. Keep author punctuation and line breaks literal in Markdown.
+function markdownText(value: string | null, indent = '') {
+  return pending(value)
+    .replace(/[\\`*_[\]<>~&|]/g, '\\$&')
+    .replace(/^([ \t]*)([#=+-])/gm, '$1\\$2')
+    .replace(/^([ \t]*\d+)([.)])(?=\s)/gm, '$1\\$2')
+    .replace(/\r\n?|\n/g, `  \n${indent}`);
+}
+
+function shotMarkdown(shot: StoryWorkspaceEpisodeStoryboardShot) {
+  const bulletText = (value: string | null) => markdownText(value, '  ');
+  const characters = shot.characters.map(({ displayName, ref, action, emotion }) =>
+    `- **${bulletText(displayName ?? ref)}** · ${bulletText(action)} · ${bulletText(emotion)}`);
+  const dialogue = shot.dialogue.map(({ speaker, line, type }, index) => {
+    const prefix = `${index + 1}. `;
+    const indent = ' '.repeat(prefix.length);
+    return `${prefix}**${markdownText(speaker, indent)}**：${markdownText(line, indent)} · ${type}`;
+  });
+  return [
+    `# 详细分镜 · ${markdownText(shot.shotId)}`,
+    '## 镜头意图',
+    markdownText(shot.visual),
+    '## 镜头参数',
+    shotParameters(shot).map(([label, value]) => `- ${label}：${bulletText(value)}`).join('\n'),
+    '## 角色',
+    characters.join('\n') || '尚未生成',
+    '## 对白',
+    dialogue.join('\n') || '尚未生成',
+    '## 来源与关联',
+    [
+      `- 来源：storyboard.yaml · Revision：${markdownText(shot.sourceRevision)}`,
+      `- script_scene_ref → ${bulletText(shot.declaredScriptSceneRef)}`,
+      `- narrative_beat_ref → ${bulletText(shot.declaredNarrativeBeatRef)}`,
+    ].join('\n'),
+  ].join('\n\n');
+}
+
+function ShotCopyButton({ shot }: { readonly shot: StoryWorkspaceEpisodeStoryboardShot }) {
+  const { copy, copied, failed } = useCopy(undefined, undefined, shot.sourceRevision ?? undefined);
+  const label = `复制分镜 ${shot.shotId} 为 Markdown`;
+  return (
+    <>
+      <button
+        aria-label={label}
+        className="story-workspace-episode-artifact-reader__copy-shot"
+        onClick={() => void copy(shotMarkdown(shot))}
+        title={label}
+        type="button"
+      >
+        {copied ? <IconCheck /> : <IconCopy />}
+      </button>
+      {copied || failed ? <CopyFeedback copied={copied} failed={failed} /> : null}
+    </>
+  );
 }
 
 function StoryboardInspector({
@@ -151,12 +224,6 @@ function StoryboardInspector({
   }
   const selected = shots.find((shot) => shot.id === selectedShotId) ?? shots[0] ?? null;
   if (selected === null) return <section role="status">分镜文件已生成，但尚未投影出有效镜头。</section>;
-  const definition = (label: string, value: string | number | null) => (
-    <div key={label}>
-      <dt>{label}</dt>
-      <dd>{pending(value)}</dd>
-    </div>
-  );
   return (
     <div className="story-workspace-episode-artifact-reader__storyboard">
       <nav aria-label="分镜镜头导航">
@@ -170,6 +237,7 @@ function StoryboardInspector({
               >
                 {shot.shotId}
               </button>
+              <ShotCopyButton shot={shot} />
             </li>
           ))}
         </ol>
@@ -184,19 +252,12 @@ function StoryboardInspector({
         <section>
           <h4>镜头参数</h4>
           <dl>
-            {definition('景别', selected.shotType)}
-            {definition('角度', selected.camera.angle)}
-            {definition('高度', selected.camera.height)}
-            {definition('运动', selected.camera.movement)}
-            {definition('镜头', selected.camera.lens)}
-            {definition(
-              '时长',
-              selected.timing.durationSec === null
-                ? null
-                : `${selected.timing.durationSec} 秒`,
-            )}
-            {definition('入场转场', selected.timing.transitionIn)}
-            {definition('出场转场', selected.timing.transitionOut)}
+            {shotParameters(selected).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{pending(value)}</dd>
+              </div>
+            ))}
           </dl>
         </section>
         <section>

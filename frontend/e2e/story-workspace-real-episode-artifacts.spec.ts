@@ -1,6 +1,7 @@
 // [Input] Real local actor, persisted Dream run, and actor-scoped Episode artifact API.
 // [Output] Browser evidence that canonical Markdown and storyboard properties are readable in the matching draft EP.
 // [Pos] Opt-in Story Workspace real-data regression; never mutates the workflow or artifact files.
+// [Sync] 2027-01-02: Count shot rows and their copy controls independently.
 // [Sync] 2026-08-31: verify that sync read actions return to the draft EP-owned reader.
 
 // @ts-expect-error Playwright E2E uses Node built-ins outside the browser app tsconfig.
@@ -293,8 +294,9 @@ test('real actor loads persisted Dream files and EP01 artifacts without API fail
         .toHaveAttribute('aria-selected', 'true');
       await expect(reader.getByRole('tab', { name: /分镜/ })).toBeFocused();
       await expect(reader.getByRole('tab', { name: /分镜/ })).toBeInViewport();
-      await expect(reader.getByRole('navigation', { name: '分镜镜头导航' }).getByRole('button'))
-        .toHaveCount(22);
+      const shotNav = reader.getByRole('navigation', { name: '分镜镜头导航' });
+      await expect(shotNav.getByRole('listitem')).toHaveCount(22);
+      await expect(shotNav.getByRole('button', { name: /^复制分镜 .+ 为 Markdown$/ })).toHaveCount(22);
       await expect(reader.getByRole('article', { name: '分镜 YAML 属性' }))
         .toContainText('镜头参数');
 
