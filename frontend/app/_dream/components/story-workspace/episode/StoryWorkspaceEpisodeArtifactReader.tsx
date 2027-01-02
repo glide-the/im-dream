@@ -2,6 +2,7 @@
 // [Input] Actor-scoped Episode documents, manifest facts, storyboard projection and controlled selection.
 // [Output] Safe Markdown reading tabs, storyboard properties and per-shot Markdown copies.
 // [Pos] Story Workspace storyboard focus layer; canonical files remain read-only truth owners.
+// [Sync] 2027-01-03: Reuse the story asset copy control and literal Markdown escaping.
 // [Sync] 2027-01-02: Copy the adjacent shot's displayed fields without changing the reader selection.
 
 import type { KeyboardEvent } from 'react';
@@ -13,9 +14,8 @@ import type {
   StoryWorkspaceEpisodeArtifactManifestEntry,
   StoryWorkspaceEpisodeStoryboardShot,
 } from '../../../hooks/story-workspace/contracts';
-import { useCopy } from '../../../hooks/useCopy';
-import CopyFeedback from '../../chat/CopyFeedback';
-import { IconCheck, IconCopy } from '../../chat/Icons';
+import { escapeMarkdownText } from '../../../views/story-workspace/workspaceMarkdown';
+import { StoryWorkspaceMarkdownCopyButton } from '../StoryWorkspaceMarkdownCopyButton';
 
 export type StoryWorkspaceEpisodeReadableArtifact =
   | 'episode-outline.md'
@@ -151,13 +151,8 @@ function shotParameters({ shotType, camera, timing }: StoryWorkspaceEpisodeStory
   ] as const;
 }
 
-// Inspector fields are plain text. Keep author punctuation and line breaks literal in Markdown.
 function markdownText(value: string | null, indent = '') {
-  return pending(value)
-    .replace(/[\\`*_[\]<>~&|]/g, '\\$&')
-    .replace(/^([ \t]*)([#=+-])/gm, '$1\\$2')
-    .replace(/^([ \t]*\d+)([.)])(?=\s)/gm, '$1\\$2')
-    .replace(/\r\n?|\n/g, `  \n${indent}`);
+  return escapeMarkdownText(pending(value), indent);
 }
 
 function shotMarkdown(shot: StoryWorkspaceEpisodeStoryboardShot) {
@@ -186,25 +181,6 @@ function shotMarkdown(shot: StoryWorkspaceEpisodeStoryboardShot) {
       `- narrative_beat_ref → ${bulletText(shot.declaredNarrativeBeatRef)}`,
     ].join('\n'),
   ].join('\n\n');
-}
-
-function ShotCopyButton({ shot }: { readonly shot: StoryWorkspaceEpisodeStoryboardShot }) {
-  const { copy, copied, failed } = useCopy(undefined, undefined, shot.sourceRevision ?? undefined);
-  const label = `复制分镜 ${shot.shotId} 为 Markdown`;
-  return (
-    <>
-      <button
-        aria-label={label}
-        className="story-workspace-episode-artifact-reader__copy-shot"
-        onClick={() => void copy(shotMarkdown(shot))}
-        title={label}
-        type="button"
-      >
-        {copied ? <IconCheck /> : <IconCopy />}
-      </button>
-      {copied || failed ? <CopyFeedback copied={copied} failed={failed} /> : null}
-    </>
-  );
 }
 
 function StoryboardInspector({
@@ -237,7 +213,11 @@ function StoryboardInspector({
               >
                 {shot.shotId}
               </button>
-              <ShotCopyButton shot={shot} />
+              <StoryWorkspaceMarkdownCopyButton
+                subject={`分镜 ${shot.shotId}`}
+                revision={shot.sourceRevision}
+                getMarkdown={() => shotMarkdown(shot)}
+              />
             </li>
           ))}
         </ol>

@@ -1,3 +1,4 @@
+// [Sync] 2027-01-03: Copy the active character or scene from the same document used by the detail view.
 // [Sync] 2026-11-03: use Kastention / 卡片结构 for Deck display copy; retain existing identifiers, requests and operations.
 // [Input] Confirmed Run, `.dream` projections, registry Episode index, and one
 //         explicitly selected Episode artifact surface.
@@ -68,6 +69,7 @@ import {
   type StoryWorkspaceExecutionView,
 } from '../../components/story-workspace/dream/StoryWorkspaceDreamAgentDialog';
 import { StoryWorkspaceEpisodeNarrativeWorkbench } from '../../components/story-workspace/episode/StoryWorkspaceEpisodeNarrativeWorkbench';
+import { StoryWorkspaceMarkdownCopyButton } from '../../components/story-workspace/StoryWorkspaceMarkdownCopyButton';
 import {
   StoryWorkspaceEpisodeArtifactReader,
   storyWorkspaceEpisodeArtifactTabId,
@@ -100,7 +102,8 @@ import {
   storyWorkspaceExecutionFocusNeighbors,
   storyWorkspaceResolveDreamDisplayTitle,
 } from './executionViewModel';
-import { storyWorkspaceBuildAssetDocumentViewModel } from './assetDocumentViewModel';
+import { storyWorkspaceBuildAssetDocumentViewModel, type StoryWorkspaceAssetDocumentViewModel } from './assetDocumentViewModel';
+import { assetMarkdown, assetSummary } from './workspaceMarkdown';
 import './StoryWorkspaceExecutionPage.css';
 import './StoryWorkspaceDreamPage.css';
 
@@ -132,15 +135,14 @@ const ASSET_MARKDOWN_COMPONENTS: Components = {
 
 function StoryWorkspaceAssetContent({
   content,
-  sourceFile,
+  document,
 }: {
   readonly content: string;
-  readonly sourceFile: string;
+  readonly document: StoryWorkspaceAssetDocumentViewModel | null;
 }) {
-  if (!sourceFile.toLowerCase().endsWith('.md')) {
+  if (document === null) {
     return <pre><code>{content}</code></pre>;
   }
-  const document = storyWorkspaceBuildAssetDocumentViewModel(content);
   return (
     <>
       {document.metadata.length > 0 && (
@@ -506,6 +508,13 @@ export function StoryWorkspaceExecutionPage({
   const focusedEntry = focusKey
     ? allEntries.find((entry) => entry.key === focusKey) ?? null
     : null;
+  const assetDocument = useMemo(() => {
+    if (focusedEntry?.module !== 'Assets' || !focusedEntry.sourceFile.toLowerCase().endsWith('.md')) {
+      return null;
+    }
+    const { content } = focusedEntry;
+    return content ? storyWorkspaceBuildAssetDocumentViewModel(content) : null;
+  }, [focusedEntry]);
   const creationGuideFocused = focusKey === STORY_WORKSPACE_CREATION_GUIDE_FOCUS_KEY;
   const focusNeighbors = useMemo(() => {
     const focusEntries = focusedEntry?.module === 'Assets'
@@ -915,7 +924,17 @@ export function StoryWorkspaceExecutionPage({
 
               <div className="story-workspace-collaboration__focus-title">
                 <p>{focusedEntry.stageLabel} · r{focusedEntry.revision}</p>
-                <h2>{focusedEntry.title}</h2>
+                <div className="story-workspace-collaboration__focus-heading">
+                  <h2>{focusedEntry.title}</h2>
+                  {focusedEntry.module === 'Assets' && (
+                    <StoryWorkspaceMarkdownCopyButton
+                      key={focusedEntry.key}
+                      subject={`${focusedEntry.stageLabel} ${focusedEntry.title}`}
+                      revision={focusedEntry.revision}
+                      getMarkdown={() => assetMarkdown(focusedEntry, assetDocument)}
+                    />
+                  )}
+                </div>
                 {focusedEntry.relations.length > 0 && (
                   <dl>
                     <dt>关联</dt>
@@ -931,11 +950,11 @@ export function StoryWorkspaceExecutionPage({
                     <div className="story-workspace-collaboration__asset-document">
                       <StoryWorkspaceAssetContent
                         content={focusedEntry.content}
-                        sourceFile={focusedEntry.sourceFile}
+                        document={assetDocument}
                       />
                     </div>
                   ) : (
-                    <p>{focusedEntry.summary || 'Agent 尚未写入摘要。'}</p>
+                    <p>{assetSummary(focusedEntry)}</p>
                   )}
                 </section>
               )}
